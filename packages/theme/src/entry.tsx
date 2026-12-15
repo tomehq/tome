@@ -310,7 +310,7 @@ function App() {
   // Navigation counter for race condition protection — only the latest navigation wins
   const navCounterRef = useRef(0);
 
-  const navigateTo = useCallback(async (id: string, opts?: { replace?: boolean; skipScroll?: boolean }) => {
+  const navigateTo = useCallback(async (id: string, opts?: { replace?: boolean; skipScroll?: boolean; suffix?: string }) => {
     // Increment counter — this navigation's ID
     const navId = ++navCounterRef.current;
 
@@ -331,7 +331,7 @@ function App() {
     if (navCounterRef.current !== navId) return;
 
     // Only update state and push history after successful page load
-    const fullPath = pageIdToPath(id);
+    const fullPath = pageIdToPath(id) + (opts?.suffix ?? "");
     if (opts?.replace) {
       window.history.replaceState(null, "", fullPath);
     } else {
@@ -341,31 +341,32 @@ function App() {
     setCurrentPageId(id);
     setPageData(data);
     setLoading(false);
-    // Scroll to heading anchor if present, otherwise scroll to top
-    if (!opts?.skipScroll) {
-      const anchor = window.location.hash.slice(1);
-      if (anchor) {
-        requestAnimationFrame(() => {
-          const el = document.getElementById(anchor);
-          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-      } else {
-        window.scrollTo(0, 0);
-      }
-    }
+    if (!opts?.skipScroll && !window.location.hash) window.scrollTo(0, 0);
   }, []);
+
+  // The shell installs Markdown in a layout effect. Wait for that commit before
+  // resolving a heading, including on direct loads and history navigation.
+  useEffect(() => {
+    if (loading || !pageData || !window.location.hash) return;
+    let anchor: string;
+    try {
+      anchor = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      return; // Ignore malformed percent escapes in bookmarks.
+    }
+    document.getElementById(anchor)?.scrollIntoView({ block: "start" });
+  }, [pageData, loading]);
 
   // Initial page load — use the eagerly-started promise from module scope
   useEffect(() => {
     // If user landed on a legacy hash URL, redirect to clean path
     const hash = window.location.hash.slice(1);
-    if (hash && routes.some((r: any) => r.id === hash)) {
-      const fullPath = pageIdToPath(hash);
-      window.history.replaceState(null, "", fullPath);
-      navigateTo(hash, { replace: true });
+    const page = pathnameToPageId(window.location.pathname);
+    if ((!page || page === "index") && hash && routes.some((r: any) => r.id === hash)) {
+      navigateTo(hash, { replace: true, suffix: window.location.search });
     } else {
       // Use the pre-fetched promise instead of starting a new load
-      const fullPath = pageIdToPath(currentPageId);
+      const fullPath = pageIdToPath(currentPageId) + window.location.search + window.location.hash;
       window.history.replaceState(null, "", fullPath);
       _initialPagePromise.then((data) => {
         setPageData(data);
@@ -379,7 +380,7 @@ function App() {
     const onPopState = () => {
       const id = pathnameToPageId(window.location.pathname);
       if (id && id !== currentPageId) {
-        navigateTo(id, { replace: true, skipScroll: true });
+        navigateTo(id, { replace: true, skipScroll: true, suffix: window.location.search + window.location.hash });
       }
     };
     window.addEventListener("popstate", onPopState);

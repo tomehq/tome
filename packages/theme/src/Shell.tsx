@@ -403,7 +403,7 @@ interface ShellProps {
     playgroundAuth?: { type: "bearer" | "apiKey"; header?: string };
   }>;
   AsyncApiReferenceComponent?: React.ComponentType<{ manifest: any }>;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, options?: { suffix?: string }) => void;
   allPages: Array<{ id: string; title: string; description?: string }>;
   versioning?: VersioningInfo;
   currentVersion?: string;
@@ -566,7 +566,14 @@ export function Shell({
       if (href.startsWith("#")) return;
       // Internal link — resolve page ID by stripping basePath
       e.preventDefault();
-      let pageId = href.replace(/^\.\//, "").replace(/^\//, "").replace(/\.mdx?$/, "").replace(/\/$/, "");
+      // Only the path identifies a page. Keep the query and fragment verbatim for history.
+      const path = href.split(/[?#]/, 1)[0];
+      const suffix = href.slice(path.length);
+      if (!path) {
+        onNavigate(currentPageId, { suffix });
+        return;
+      }
+      let pageId = path.replace(/^\.\//, "").replace(/^\//, "").replace(/\.mdx?$/, "").replace(/\/$/, "");
       // Strip basePath prefix (e.g. "docs/" from "/docs/quickstart")
       if (basePath) {
         const normalized = basePath.replace(/^\//, "").replace(/\/$/, "");
@@ -577,11 +584,12 @@ export function Shell({
         }
       }
       if (!pageId) pageId = "index";
-      onNavigate(pageId);
+      if (suffix) onNavigate(pageId, { suffix });
+      else onNavigate(pageId);
     };
     el.addEventListener("click", handler);
     return () => el.removeEventListener("click", handler);
-  }, [onNavigate, basePath]);
+  }, [onNavigate, basePath, currentPageId]);
 
   // ── Image zoom: Escape to dismiss ──
   useEffect(() => {
