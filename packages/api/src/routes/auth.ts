@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { userForToken } from "../middleware/auth.js";
 import type { Env, User } from "../types.js";
 
 const authRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -64,6 +65,7 @@ authRoutes.post("/oauth/callback", async (c) => {
 
   let existingUser: User | null = null;
   let email: string;
+  let verified: boolean | undefined = true;
   let name: string | null = null;
   let avatarUrl: string | null = null;
   let githubUserId: number | null = null;
@@ -104,21 +106,31 @@ authRoutes.post("/oauth/callback", async (c) => {
       existingUser = await c.env.TOME_DB.prepare("SELECT * FROM users WHERE github_user_id = ?")
         .bind(githubUserId).first<User>();
 
-      if (existingUser) {
-        email = existingUser.email;
-      } else {
-        // GitHub's public profile does not say whether the email is verified.
-        const emailRes = await fetch("https://api.github.com/user/emails", {
+      let emails: GitHubEmail[] | undefined;
+      try {
+        const response = await fetch("https://api.github.com/user/emails", {
           headers: { Authorization: `Bearer ${tokenData.access_token}`, "User-Agent": "Tome/1.0" },
         });
-        if (!emailRes.ok) {
-          throw new Error(`GitHub answered ${emailRes.status} to the email request`);
+        if (!response.ok) throw new Error(`GitHub answered ${response.status} to the email request`);
+        const data = await response.json();
+        if (!Array.isArray(data) || data.some(entry => typeof entry?.email !== "string")) {
+          throw new Error("GitHub returned an invalid email list");
         }
-        const verifiedEmail = pickVerifiedEmail(await emailRes.json() as GitHubEmail[], userData.email);
-        if (!verifiedEmail) {
+        emails = data;
+      } catch (error) {
+        if (!existingUser) throw error;
+      }
+
+      if (existingUser) {
+        // A linked ID still owns its projects even when GitHub cannot confirm the address.
+        email = existingUser.email;
+        verified = emails?.some(e => e.verified === true && e.email.trim().toLowerCase() === email.trim().toLowerCase());
+      } else {
+        const address = pickVerifiedEmail(emails ?? [], userData.email);
+        if (!address) {
           return c.json({ error: "No verified email found on GitHub account. Verify an email address on GitHub, then sign in again." }, 400);
         }
-        email = verifiedEmail;
+        email = address;
       }
       name = userData.name || userData.login || null;
       avatarUrl = userData.avatar_url || null;
@@ -182,6 +194,19 @@ authRoutes.post("/oauth/callback", async (c) => {
         }
       }
 
+      let token = existingUser.api_token;
+      if (verified && existingUser.needs_email_check) {
+        // Concurrent sign-ins share one token. The original stays limited to owned projects.
+        const issued = await c.env.TOME_DB.prepare(
+          "UPDATE users SET verified_token = coalesce(verified_token, ?) WHERE id = ? RETURNING verified_token",
+        ).bind(`tome_${crypto.randomUUID().replace(/-/g, "")}`, existingUser.id).first<string>("verified_token");
+        if (!issued) throw new Error("Could not issue a verified token.");
+        token = issued;
+      } else if (verified === false) {
+        await c.env.TOME_DB.prepare("UPDATE users SET needs_email_check = 1 WHERE id = ?")
+          .bind(existingUser.id).run();
+      }
+
       const updates: string[] = [];
       const values: string[] = [];
       if (name && !existingUser.name) {
@@ -200,7 +225,7 @@ authRoutes.post("/oauth/callback", async (c) => {
       }
 
       return c.json({
-        token: existingUser.api_token,
+        token,
         userId: existingUser.id,
         email: existingUser.email,
       });
@@ -231,21 +256,17 @@ authRoutes.post("/token", async (c) => {
   }
 
   // Validate an existing token (CLI uses this to verify their saved token)
-  if (!token.startsWith("tome_")) {
+  if (typeof token !== "string" || !token.startsWith("tome_")) {
     return c.json({ error: "Invalid token format" }, 400);
   }
 
-  const user = await c.env.TOME_DB.prepare(
-    "SELECT * FROM users WHERE api_token = ?"
-  )
-    .bind(token)
-    .first<User>();
+  const user = await userForToken(c.env.TOME_DB, token);
 
   if (!user) {
     return c.json({ error: "Invalid token" }, 401);
   }
 
-  return c.json({ token: user.api_token, userId: user.id, email: user.email });
+  return c.json({ token, userId: user.id, email: user.email });
 });
 
 // ── GET /me — return current user info (requires auth) ──
@@ -259,6 +280,7 @@ authRoutes.get("/me", async (c) => {
     avatarUrl: user.avatar_url,
     plan: user.plan,
     hasBillingAccount: Boolean(user.stripe_customer_id),
+    needsEmailCheck: Boolean(user.needs_email_check),
     createdAt: user.created_at,
   });
 });

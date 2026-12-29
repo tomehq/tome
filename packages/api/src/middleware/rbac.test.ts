@@ -86,9 +86,10 @@ describe("checkPageAccess", () => {
 
   it("queries DB with correct project and email", async () => {
     const db = mockDb({ role: "editor" });
-    await checkPageAccess(db, "proj-123", "test@example.com", "viewer");
+    await checkPageAccess(db, "proj-123", " Test@EXAMPLE.com ", "viewer");
     expect(db.prepare).toHaveBeenCalledWith(
-      "SELECT role FROM project_roles WHERE project_id = ? AND email = ?"
+      "SELECT role FROM project_roles WHERE project_id = ? AND lower(trim(email)) = ?"
     );
+    expect(vi.mocked(db.prepare).mock.results[0].value.bind).toHaveBeenCalledWith("proj-123", "test@example.com");
   });
 });

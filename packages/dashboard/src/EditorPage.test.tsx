@@ -19,6 +19,7 @@ async function openDraft(publish: () => Promise<Response>, save?: (body: { conte
   const page = { id: "pg1", path: "guides/setup", title: "Setup", status: "draft", revision: 1, source: "---\ntitle: Setup\n---\n\nStart here" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/comments")) return Response.json([]);
     if (path === "/api/editor/pages") return Response.json({ branch: "main", folders: ["pages"], pages: [page] });
     if (path === "/api/editor/pages/pg1" && init.method === "GET") return Response.json(page);
     if (path === "/api/editor/pages/pg1" && init.method === "PUT" && save) {
@@ -57,6 +58,27 @@ it("shows the API error, keeps the draft, and clears the error while retrying", 
   finish(Response.json({ ok: true, method: "github", commitSha: "123456789" }));
   expect(await screen.findByText("Committed to GitHub (1234567)")).toBeVisible();
   expect(screen.getByText("published")).toBeVisible();
+});
+
+it("discards without reopening a published file that may be too large", async () => {
+  await openDraft(vi.fn());
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({
+      branch: "main", folders: ["pages"], pages: [{ path: "guides/setup", status: "published" }],
+    }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await userEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(await screen.findByText("Draft discarded.")).toBeVisible();
+    expect(screen.getByText("published")).toBeVisible();
+    expect(screen.queryByDisplayValue("Setup")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/pg1?revision=1"), expect.objectContaining({ method: "DELETE" }));
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it("shows the success label after committing a saved draft", async () => {
@@ -180,6 +202,7 @@ async function withFiles(save: (body: unknown) => Promise<Response>, publish = v
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const [, id, operation] = new URL(url).pathname.split("/pages").pop()!.split("/");
     if (!id) return Response.json({ pages, folders: ["pages"], branch: "release" });
+    if (operation === "comments") return Response.json([]);
     if (operation === "publish") return publish(JSON.parse(String(init.body)));
     if (init.method === "PUT") return save(JSON.parse(String(init.body)));
     return Response.json(pages.find(page => page.id === id));

@@ -87,7 +87,7 @@ describe("auth middleware", () => {
       headers: { Authorization: "Bearer my_secret_token" },
     });
     expect(db.prepare).toHaveBeenCalledWith(
-      "SELECT * FROM users WHERE api_token = ?"
+      "SELECT * FROM users WHERE api_token = ?1 OR verified_token = ?1"
     );
   });
 

@@ -212,6 +212,7 @@ describe("editor pages with local D1 and R2", () => {
     await env.TOME_DB.batch([
       "DELETE FROM editor_versions",
       "DELETE FROM editor_pages",
+      "DELETE FROM project_roles",
       "DELETE FROM projects",
       "DELETE FROM users",
       `INSERT INTO users (id, email, api_token, github_user_id)
@@ -276,13 +277,13 @@ describe("editor pages with local D1 and R2", () => {
     return { commits: () => requests.filter((r) => r.method === "PUT") };
   }
 
-  function editorRequest(method: "POST" | "DELETE" | "PUT" | "GET", path: string, body?: Record<string, unknown>) {
+  function editorRequest(method: "POST" | "DELETE" | "PUT" | "GET", path: string, body?: Record<string, unknown>, token = TOKEN) {
     const app = new Hono<{ Bindings: Env; Variables: { user: User } }>();
     app.use("/api/editor/*", auth);
     app.route("/api/editor", editor);
     return app.request(`/api/editor${path}`, {
       method,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       ...(body ? { body: JSON.stringify(body) } : {}),
     }, env);
   }
@@ -318,6 +319,27 @@ describe("editor pages with local D1 and R2", () => {
       expect(await pageStatus()).toBeNull();
       expect(await (await env.TOME_BUCKET.get(key))?.text()).toBe("original");
     });
+  });
+
+  it("refuses a member publish when only the creator has GitHub write access", async () => {
+    await env.TOME_DB.batch([
+      "UPDATE users SET plan = 'team' WHERE id = 'u1'",
+      "INSERT INTO users(id,email,api_token,github_user_id) VALUES ('member','member@example.test','tome_member',5002)",
+      "INSERT INTO project_roles(id,project_id,email,role) VALUES ('role','p1','member@example.test','editor')",
+    ].map(sql => env.TOME_DB.prepare(sql)));
+    const github = stubGitHub("write", undefined, undefined, url => {
+      if (url.pathname === "/user/5002") return Response.json({ id: 5002, login: "member" });
+      if (url.pathname.endsWith("/collaborators/member/permission")) {
+        return Response.json({ permission: "read", user: { id: 5002, login: "member" } });
+      }
+      throw new Error("Unexpected request " + url.pathname);
+    });
+    const denied = await editorRequest("POST", "/pages/pg1/publish", { revision: 0 }, "tome_member");
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).toContain("GitHub did not confirm write access");
+    expect(github.commits()).toEqual([]);
+    stubGitHub("write");
+    expect((await publish()).status).toBe(200);
   });
 
   it("commits the page to GitHub and does not write to R2 when the user has write access", async () => {
@@ -499,6 +521,49 @@ describe("editor pages with local D1 and R2", () => {
       });
       return { state, posts, ...github };
     }
+
+    it("rejects stale publish and clears the author after an outside push", async () => {
+      const github = repository();
+      const { id } = await (await open()).json() as { id: string };
+      const path = "/pages/" + id;
+      expect((await editorRequest("PUT", path, { source: "Edited", revision: 0 })).status).toBe(200);
+      const outdated = await editorRequest("POST", path + "/publish", { revision: 0 });
+      expect(outdated.status).toBe(409);
+      expect(await outdated.json()).toMatchObject({ stale: true, error: expect.stringContaining("owner@example.test") });
+      expect(github.commits()).toEqual([]);
+      expect((await editorRequest("POST", path + "/publish", { revision: 1 })).status).toBe(200);
+      github.state.sha = "external";
+      github.state.text = "From GitHub";
+      expect(await (await open()).json()).toMatchObject({ revision: 3, source: "From GitHub" });
+      const stale = await editorRequest("PUT", path, { source: "Late", revision: 2 });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ stale: true, error: expect.not.stringContaining("owner@example.test") });
+    });
+
+    it("discards without reading a file that grew past 1 MiB", async () => {
+      const github = repository();
+      const { id } = await (await open()).json() as { id: string };
+      const path = "/pages/" + id;
+      expect((await editorRequest("PUT", path, { source: "Edited", revision: 0 })).status).toBe(200);
+      github.state.text = "x".repeat(1024 * 1024 + 1);
+      expect((await editorRequest("DELETE", path + "?revision=1")).status).toBe(200);
+      expect((await editorRequest("GET", path)).status).toBe(409);
+      expect((await open()).status).toBe(413);
+      github.state.text = "Small again";
+      expect(await (await open()).json()).toMatchObject({ id, status: "published", source: "Small again" });
+    });
+
+    it("retains comments through publishing, discarding edits and reopening", async () => {
+      const github = repository();
+      const page = await (await open()).json() as { id: string };
+      const path = "/pages/" + page.id;
+      expect((await editorRequest("POST", path + "/comments", { id: "note", text: "Look here" })).status).toBe(201);
+      expect((await editorRequest("POST", path + "/publish", { revision: 0 })).status).toBe(200);
+      expect((await editorRequest("PUT", path, { revision: 1, source: "New draft" })).status).toBe(200);
+      expect((await editorRequest("DELETE", path + "?revision=2")).status).toBe(200);
+      expect(await (await open()).json()).toMatchObject({ id: page.id, source: github.state.text, status: "published" });
+      expect(await (await editorRequest("GET", path + "/comments")).json()).toMatchObject([{ text: "Look here" }]);
+    });
 
     it("lists a truncated tree with case-sensitive paths, opens exact text, skips no-ops, commits a one-word edit", async () => {
       const github = repository();

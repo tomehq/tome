@@ -24,6 +24,7 @@ async function open(status = "draft") {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     requests.push(init.method + " " + path);
+    if (path.endsWith("/comments")) return Response.json([]);
     if (path.endsWith("/pages")) return Response.json({ branch: "main", folders: ["pages"], pages: [page, other] });
     if (path.endsWith("/b")) return Response.json(other);
     if (path.endsWith("/publish")) {
@@ -53,6 +54,27 @@ async function open(status = "draft") {
   }
   return { saves, type, requests, publishes, editor };
 }
+
+it("keeps the body selection when Shift+Tab passes through the page title", async () => {
+  await open();
+  const surface = document.querySelector<HTMLElement>(".ProseMirror")!;
+  const text = surface.querySelector("p")!.firstChild!;
+  const panel = document.querySelector("dialog")!;
+  panel.showModal = () => { panel.open = true; };
+  await act(async () => {
+    surface.focus();
+    window.getSelection()!.setBaseAndExtent(text, 6, text, 11);
+  });
+  fireEvent.keyDown(surface, { key: "Tab", shiftKey: true });
+  const title = screen.getByLabelText<HTMLInputElement>("Page title");
+  await act(async () => {
+    title.focus();
+    title.select();
+  });
+  fireEvent.keyDown(title, { key: "Tab", shiftKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  expect(panel.querySelector("blockquote")).toHaveTextContent("world");
+});
 
 it("saves a visual edit exactly and restores a snapshot with its original bytes", async () => {
   const { saves, type } = await open();
@@ -122,7 +144,8 @@ it.each(["Save now", "pages/b.md", "Publish", "Open pull request", "History"])(
     await type("Hello world!");
     expect(screen.getByText("Unsaved changes")).toBeVisible();
     await act(async () => { fireEvent.click(screen.getByText(action)); });
-    expect(requests[2]).toBe("PUT /api/editor/pages/a");
+    expect(requests[2]).toBe("GET /api/editor/pages/a/comments");
+    expect(requests[3]).toBe("PUT /api/editor/pages/a");
     expect(saves).toEqual([latest]);
     if (action === "pages/b.md") expect(await screen.findByText("Second page")).toBeVisible();
     if (action === "History") expect(await screen.findByText("Yesterday UTC")).toBeVisible();
@@ -198,7 +221,7 @@ it.each(["Source", "Download", "Save now", "History", "Publish", "Open pull requ
     expect(screen.getByRole("alert")).toHaveTextContent("can’t be saved");
     expect(screen.getByText("Source")).toBeDisabled();
     expect(document.querySelector(".tiptap > p")?.textContent).toBe(" Hello world");
-    expect(requests).toHaveLength(2);
+    expect(requests).toEqual(["GET /api/editor/pages", "GET /api/editor/pages/a", "GET /api/editor/pages/a/comments"]);
     expect(saves).toEqual([]);
   },
 );

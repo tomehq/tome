@@ -28,6 +28,7 @@ export interface User {
   name: string | null;
   avatar_url: string | null;
   api_token: string;
+  needs_email_check?: number;
   stripe_customer_id: string | null;
   plan: string;
   /** Set only from GitHub's own answer at GitHub sign-in. Empty for users who never signed in with GitHub. */

@@ -1,16 +1,26 @@
 ---
 title: Role-Based Access Control
-description: Restrict access to an SSO site by assigning project roles to email addresses.
+description: Share the web editor and control who can read a site with SSO.
 ---
 
-By default, anyone who signs in through your identity provider and meets your domain restrictions can read the site. Once you assign a project role, only visitors whose email address has a role can read it. Removing the last assignment restores access for all eligible SSO visitors.
+## Editor access
 
-## Requirements
+Open **Team Members** in the project dashboard. Enter a verified GitHub or Google email, choose a role and select **Add or update**. Email matching ignores case and surrounding spaces. You can share the [web editor](/guides/editor) without SSO.
 
-- Your site must be deployed to Tome Cloud
-- [SSO](/guides/sso) must be enabled (RBAC uses the authenticated email to look up roles)
+| Role | Permissions |
+| --- | --- |
+| Viewer | Read the site through SSO. |
+| Editor | Edit drafts, comment, resolve discussions and publish with GitHub write access. |
+| Admin or assigned owner | All editor permissions. List roles and manage viewers and editors through the API. |
+| Project creator | Manage every role and all project settings. Delete any comment. |
+
+Assigning the owner role does not transfer the project. Only the creator controls deployments, domains, billing, settings, SSO, analytics, the chat log, passwords and project deletion.
+
+The creator counts as one member. Community allows one member per project, Cloud allows three and Team has no limit. Viewers do not count. After a downgrade, the creator and the earliest members within the limit keep editor access. Other assignments stay on file.
 
 ## Site access
+
+With [SSO](/guides/sso), anyone who signs in through your identity provider and meets your domain restrictions can read the site by default. Once you assign a project role, only the project creator and people with a role can read it. Removing the last assignment restores access for all eligible SSO visitors.
 
 All four roles (`viewer`, `editor`, `admin`, and `owner`) grant read access to the entire site. Tome Cloud does not enforce the `access` field in page frontmatter. Keep content that needs different permissions on a separate site.
 
@@ -56,4 +66,6 @@ curl -X DELETE https://api.tome.center/api/roles \
 
 ## Who can manage roles
 
-The project creator and users with the `admin` or `owner` role can assign, list, or remove roles. To read the hosted site when roles are assigned, the project creator also needs a role for their SSO email address.
+The project creator can give a teammate access in the dashboard or through the API. Admins and assigned owners can grant or remove the editor and viewer roles through the API.
+
+Only the project creator can grant, change or remove an `admin` or `owner` assignment. The creator can read the site by signing in through SSO with the email address on their Tome account.
