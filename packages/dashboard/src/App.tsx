@@ -1,6 +1,7 @@
 import { DeploymentHistory, type Deployment } from "./DeploymentHistory";
 import type { AnalyticsSummary } from "../../api/src/analytics-summary.js";
 import React, { useState, useEffect, useCallback } from "react";
+import DocsUpdates from "./DocsUpdates";
 import ChatPage from "./ChatPage";
 
 const EditorPage = React.lazy(() => import("./EditorPage").catch(() => ({
@@ -1801,6 +1802,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           )}
         </div>
       </div>
+
+      {githubConnected && <DocsUpdates key={slug + githubRepo} slug={slug} token={token} api={api} />}
 
       {/* SSO Configuration (Team plan only) */}
       {user.plan === "team" && (

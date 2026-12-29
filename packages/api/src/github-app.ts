@@ -35,11 +35,12 @@ export type DispatchResult =
 export function githubRequest(
   credential: string,
   path: string,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const hasBody = init.body !== undefined;
   return fetch(`https://api.github.com${path}`, {
     method: init.method ?? "GET",
+    ...(init.signal ? { signal: init.signal, redirect: "error" as const } : {}),
     headers: {
       Authorization: `Bearer ${credential}`,
       Accept: "application/vnd.github+json",
@@ -51,8 +52,25 @@ export function githubRequest(
   });
 }
 
-async function getFromGitHub<T>(credential: string, path: string): Promise<T> {
-  const res = await githubRequest(credential, path);
+export class GitHubRateLimit extends Error {
+  constructor() {
+    super("GitHub’s rate limit was reached.");
+  }
+}
+
+export async function checkRateLimit(response: Response) {
+  if (response.status === 429 || (response.status === 403 && (
+    response.headers.has("retry-after") || response.headers.get("x-ratelimit-remaining") === "0" ||
+    /rate limit/i.test(await response.clone().text())
+  ))) {
+    void response.body?.cancel();
+    throw new GitHubRateLimit();
+  }
+}
+
+async function getFromGitHub<T>(credential: string, path: string, signal?: AbortSignal): Promise<T> {
+  const res = await githubRequest(credential, path, { signal });
+  await checkRateLimit(res);
   if (!res.ok) throw new Error(`GitHub answered ${res.status} to GET ${path}`);
   return res.json() as Promise<T>;
 }
@@ -67,6 +85,7 @@ export async function checkRepoAccess(
   credentials: GitHubAppCredentials,
   githubUserId: number | null | undefined,
   repository: string,
+  signal?: AbortSignal,
 ): Promise<RepoAccess> {
   if (!githubUserId) {
     return {
@@ -76,9 +95,13 @@ export async function checkRepoAccess(
   }
 
   try {
-    const grant = await findWriteGrant(credentials, githubUserId, repository);
+    const grant = await findWriteGrant(credentials, githubUserId, repository, signal);
     if (grant) return { allowed: true, grant };
   } catch (err) {
+    if (err instanceof GitHubRateLimit) {
+      if (signal) throw err;
+      return { allowed: false, reason: err.message };
+    }
     console.error(`GitHub access check failed for ${repository}:`, err);
   }
 
@@ -92,6 +115,7 @@ async function findWriteGrant(
   credentials: GitHubAppCredentials,
   githubUserId: number,
   repository: string,
+  signal?: AbortSignal,
 ): Promise<RepoGrant | null> {
   const parsed = parseRepoUrl(repository);
   if (!parsed) return null;
@@ -100,18 +124,18 @@ async function findWriteGrant(
   if (!appId || !privateKey) throw new Error("GitHub App credentials not configured");
 
   const jwt = await generateAppJwt(appId, privateKey);
-  const installation = await getFromGitHub<{ id?: number }>(jwt, `/repos/${owner}/${repo}/installation`);
+  const installation = await getFromGitHub<{ id?: number }>(jwt, `/repos/${owner}/${repo}/installation`, signal);
   if (!installation.id) return null;
 
-  const token = await getInstallationToken(installation.id, repo, jwt);
+  const token = await getInstallationToken(installation.id, repo, jwt, signal);
 
   // Logins can change and be reused, so resolve the current one from the stored id.
-  const account = await getFromGitHub<{ login?: string }>(token, `/user/${githubUserId}`);
+  const account = await getFromGitHub<{ login?: string }>(token, `/user/${githubUserId}`, signal);
   if (!account.login) return null;
 
   const collaborator = await getFromGitHub<{ permission?: string; user?: { id?: number } | null }>(
     token,
-    `/repos/${owner}/${repo}/collaborators/${encodeURIComponent(account.login)}/permission`,
+    `/repos/${owner}/${repo}/collaborators/${encodeURIComponent(account.login)}/permission`, signal,
   );
   const canWrite = collaborator.permission === "write" || collaborator.permission === "admin";
   if (!canWrite || collaborator.user?.id !== githubUserId) return null;
@@ -152,12 +176,13 @@ export async function generateAppJwt(
   return `${signingInput}.${signatureB64}`;
 }
 
-async function getInstallationToken(installationId: number, repo: string, jwt: string): Promise<string> {
+async function getInstallationToken(installationId: number, repo: string, jwt: string, signal?: AbortSignal): Promise<string> {
   const res = await githubRequest(jwt, `/app/installations/${installationId}/access_tokens`, {
     method: "POST",
-    body: { repositories: [repo] },
+    body: { repositories: [repo] }, signal,
   });
 
+  await checkRateLimit(res);
   if (!res.ok) {
     const err = await res.text();
     throw new Error(`Failed to get installation token (${res.status}): ${err}`);

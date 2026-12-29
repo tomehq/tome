@@ -8,6 +8,7 @@
  *   GET /github/status/:slug  — Check connection status (authenticated)
  */
 
+import { enqueueMerge } from "./docs-updates.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env, User } from "../types.js";
@@ -36,6 +37,7 @@ interface PullRequestEvent {
   action: string;
   number: number;
   pull_request: {
+    merged?: boolean;
     head: { ref: string; sha: string; repo: { id: number } | null };
     base: { ref: string; repo: { id: number } };
     title: string;
@@ -232,6 +234,9 @@ function handlePush(c: Context<GitHubRouteEnv>, payload: PushEvent) {
 async function handlePullRequest(c: Context<GitHubRouteEnv>, payload: PullRequestEvent) {
   if (payload.action === "closed") {
     const { head, base } = payload.pull_request;
+    if (payload.pull_request.merged === true && !head.ref.startsWith("tome/")) {
+      await enqueueMerge(c.env, payload.repository.full_name, base.ref, payload.number);
+    }
     if (head.repo && head.repo.id !== base.repo.id) return c.json({ ok: true });
     await closePreview(c.env, payload.repository.full_name, payload.number, head.ref, head.sha);
     return c.json({ ok: true });

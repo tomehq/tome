@@ -60,6 +60,9 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
       if (overrides.authFail) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
       return Response.json(overrides.user ?? mockUser);
     }
+    if (method === "GET" && path === "/api/docs-updates/my-docs/status") {
+      return Response.json({ enabled: false, provider: "openai", connected: true, available: true, used: 0, limit: 20, runs: [] });
+    }
     if (method === "GET" && path === "/api/deploy/projects") {
       return Response.json(overrides.projects ?? mockProjects);
     }

@@ -1,4 +1,4 @@
-import { githubRequest, type RepoGrant } from "../github-app.js";
+import { checkRateLimit, githubRequest, type RepoGrant } from "../github-app.js";
 
 export class EditorError extends Error {
   constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 413 | 500 = 500) {
@@ -38,14 +38,15 @@ async function failure(response: Response, permission = "Contents") {
 export class EditorRepository {
   private readonly base: string;
 
-  constructor(private grant: RepoGrant, readonly branch: string) {
+  constructor(private grant: RepoGrant, readonly branch: string, private signal?: AbortSignal) {
     this.base = `/repos/${grant.owner}/${grant.repo}`;
     if (!validPath(branch)) throw new EditorError("Invalid GitHub branch.", 400);
   }
 
   private async request<T>(path: string, body?: unknown): Promise<T> {
     const response = await githubRequest(this.grant.token, this.base + path,
-      body ? { method: "POST", body } : {});
+      body ? { method: "POST", body } : { signal: this.signal });
+    if (this.signal) await checkRateLimit(response);
     if (!response.ok) await failure(response, path === "/pulls" ? "Pull requests" : "Contents");
     return response.json() as Promise<T>;
   }
