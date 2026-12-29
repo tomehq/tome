@@ -1109,7 +1109,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   const [githubRepo, setGithubRepo] = useState("");
   const [githubBranch, setGithubBranch] = useState("main");
   const [githubRepoInput, setGithubRepoInput] = useState("");
-  const [githubInstallId, setGithubInstallId] = useState("");
+  const [githubConnecting, setGithubConnecting] = useState(false);
+  const [githubError, setGithubError] = useState<string | null>(null);
   // SSO
   const [ssoConfig, setSsoConfig] = useState<any>(null);
   const [ssoType, setSsoType] = useState<"saml" | "oidc">("oidc");
@@ -1166,21 +1167,6 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   }, [slug, token]);
 
   useEffect(() => { loadData(); }, [loadData]);
-
-  // Capture GitHub App installation callback
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const installId = params.get("installation_id");
-    const setupAction = params.get("setup_action");
-    if (installId && setupAction === "install") {
-      setGithubInstallId(installId);
-      // Clean URL params so they don't persist on refresh
-      const url = new URL(window.location.href);
-      url.searchParams.delete("installation_id");
-      url.searchParams.delete("setup_action");
-      window.history.replaceState({}, "", url.pathname);
-    }
-  }, []);
 
   const addDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1260,22 +1246,30 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   };
 
   // ── GitHub handlers ──
-  const connectGithub = async () => {
-    if (!githubRepoInput.trim()) return;
+  const connectGithub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const repository = githubRepoInput.trim();
+    if (!repository || githubConnecting) return;
+    setGithubConnecting(true);
+    setGithubError(null);
     try {
-      await api(`/api/github/connect`, { method: "POST", body: { slug, repository: githubRepoInput, branch: githubBranch, installationId: githubInstallId }, token });
+      await api(`/api/github/connect`, { method: "POST", body: { slug, repository, branch: githubBranch }, token });
       setGithubConnected(true);
-      setGithubRepo(githubRepoInput);
+      setGithubRepo(repository);
       setGithubRepoInput("");
-      setGithubInstallId("");
-    } catch { /* silently fail */ }
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : "Failed to connect the repository");
+    } finally { setGithubConnecting(false); }
   };
   const disconnectGithub = async () => {
+    setGithubError(null);
     try {
-      await api(`/api/github/disconnect/${slug}`, { method: "POST", token });
+      await api("/api/github/connect", { method: "DELETE", body: { slug }, token });
       setGithubConnected(false);
       setGithubRepo("");
-    } catch { /* silently fail */ }
+    } catch (err) {
+      setGithubError(err instanceof Error && err.message ? err.message : "Failed to disconnect the repository");
+    }
   };
 
   // ── SSO handlers ──
@@ -1698,42 +1692,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                 </div>
               </div>
             </div>
-          ) : githubInstallId ? (
-            /* Step 2: Installation detected — enter repo details */
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-                <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--green)", display: "inline-block" }} />
-                <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--green)", fontWeight: 600 }}>
-                  GitHub App installed (ID: {githubInstallId})
-                </p>
-              </div>
-              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 12 }}>
-                Enter the repository you want to connect for auto-deploy.
-              </p>
-              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <input
-                  className="input-field"
-                  placeholder="owner/repository"
-                  value={githubRepoInput}
-                  onChange={(e) => setGithubRepoInput(e.target.value)}
-                  style={{ flex: 1 }}
-                  aria-label="GitHub repository"
-                />
-                <input
-                  className="input-field"
-                  placeholder="main"
-                  value={githubBranch}
-                  onChange={(e) => setGithubBranch(e.target.value)}
-                  style={{ width: 120 }}
-                  aria-label="Branch name"
-                />
-                <button className="btn-primary" onClick={connectGithub} disabled={!githubRepoInput.trim()} style={{ padding: "10px 24px", fontSize: 13 }}>
-                  Connect
-                </button>
-              </div>
-            </div>
           ) : (
-            /* Step 1: No installation — show install button */
             <div>
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 16 }}>
                 Install the Tome Deploy GitHub App to enable automatic deployments on push and PR previews.
@@ -1750,7 +1709,34 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   Install Tome Deploy on GitHub
                 </span>
               </a>
+              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginTop: 20, marginBottom: 12 }}>
+                After you install the app, enter the repository you want to connect.
+              </p>
+              <form onSubmit={connectGithub} style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <input
+                  className="input-field"
+                  placeholder="owner/repository"
+                  value={githubRepoInput}
+                  onChange={(e) => setGithubRepoInput(e.target.value)}
+                  style={{ flex: 1 }}
+                  aria-label="GitHub repository"
+                />
+                <input
+                  className="input-field"
+                  placeholder="main"
+                  value={githubBranch}
+                  onChange={(e) => setGithubBranch(e.target.value)}
+                  style={{ width: 120 }}
+                  aria-label="Branch name"
+                />
+                <button className="btn-primary" type="submit" disabled={!githubRepoInput.trim() || githubConnecting} style={{ padding: "10px 24px", fontSize: 13 }}>
+                  {githubConnecting ? "Connecting…" : "Connect"}
+                </button>
+              </form>
             </div>
+          )}
+          {githubError && (
+            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{githubError}</p>
           )}
         </div>
       </div>

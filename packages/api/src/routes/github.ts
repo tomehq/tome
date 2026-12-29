@@ -13,18 +13,22 @@ import type { Context } from "hono";
 import type { Env, User } from "../types.js";
 import {
   verifyWebhookSignature,
-  getInstallationToken,
+  checkRepoAccess,
   dispatchWorkflow,
   postPrComment,
   parseRepoUrl,
 } from "../github-app.js";
+import type { DispatchResult, RepoGrant } from "../github-app.js";
+import { previewBranchSlug, siteUrl } from "../site-address.js";
 
 // ── Types ───────────────────────────────────────────────
 
+type GitHubRouteEnv = { Bindings: Env; Variables: { user: User } };
+
 interface PushEvent {
   ref: string;
+  deleted?: boolean;
   repository: { full_name: string; default_branch: string };
-  installation?: { id: number };
   head_commit?: { id: string; message: string; author?: { name: string } };
   pusher?: { name: string };
 }
@@ -33,17 +37,34 @@ interface PullRequestEvent {
   action: string;
   number: number;
   pull_request: {
-    head: { ref: string; sha: string };
-    base: { ref: string };
+    head: { ref: string; sha: string; repo: { id: number } | null };
+    base: { ref: string; repo: { id: number } };
     title: string;
   };
   repository: { full_name: string; default_branch: string };
-  installation?: { id: number };
 }
+
+interface BuildRequest {
+  /** The repository ("owner/repo") that sent the event. */
+  repository: string;
+  /** Projects connected to this branch are built. */
+  connectedBranch: string;
+  /** The branch to build. */
+  ref: string;
+  /** Set for a pull request, which gets a preview build. */
+  prNumber?: number;
+}
+
+interface ConnectedProject {
+  slug: string;
+  github_user_id: number | null;
+}
+
+type BuildResult = { slug: string } & DispatchResult;
 
 // ── Routes ──────────────────────────────────────────────
 
-const github = new Hono<{ Bindings: Env }>();
+const github = new Hono<GitHubRouteEnv>();
 
 /**
  * POST /github/webhook
@@ -88,19 +109,18 @@ github.post("/webhook", async (c) => {
 /**
  * POST /github/connect
  * Connect a GitHub repository to a Tome project.
- * Requires authentication.
+ * Requires authentication and write access to the repository on GitHub.
  */
 github.post("/connect", async (c) => {
-  const user = c.get("user") as User;
+  const user = c.get("user");
   const body = await c.req.json<{
     slug: string;
     repository: string; // "owner/repo" or full URL
-    installationId: number;
     branch?: string;
   }>();
 
-  if (!body.slug || !body.repository || !body.installationId) {
-    return c.json({ error: "Missing slug, repository, or installationId" }, 400);
+  if (!body.slug || !body.repository) {
+    return c.json({ error: "Missing slug or repository" }, 400);
   }
 
   const parsed = parseRepoUrl(body.repository);
@@ -117,21 +137,19 @@ github.post("/connect", async (c) => {
     return c.json({ error: "Project not found or not owned by you" }, 404);
   }
 
+  const repository = `${parsed.owner}/${parsed.repo}`;
+  const access = await checkRepoAccess(c.env, user.github_user_id, repository);
+  if (!access.allowed) {
+    return c.json({ error: access.reason }, 403);
+  }
+
   // Store the connection
+  const branch = body.branch || "main";
   await c.env.TOME_DB.prepare(
     "UPDATE projects SET github_repo = ?, github_installation_id = ?, github_branch = ? WHERE id = ?",
-  ).bind(
-    `${parsed.owner}/${parsed.repo}`,
-    body.installationId,
-    body.branch || "main",
-    project.id,
-  ).run();
+  ).bind(repository, access.grant.installationId, branch, project.id).run();
 
-  return c.json({
-    ok: true,
-    repository: `${parsed.owner}/${parsed.repo}`,
-    branch: body.branch || "main",
-  });
+  return c.json({ ok: true, repository, branch });
 });
 
 /**
@@ -139,7 +157,7 @@ github.post("/connect", async (c) => {
  * Disconnect a GitHub repository from a Tome project.
  */
 github.delete("/connect", async (c) => {
-  const user = c.get("user") as User;
+  const user = c.get("user");
   const body = await c.req.json<{ slug: string }>();
 
   if (!body.slug) {
@@ -166,7 +184,7 @@ github.delete("/connect", async (c) => {
  * Check the GitHub connection status for a project.
  */
 github.get("/status/:slug", async (c) => {
-  const user = c.get("user") as User;
+  const user = c.get("user");
   const slug = c.req.param("slug");
 
   const project = await c.env.TOME_DB.prepare(
@@ -191,123 +209,100 @@ github.get("/status/:slug", async (c) => {
 
 // ── Event handlers ──────────────────────────────────────
 
-async function handlePush(c: Context<{ Bindings: Env }>, payload: PushEvent) {
-  const repoFullName = payload.repository.full_name;
-  const ref = payload.ref; // e.g., "refs/heads/main"
-  const branch = ref.replace("refs/heads/", "");
-  const installationId = payload.installation?.id;
-
-  if (!installationId) {
-    return c.json({ error: "No installation ID in push event" }, 400);
+function handlePush(c: Context<GitHubRouteEnv>, payload: PushEvent) {
+  const prefix = "refs/heads/";
+  if (payload.deleted || !payload.ref.startsWith(prefix)) {
+    return c.json({ ok: true, message: "Ignored push outside a live branch" });
   }
 
-  // Find the project connected to this repo + branch
-  const project = await c.env.TOME_DB.prepare(
-    "SELECT p.slug, p.id, u.api_token FROM projects p JOIN users u ON p.user_id = u.id WHERE p.github_repo = ? AND p.github_branch = ?",
-  ).bind(repoFullName, branch).first<{
-    slug: string;
-    id: string;
-    api_token: string;
-  }>();
-
-  if (!project) {
-    return c.json({ ok: true, message: "No project connected to this repo/branch" });
-  }
-
-  // Get installation token and dispatch workflow
-  const appId = c.env.GITHUB_APP_ID;
-  const privateKey = c.env.GITHUB_APP_PRIVATE_KEY;
-
-  if (!appId || !privateKey) {
-    return c.json({ error: "GitHub App credentials not configured" }, 503);
-  }
-
-  try {
-    const token = await getInstallationToken(installationId, appId, privateKey);
-    const [owner, repo] = repoFullName.split("/");
-
-    const dispatched = await dispatchWorkflow(token, owner, repo, branch, "tome-deploy.yml", {
-      tome_token: project.api_token,
-      project_slug: project.slug,
-    });
-
-    if (dispatched) {
-      return c.json({ ok: true, message: "Build dispatched", slug: project.slug });
-    }
-
-    // Workflow file might not exist yet — that's OK
-    return c.json({ ok: true, message: "Workflow not found. Create .github/workflows/tome-deploy.yml in your repo." });
-  } catch (err) {
-    console.error("Failed to dispatch build:", err);
-    return c.json({ error: "Failed to dispatch build" }, 500);
-  }
+  const branch = payload.ref.slice(prefix.length);
+  return startBuilds(c, {
+    repository: payload.repository.full_name,
+    connectedBranch: branch,
+    ref: branch,
+  });
 }
 
-async function handlePullRequest(c: Context<{ Bindings: Env }>, payload: PullRequestEvent) {
+function handlePullRequest(c: Context<GitHubRouteEnv>, payload: PullRequestEvent) {
   if (payload.action !== "opened" && payload.action !== "synchronize") {
     return c.json({ ok: true, message: `Ignored PR action: ${payload.action}` });
   }
 
-  const repoFullName = payload.repository.full_name;
-  const installationId = payload.installation?.id;
-  const prBranch = payload.pull_request.head.ref;
-  const prNumber = payload.number;
-  const baseBranch = payload.pull_request.base.ref;
-
-  if (!installationId) {
-    return c.json({ error: "No installation ID in PR event" }, 400);
+  const { head, base } = payload.pull_request;
+  if (!head.repo?.id || head.repo.id !== base.repo?.id) {
+    return c.json({ ok: true, message: "Ignored PR from another or missing repository" });
   }
 
-  // Find the project connected to this repo (check base branch)
-  const project = await c.env.TOME_DB.prepare(
-    "SELECT p.slug, p.id, u.api_token FROM projects p JOIN users u ON p.user_id = u.id WHERE p.github_repo = ? AND p.github_branch = ?",
-  ).bind(repoFullName, baseBranch).first<{
-    slug: string;
-    id: string;
-    api_token: string;
-  }>();
+  return startBuilds(c, {
+    repository: payload.repository.full_name,
+    connectedBranch: base.ref,
+    ref: head.ref,
+    prNumber: payload.number,
+  });
+}
 
-  if (!project) {
-    return c.json({ ok: true, message: "No project connected to this repo" });
+/** Start a build for each connected project whose owner may use the repository. */
+async function startBuilds(c: Context<GitHubRouteEnv>, request: BuildRequest) {
+  const { results: projects } = await c.env.TOME_DB.prepare(
+    `SELECT p.slug, u.github_user_id FROM projects p JOIN users u ON p.user_id = u.id
+     WHERE p.github_repo = ? COLLATE NOCASE AND p.github_branch = ?`,
+  ).bind(request.repository, request.connectedBranch).all<ConnectedProject>();
+
+  if (projects.length === 0) {
+    return c.json({ ok: true, message: "No project connected to this repo/branch" });
   }
 
-  const appId = c.env.GITHUB_APP_ID;
-  const privateKey = c.env.GITHUB_APP_PRIVATE_KEY;
-
-  if (!appId || !privateKey) {
+  if (!c.env.GITHUB_APP_ID || !c.env.GITHUB_APP_PRIVATE_KEY) {
     return c.json({ error: "GitHub App credentials not configured" }, 503);
   }
 
+  const builds = await Promise.all(projects.map((project) => startBuild(c.env, project, request)));
+  const failed = builds.filter((build) => !build.dispatched);
+  if (failed.length > 0) {
+    console.error(`Builds not dispatched for ${request.repository}:`, failed);
+  }
+  return c.json({ ok: failed.length === 0, builds });
+}
+
+async function startBuild(env: Env, project: ConnectedProject, request: BuildRequest): Promise<BuildResult> {
+  const { slug } = project;
+  const access = await checkRepoAccess(env, project.github_user_id, request.repository);
+  if (!access.allowed) {
+    return { slug, dispatched: false, reason: access.reason };
+  }
+
+  const { ref, prNumber } = request;
+  if (prNumber === undefined) {
+    return { slug, ...await dispatchWorkflow(access.grant, ref, { project_slug: slug }) };
+  }
+
+  const preview = await dispatchWorkflow(access.grant, ref, {
+    project_slug: slug,
+    preview: "true",
+    pr_number: String(prNumber),
+  });
+  if (preview.dispatched) {
+    await commentPreviewUrl(access.grant, prNumber, ref, slug);
+  }
+  return { slug, ...preview };
+}
+
+/** The build is already running, so a failed comment is logged and does not fail the build. */
+async function commentPreviewUrl(grant: RepoGrant, prNumber: number, prBranch: string, slug: string) {
   try {
-    const token = await getInstallationToken(installationId, appId, privateKey);
-    const [owner, repo] = repoFullName.split("/");
-
-    // Dispatch preview build
-    const dispatched = await dispatchWorkflow(token, owner, repo, prBranch, "tome-deploy.yml", {
-      tome_token: project.api_token,
-      project_slug: project.slug,
-      preview: "true",
-      pr_number: String(prNumber),
-    });
-
-    if (dispatched) {
-      // Post a comment with the preview URL
-      const branchSlug = prBranch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      const previewUrl = `https://${branchSlug}.preview.${project.slug}.tome.center`;
-
-      await postPrComment(
-        token,
-        owner,
-        repo,
-        prNumber,
-        `## Tome Preview\n\nA preview deployment is building for this PR.\n\n**Preview URL:** ${previewUrl}\n\n---\n*Deployed by [Tome](https://tome.center)*`,
-      );
+    const branchSlug = await previewBranchSlug(slug, prBranch);
+    if (!branchSlug) {
+      console.error(`Cannot build a preview URL for ${slug} on pull request ${prNumber} (${prBranch})`);
+      return;
     }
-
-    return c.json({ ok: true, message: "Preview build dispatched" });
+    const previewUrl = siteUrl(slug, branchSlug);
+    await postPrComment(
+      grant,
+      prNumber,
+      `## Tome Preview\n\nA preview deployment is building for this PR.\n\n**Preview URL:** ${previewUrl}\n\n---\n*Deployed by [Tome](https://tome.center)*`,
+    );
   } catch (err) {
-    console.error("Failed to dispatch preview build:", err);
-    return c.json({ error: "Failed to dispatch preview build" }, 500);
+    console.error(`Failed to post the preview URL on pull request ${prNumber}:`, err);
   }
 }
 

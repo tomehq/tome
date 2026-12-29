@@ -24,6 +24,8 @@ export interface User {
   api_token: string;
   stripe_customer_id: string | null;
   plan: string;
+  /** Set only from GitHub's own answer at GitHub sign-in. Empty for users who never signed in with GitHub. */
+  github_user_id?: number | null;
   created_at: string;
   updated_at: string;
 }

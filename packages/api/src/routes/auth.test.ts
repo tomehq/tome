@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import { Hono } from "hono";
 import type { Env, User } from "../types.js";
 import { auth } from "../middleware/auth.js";
+import { createLocalEnv } from "../test-support/local-env.js";
 import { authRoutes } from "./auth.js";
 
 const testUser: User = {
@@ -189,5 +190,207 @@ describe("auth routes", () => {
       const body = await res.json() as any;
       expect(body.error).toContain("Unknown provider");
     });
+  });
+});
+
+describe("OAuth sign-in with local D1", () => {
+  const EXISTING = { id: "existing", email: "owner@example.test", token: "existing-account-token" };
+  const GITHUB_ID = 5001;
+  let env: Env;
+  let dispose: () => Promise<void>;
+
+  beforeAll(async () => {
+    ({ env, dispose } = await createLocalEnv());
+  });
+
+  afterAll(() => dispose());
+
+  beforeEach(async () => {
+    await env.TOME_DB.prepare("DELETE FROM users").run();
+    await env.TOME_DB.prepare("INSERT INTO users (id, email, api_token) VALUES (?, ?, ?)")
+      .bind(EXISTING.id, EXISTING.email, EXISTING.token).run();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubProviders(responses: Record<string, unknown>) {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const body = responses[url];
+      return body ? Response.json(body) : Response.json({ message: "Not Found" }, { status: 404 });
+    });
+  }
+
+  function stubGitHub(
+    emails: Array<{ email: string; primary: boolean; verified: boolean }>,
+    profile: { id?: number; email?: string | null } = {},
+  ) {
+    stubProviders({
+      "https://github.com/login/oauth/access_token": { access_token: "fake-oauth-token", token_type: "bearer" },
+      "https://api.github.com/user": { id: GITHUB_ID, login: "owner", name: "Owner", email: null, ...profile },
+      "https://api.github.com/user/emails": emails,
+    });
+  }
+
+  function stubGoogle(profile: Record<string, unknown>) {
+    stubProviders({
+      "https://oauth2.googleapis.com/token": { access_token: "fake-oauth-token" },
+      "https://www.googleapis.com/oauth2/v2/userinfo": { id: "1", name: "Owner", ...profile },
+    });
+  }
+
+  async function signIn(provider: "github" | "google", extra: Record<string, unknown> = {}) {
+    const res = await makeApp().request("/oauth/callback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, code: "code", redirectUri: "http://localhost", ...extra }),
+    }, env);
+    return { status: res.status, body: await res.json() as { token?: string; email?: string; error?: string } };
+  }
+
+  async function githubUserIdOf(email: string) {
+    return env.TOME_DB.prepare("SELECT github_user_id FROM users WHERE email = ?")
+      .bind(email).first("github_user_id");
+  }
+
+  async function userCount() {
+    return env.TOME_DB.prepare("SELECT COUNT(*) AS total FROM users").first("total");
+  }
+
+  it("refuses a GitHub account whose only email is not verified", async () => {
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: false }]);
+
+    const { status, body } = await signIn("github");
+
+    expect.soft(status).toBe(400);
+    expect.soft(body.error).toContain("verified email");
+    expect.soft(body.token).toBeUndefined();
+    expect(await githubUserIdOf(EXISTING.email)).toBeNull();
+  });
+
+  it("ignores a public profile email that is not in the verified list", async () => {
+    stubGitHub([
+      { email: EXISTING.email, primary: false, verified: false },
+      { email: "attacker@example.test", primary: true, verified: true },
+    ], { email: EXISTING.email });
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(200);
+    expect.soft(body.email).toBe("attacker@example.test");
+    expect(body.token).not.toBe(EXISTING.token);
+  });
+
+  it("keeps matching an account by its verified public profile email", async () => {
+    stubGitHub([
+      { email: "primary@example.test", primary: true, verified: true },
+      { email: EXISTING.email, primary: false, verified: true },
+    ], { email: EXISTING.email });
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(200);
+    expect(body.token).toBe(EXISTING.token);
+  });
+
+  it("uses the verified primary email when the profile email is private", async () => {
+    stubGitHub([
+      { email: "other@example.test", primary: false, verified: true },
+      { email: EXISTING.email, primary: true, verified: true },
+    ]);
+
+    expect((await signIn("github")).body.token).toBe(EXISTING.token);
+  });
+
+  it("falls back to any verified email when the primary email is not verified", async () => {
+    stubGitHub([
+      { email: "primary@example.test", primary: true, verified: false },
+      { email: EXISTING.email, primary: false, verified: true },
+    ]);
+
+    expect((await signIn("github")).body.token).toBe(EXISTING.token);
+  });
+
+  it("records the GitHub account id for a new user and never reads it from the client", async () => {
+    stubGitHub([{ email: "new@example.test", primary: true, verified: true }]);
+
+    const { status } = await signIn("github", { githubUserId: 9999, github_user_id: 9999 });
+
+    expect(status).toBe(200);
+    expect(await githubUserIdOf("new@example.test")).toBe(GITHUB_ID);
+  });
+
+  it("links an existing account by verified email on first GitHub sign-in", async () => {
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: true }]);
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(200);
+    expect(body.token).toBe(EXISTING.token);
+    expect(await githubUserIdOf(EXISTING.email)).toBe(GITHUB_ID);
+  });
+
+  it("returns the same account after the GitHub email changes", async () => {
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: true }]);
+    await signIn("github");
+    stubGitHub([{ email: "changed@example.test", primary: true, verified: true }]);
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(200);
+    expect.soft(body.email).toBe(EXISTING.email);
+    expect(body.token).toBe(EXISTING.token);
+    expect(await userCount()).toBe(1);
+  });
+
+  it("refuses to link a second GitHub id without changing the account", async () => {
+    await env.TOME_DB.prepare("UPDATE users SET github_user_id = ?").bind(GITHUB_ID).run();
+    const before = await env.TOME_DB.prepare("SELECT * FROM users").first();
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: true }], { id: 5002 });
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(409);
+    expect(body.error).toContain("different GitHub account");
+    expect(body.token).toBeUndefined();
+    expect(await userCount()).toBe(1);
+    expect(await env.TOME_DB.prepare("SELECT * FROM users").first()).toEqual(before);
+  });
+
+  it("allows multiple unlinked accounts but enforces unique GitHub ids in D1", async () => {
+    await env.TOME_DB.prepare(
+      "INSERT INTO users (id, email, api_token) VALUES ('other', 'other@example.test', 'other-token')",
+    ).run();
+    await expect(env.TOME_DB.prepare("UPDATE users SET github_user_id = ?").bind(GITHUB_ID).run())
+      .rejects.toThrow("UNIQUE constraint failed: users.github_user_id");
+  });
+
+  it("does not sign in when GitHub returns no account id", async () => {
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: true }], { id: undefined });
+
+    const { status, body } = await signIn("github");
+
+    expect(status).toBe(500);
+    expect(body.token).toBeUndefined();
+  });
+
+  it.each([false, undefined, "true"])("refuses a Google account when verified_email is %s", async (verified) => {
+    stubGoogle({ email: EXISTING.email, verified_email: verified });
+
+    const { status, body } = await signIn("google");
+
+    expect.soft(status).toBe(400);
+    expect.soft(body.error).toContain("not verified");
+    expect.soft(body.token).toBeUndefined();
+    expect(await userCount()).toBe(1);
+  });
+
+  it("signs in with a verified Google email and leaves the GitHub id empty", async () => {
+    stubGoogle({ email: EXISTING.email, verified_email: true });
+
+    const { status, body } = await signIn("google");
+
+    expect(status).toBe(200);
+    expect(body.token).toBe(EXISTING.token);
+    expect(await githubUserIdOf(EXISTING.email)).toBeNull();
   });
 });

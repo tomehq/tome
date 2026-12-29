@@ -257,6 +257,86 @@ describe("Project Detail", () => {
   });
 });
 
+// ── GitHub connect form ────────────────────────────────────
+
+describe("GitHub connect form", () => {
+  beforeEach(() => {
+    localStorage.setItem("tome_token", "tome_test123");
+    window.history.replaceState(null, "", "/dashboard/project/my-docs");
+  });
+
+  async function submitRepository(connectResponse: () => Response) {
+    const connectRequests: unknown[] = [];
+    const otherRoutes = mockFetch();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, opts?: RequestInit) => {
+      if (new URL(url).pathname !== "/api/github/connect") return otherRoutes(url, opts);
+      connectRequests.push(JSON.parse(String(opts?.body)));
+      return connectResponse();
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("GitHub repository"), "acme/docs{Enter}");
+    return connectRequests;
+  }
+
+  async function disconnectRepository(response: Response) {
+    const otherRoutes = mockFetch();
+    const requests: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (url: string, opts: RequestInit = {}) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/github/status/my-docs") {
+        return Response.json({ connected: true, repository: "acme/docs", branch: "main" });
+      }
+      if (path !== "/api/github/connect") return otherRoutes(url, opts);
+      requests.push(opts);
+      return response;
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+    return requests;
+  }
+
+  it("disconnects the current project and shows the connect form", async () => {
+    const requests = await disconnectRepository(Response.json({ ok: true }));
+
+    expect(requests).toMatchObject([{
+      method: "DELETE",
+      body: JSON.stringify({ slug: "my-docs" }),
+      headers: { Authorization: "Bearer tome_test123" },
+    }]);
+    expect(await screen.findByLabelText("GitHub repository")).toBeInTheDocument();
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  });
+
+  it("shows a disconnect error and keeps the repository connected", async () => {
+    await disconnectRepository(Response.json({ error: "Project not found" }, { status: 404 }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Project not found");
+    expect(screen.getByText("acme/docs")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeEnabled();
+  });
+
+  it("connects a repository without sending an installation id", async () => {
+    const requests = await submitRepository(
+      () => Response.json({ ok: true, repository: "acme/docs", branch: "main" }),
+    );
+
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("acme/docs")).toBeInTheDocument();
+    expect(requests).toEqual([{ slug: "my-docs", repository: "acme/docs", branch: "main" }]);
+  });
+
+  it("shows why the server refused the connection", async () => {
+    await submitRepository(
+      () => Response.json({ error: "Sign in to Tome with GitHub first." }, { status: 403 }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to Tome with GitHub first.");
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  });
+});
+
 // ── Billing ────────────────────────────────────────────────
 
 describe("Billing", () => {

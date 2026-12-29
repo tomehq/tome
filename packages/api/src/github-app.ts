@@ -7,7 +7,117 @@
  * user's own repository.
  */
 
+import type { Env } from "./types.js";
 import { base64url } from "./utils.js";
+
+type GitHubAppCredentials = Pick<Env, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY">;
+
+/** The workflow file in the customer's repository that builds and deploys the site. */
+const DEPLOY_WORKFLOW = "tome-deploy.yml";
+
+/** A repository that a user may write to, with the App's token for it. */
+export interface RepoGrant {
+  owner: string;
+  repo: string;
+  installationId: number;
+  token: string;
+}
+
+export type RepoAccess =
+  | { allowed: true; grant: RepoGrant }
+  | { allowed: false; reason: string };
+
+export type DispatchResult =
+  | { dispatched: true }
+  | { dispatched: false; reason: string };
+
+/** Send a request to the GitHub REST API as the App (JWT) or as an installation (token). */
+export function githubRequest(
+  credential: string,
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<Response> {
+  const hasBody = init.body !== undefined;
+  return fetch(`https://api.github.com${path}`, {
+    method: init.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${credential}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Tome-Deploy-Bot",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(hasBody ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
+  });
+}
+
+async function getFromGitHub<T>(credential: string, path: string): Promise<T> {
+  const res = await githubRequest(credential, path);
+  if (!res.ok) throw new Error(`GitHub answered ${res.status} to GET ${path}`);
+  return res.json() as Promise<T>;
+}
+
+/**
+ * Decide whether a Tome user may use a repository.
+ *
+ * The answer comes only from GitHub and the account id stored at sign-in.
+ * Any GitHub error or missing value means no access.
+ */
+export async function checkRepoAccess(
+  credentials: GitHubAppCredentials,
+  githubUserId: number | null | undefined,
+  repository: string,
+): Promise<RepoAccess> {
+  if (!githubUserId) {
+    return {
+      allowed: false,
+      reason: "Sign in to Tome with GitHub first. Tome uses your GitHub account to confirm your access to the repository.",
+    };
+  }
+
+  try {
+    const grant = await findWriteGrant(credentials, githubUserId, repository);
+    if (grant) return { allowed: true, grant };
+  } catch (err) {
+    console.error(`GitHub access check failed for ${repository}:`, err);
+  }
+
+  return {
+    allowed: false,
+    reason: `GitHub did not confirm write access to ${repository}. Install the Tome Deploy app on the repository and make sure that your GitHub account can write to it.`,
+  };
+}
+
+async function findWriteGrant(
+  credentials: GitHubAppCredentials,
+  githubUserId: number,
+  repository: string,
+): Promise<RepoGrant | null> {
+  const parsed = parseRepoUrl(repository);
+  if (!parsed) return null;
+  const { owner, repo } = parsed;
+  const { GITHUB_APP_ID: appId, GITHUB_APP_PRIVATE_KEY: privateKey } = credentials;
+  if (!appId || !privateKey) throw new Error("GitHub App credentials not configured");
+
+  const jwt = await generateAppJwt(appId, privateKey);
+  const installation = await getFromGitHub<{ id?: number }>(jwt, `/repos/${owner}/${repo}/installation`);
+  if (!installation.id) return null;
+
+  const token = await getInstallationToken(installation.id, repo, jwt);
+
+  // Logins can change and be reused, so resolve the current one from the stored id.
+  const account = await getFromGitHub<{ login?: string }>(token, `/user/${githubUserId}`);
+  if (!account.login) return null;
+
+  const collaborator = await getFromGitHub<{ permission?: string; user?: { id?: number } | null }>(
+    token,
+    `/repos/${owner}/${repo}/collaborators/${encodeURIComponent(account.login)}/permission`,
+  );
+  const canWrite = collaborator.permission === "write" || collaborator.permission === "admin";
+  if (!canWrite || collaborator.user?.id !== githubUserId) return null;
+
+  return { owner, repo, installationId: installation.id, token };
+}
 
 /**
  * Generate a JWT for GitHub App authentication.
@@ -42,95 +152,70 @@ export async function generateAppJwt(
   return `${signingInput}.${signatureB64}`;
 }
 
-/**
- * Get an installation access token for a specific GitHub App installation.
- */
-export async function getInstallationToken(
-  installationId: number,
-  appId: string,
-  privateKeyPem: string,
-): Promise<string> {
-  const jwt = await generateAppJwt(appId, privateKeyPem);
-
-  const res = await fetch(
-    `https://api.github.com/app/installations/${installationId}/access_tokens`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${jwt}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "Tome-Deploy-Bot",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    },
-  );
+async function getInstallationToken(installationId: number, repo: string, jwt: string): Promise<string> {
+  const res = await githubRequest(jwt, `/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    body: { repositories: [repo] },
+  });
 
   if (!res.ok) {
     const err = await res.text();
     throw new Error(`Failed to get installation token (${res.status}): ${err}`);
   }
 
-  const data = await res.json() as { token: string };
+  const data = await res.json() as { token?: string };
+  if (!data.token) throw new Error("GitHub returned no installation token");
   return data.token;
 }
 
 /**
  * Dispatch a workflow_dispatch event to trigger a build in the user's repo.
  * This creates a GitHub Actions workflow run.
+ *
+ * Inputs are visible in the run's logs, so never put a secret in them.
  */
 export async function dispatchWorkflow(
-  token: string,
-  owner: string,
-  repo: string,
+  { token, owner, repo }: RepoGrant,
   ref: string,
-  workflowFile: string = "tome-deploy.yml",
-  inputs: Record<string, string> = {},
-): Promise<boolean> {
-  const res = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFile}/dispatches`,
-    {
+  inputs: Record<string, string>,
+): Promise<DispatchResult> {
+  let res: Response;
+  try {
+    res = await githubRequest(token, `/repos/${owner}/${repo}/actions/workflows/${DEPLOY_WORKFLOW}/dispatches`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "Tome-Deploy-Bot",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ ref, inputs }),
-    },
-  );
+      body: { ref, inputs },
+    });
+  } catch (err) {
+    return { dispatched: false, reason: `Could not reach GitHub: ${err instanceof Error ? err.message : String(err)}` };
+  }
 
   // 204 = success (no content)
-  return res.status === 204;
+  if (res.status === 204) return { dispatched: true };
+
+  const { message } = await res.json().catch(() => ({})) as { message?: string };
+  const reason = `GitHub answered ${res.status}: ${message ?? "no reason given"}`;
+  if (res.status === 404) {
+    return {
+      dispatched: false,
+      reason: `${reason}. Make sure that .github/workflows/${DEPLOY_WORKFLOW} exists on the default branch.`,
+    };
+  }
+  return { dispatched: false, reason };
 }
 
 /**
  * Post a comment on a pull request with the preview URL.
  */
 export async function postPrComment(
-  token: string,
-  owner: string,
-  repo: string,
+  { token, owner, repo }: RepoGrant,
   prNumber: number,
   body: string,
-): Promise<boolean> {
-  const res = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/issues/${prNumber}/comments`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "Tome-Deploy-Bot",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ body }),
-    },
-  );
-
-  return res.ok;
+): Promise<void> {
+  const res = await githubRequest(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`, {
+    method: "POST",
+    body: { body },
+  });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status} to the pull request comment`);
 }
 
 /**
@@ -171,15 +256,21 @@ export async function verifyWebhookSignature(
  * Supports: https://github.com/owner/repo, https://github.com/owner/repo.git, owner/repo
  */
 export function parseRepoUrl(url: string): { owner: string; repo: string } | null {
-  // Direct owner/repo format
-  const directMatch = url.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
-  if (directMatch) return { owner: directMatch[1], repo: directMatch[2] };
+  const match =
+    // Direct owner/repo format
+    url.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/) ??
+    // GitHub URL format
+    url.match(/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/);
+  if (!match) return null;
 
-  // GitHub URL format
-  const urlMatch = url.match(/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/);
-  if (urlMatch) return { owner: urlMatch[1], repo: urlMatch[2] };
+  const [, owner, repo] = match;
+  if (isDotSegment(owner) || isDotSegment(repo)) return null;
+  return { owner, repo };
+}
 
-  return null;
+/** URL parsers resolve "." and ".." segments, so either one can point a GitHub API path at another repository. */
+export function isDotSegment(segment: string): boolean {
+  return segment === "." || segment === "..";
 }
 
 // ── Crypto helpers ──────────────────────────────────────

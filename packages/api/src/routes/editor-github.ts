@@ -4,15 +4,11 @@
  * this module commits the markdown file back to the repo.
  */
 
-import type { Env } from "../types.js";
-import { getInstallationToken } from "../github-app.js";
+import { githubRequest, type RepoGrant } from "../github-app.js";
 
 interface GitHubSyncOptions {
-  env: Env;
-  owner: string;
-  repo: string;
+  grant: RepoGrant;
   branch: string;
-  installationId: number;
   filePath: string;
   content: string;
   commitMessage: string;
@@ -23,62 +19,30 @@ interface GitHubSyncOptions {
  * Uses the GitHub Contents API to create a commit.
  */
 export async function syncToGitHub(options: GitHubSyncOptions): Promise<{ sha: string } | null> {
-  const { env, owner, repo, branch, installationId, filePath, content, commitMessage } = options;
-
-  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
-    return null;
-  }
+  const { grant: { owner, repo, token }, branch, filePath, content, commitMessage } = options;
+  const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+  const contentsPath = `/repos/${owner}/${repo}/contents/${encodedPath}`;
 
   try {
-    const token = await getInstallationToken(installationId, env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
-
-    // Check if file already exists (to get its SHA for updates)
+    const getRes = await githubRequest(token, `${contentsPath}?ref=${encodeURIComponent(branch)}`);
     let existingSha: string | undefined;
-    try {
-      const getRes = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "User-Agent": "Tome-Editor",
-            "X-GitHub-Api-Version": "2022-11-28",
-          },
-        },
-      );
-      if (getRes.ok) {
-        const data = await getRes.json() as { sha: string };
-        existingSha = data.sha;
-      }
-    } catch {
-      // File doesn't exist yet — that's fine, we'll create it
+    if (getRes.ok) {
+      const { sha } = await getRes.json() as { sha?: string };
+      if (typeof sha !== "string" || !sha) throw new Error("GitHub returned no file SHA");
+      existingSha = sha;
+    } else if (getRes.status !== 404) {
+      throw new Error(`GitHub answered ${getRes.status} to the file lookup`);
     }
 
-    // Create or update the file
-    const body: Record<string, unknown> = {
-      message: commitMessage,
-      content: btoa(unescape(encodeURIComponent(content))), // UTF-8 safe base64
-      branch,
-    };
-
-    if (existingSha) {
-      body.sha = existingSha;
-    }
-
-    const putRes = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "Tome-Editor",
-          "X-GitHub-Api-Version": "2022-11-28",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
+    const putRes = await githubRequest(token, contentsPath, {
+      method: "PUT",
+      body: {
+        message: commitMessage,
+        content: btoa(unescape(encodeURIComponent(content))), // UTF-8 safe base64
+        branch,
+        sha: existingSha,
       },
-    );
+    });
 
     if (!putRes.ok) {
       const err = await putRes.text();
