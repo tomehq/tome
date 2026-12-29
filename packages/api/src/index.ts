@@ -267,7 +267,10 @@ app.notFound((c) =>
 export default Object.assign(app, {
   // Cloudflare runs each cron in wrangler.toml separately, so a failed job can't stop another.
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    if (event.cron === "0 0 * * *") await Promise.all([cleanUpChat(env.TOME_DB), cleanUpEvents(env.TOME_DB)]);
-    else await cleanupHosting(env);
+    if (event.cron !== "0 0 * * *") return cleanupHosting(env);
+    // The Worker may stop as soon as this rejects, so let both finish first.
+    const jobs = await Promise.allSettled([cleanUpChat(env.TOME_DB), cleanUpEvents(env.TOME_DB)]);
+    const errors = jobs.flatMap(job => job.status === "rejected" ? [job.reason] : []);
+    if (errors.length) throw new AggregateError(errors, `Daily cleanup failed: ${errors.join("; ")}`);
   },
 });

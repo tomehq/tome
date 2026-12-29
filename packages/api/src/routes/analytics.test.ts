@@ -266,6 +266,20 @@ describe("hosted analytics with D1", () => {
       .toEqual([{ id: "recent" }]);
   });
 
+  it("finishes expiring events before it reports a failed chat cleanup", async () => {
+    const { db } = await setup();
+    let expired = false;
+    const failing = {
+      batch: async () => { throw new Error("chat tables are locked"); },
+      prepare: (sql: string) => sql.startsWith("DELETE FROM analytics_events")
+        ? { run: async () => { await db.prepare(sql).run(); expired = true; } }
+        : db.prepare(sql),
+    } as unknown as D1Database;
+    await expect(api.scheduled({ cron: "0 0 * * *" } as ScheduledController,
+      { TOME_DB: failing } as Env, {} as ExecutionContext)).rejects.toThrow("chat tables are locked");
+    expect(expired).toBe(true);
+  });
+
   it("limits all event types together per visitor", async () => {
     const { send, db } = await setup();
     expect((await send({ type: "pageview" })).status).toBe(200);

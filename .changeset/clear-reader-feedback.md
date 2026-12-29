@@ -7,4 +7,4 @@ Include analytics and plugin head tags on nested pages. Count in-app page visits
 
 The feedback widget remembers ratings in the browser. If readers leave before submitting a comment, it tries to send just the rating.
 
-To turn off Tome analytics, set `analytics: false` in `tome.config.js`, rebuild and deploy. Tome Cloud removes events older than 12 months when it records a new event. Deleting a project also deletes its analytics events.
+To turn off Tome analytics, set `analytics: false` in `tome.config.js`, rebuild and deploy. Tome Cloud deletes events after 12 months. Deleting a project also deletes its analytics events.
