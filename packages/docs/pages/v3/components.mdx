@@ -41,23 +41,21 @@ Callouts support a `type` prop for different styles:
 
 ## Tabs
 
-Present content variants — useful for multiple languages or platform-specific instructions:
+Use one `<Tab>` per label in `items`, in the same order. The first tab opens by default.
 
 <Tabs items={["npm", "pnpm", "yarn"]}>
-  <div>npm install @tomehq/cli</div>
-  <div>pnpm add @tomehq/cli</div>
-  <div>yarn add @tomehq/cli</div>
+  <Tab>npm install @tomehq/cli</Tab>
+  <Tab>pnpm add @tomehq/cli</Tab>
+  <Tab>yarn add @tomehq/cli</Tab>
 </Tabs>
 
 ```mdx
 <Tabs items={["npm", "pnpm", "yarn"]}>
-  <div>npm install @tomehq/cli</div>
-  <div>pnpm add @tomehq/cli</div>
-  <div>yarn add @tomehq/cli</div>
+  <Tab>npm install @tomehq/cli</Tab>
+  <Tab>pnpm add @tomehq/cli</Tab>
+  <Tab>yarn add @tomehq/cli</Tab>
 </Tabs>
 ```
-
-The active tab persists across page navigations within the same session.
 
 ## Card
 

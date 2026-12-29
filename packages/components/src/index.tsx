@@ -78,11 +78,18 @@ export function Callout({ type = "info", title, children }: CalloutProps) {
 // ── TABS ─────────────────────────────────────────────────
 export interface TabsProps {
   items: string[];
-  children: React.ReactNode[];
+  children: React.ReactNode;
+}
+
+export function Tab({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>;
 }
 
 export function Tabs({ items, children }: TabsProps) {
   const [active, setActive] = useState(0);
+  const panels = React.Children.toArray(children).filter(
+    (child) => typeof child !== "string" || child.trim() !== ""
+  );
   return (
     <div style={{ marginBottom: 20 }}>
       <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)" }}>
@@ -107,7 +114,7 @@ export function Tabs({ items, children }: TabsProps) {
         ))}
       </div>
       <div style={{ padding: "16px 0" }}>
-        {children[active]}
+        {panels[active]}
       </div>
     </div>
   );

@@ -31,6 +31,7 @@ import overrides from "virtual:tome/overrides";
 import {
   Callout,
   Tabs,
+  Tab,
   Card,
   CardGroup,
   Steps,
@@ -49,6 +50,7 @@ import {
 const MDX_COMPONENTS: Record<string, React.ComponentType<any>> = {
   Callout,
   Tabs,
+  Tab,
   Card,
   CardGroup,
   Steps,
