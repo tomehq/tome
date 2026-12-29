@@ -49,6 +49,8 @@ const allPages = [
   { id: "theming", title: "Theming", description: "Customize your theme" },
 ];
 
+const onNavigate = vi.fn();
+
 function renderShell(configOverrides = {}) {
   return render(
     <Shell
@@ -59,7 +61,7 @@ function renderShell(configOverrides = {}) {
       pageTitle="Introduction"
       headings={[]}
       allPages={allPages}
-      onNavigate={() => {}}
+      onNavigate={onNavigate}
     />
   );
 }
@@ -83,6 +85,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   chatFetch.mockClear();
+  onNavigate.mockClear();
   vi.useRealTimers();
 });
 
@@ -121,14 +124,83 @@ describe("AI Search in SearchModal", () => {
 
   it("never selects a previous query's result and allows explicit selection while pending", async () => {
     const input = await searchFor("Configure");
-    await screen.findByText("How to configure");
+    const previous = await screen.findByText("How to configure");
     fireEvent.change(input, { target: { value: "Theming" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(input).toBeInTheDocument();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    expect(previous).toBeVisible();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByText("Search docs");
     expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages[0].content).toBe("Theming");
+  });
+
+  it("keeps results until the next search finishes and clears them on empty input", async () => {
+    const input = await searchFor("Configure");
+    const previous = await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "unknown" } });
+    expect(previous).toBeVisible();
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    await screen.findByText("No results found");
+    expect(previous).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Theming" } });
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    const next = await screen.findByText("Customize your theme");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(next).not.toBeInTheDocument();
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+  });
+
+  it("does not reuse a finished empty search when the reader backspaces", async () => {
+    const input = await searchFor("unknown");
+    await screen.findByText("No results found");
+    fireEvent.change(input, { target: { value: "unknowns" } });
+    fireEvent.change(input, { target: { value: "unknown" } });
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    await screen.findByText("No results found");
+  });
+
+  it.each(["click", "keyboard"])("opens a visible previous result by %s while pending", async method => {
+    const input = await searchFor("Configure");
+    const previous = await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    if (method === "click") {
+      fireEvent.click(previous);
+    } else {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(onNavigate).toHaveBeenCalledWith("config");
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets a highlight on the second old result to the first new result", async () => {
+    const input = await searchFor("tion");
+    await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await screen.findByText("Customize your theme");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNavigate).toHaveBeenCalledWith("theming");
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an explicit Ask AI selection when the result count changes", async () => {
+    const input = await searchFor("Configure");
+    await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "tion" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await screen.findByText("Welcome to the docs");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages[0].content).toBe("tion");
   });
 
   it("ignores an empty Pagefind response for a superseded query", async () => {

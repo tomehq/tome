@@ -1582,11 +1582,15 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
   initialQuery: string;
   onAsk?: (question: string) => void;
 }) {
-  const [q, setQ] = useState(initialQuery);
-  const [matches, setMatches] = useState<SearchResult[] | null>(null);
+  // Each edit is a distinct search, even if the reader types back to the same text.
+  const [query, setQuery] = useState({ text: initialQuery });
+  const [matches, setMatches] = useState<{
+    query: typeof query;
+    items: SearchResult[];
+    usingFallback: boolean;
+  } | null>(null);
   const [selection, setSelection] = useState<number | "ask" | null>(null);
   const pagefindReady = useRef<Promise<PagefindClient | null>>(null);
-  const [usingFallback, setUsingFallback] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Try to initialize Pagefind on mount
@@ -1633,25 +1637,27 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
 
   // Debounced search on query change
   useEffect(() => {
-    if (!q.trim()) return;
+    if (!query.text.trim()) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const pagefind = await pagefindReady.current;
       if (cancelled) return;
-      const items = await doSearch(q, pagefind);
+      const items = await doSearch(query.text, pagefind);
       if (cancelled) return;
-      setUsingFallback(!pagefind);
-      setMatches(items);
-      (window as any).__tome?.trackSearch(q, items.length);
+      setMatches({ query, items, usingFallback: !pagefind });
+      setSelection(previous => previous === "ask" ? "ask" : null);
+      (window as any).__tome?.trackSearch(query.text, items.length);
     }, 120);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [q, doSearch, basePath]);
+  }, [query, doSearch, basePath]);
 
-  const results = matches ?? [];
-  const ask = onAsk && q.trim() ? () => onAsk(q.trim()) : undefined;
+  const results = matches?.items ?? [];
+  const current = matches?.query === query;
+  const question = query.text.trim();
+  const ask = onAsk && question ? () => onAsk(question) : undefined;
   const count = results.length + (ask ? 1 : 0);
   // No default selection while pending. An explicit Ask choice survives late results.
-  const selected = selection === "ask" ? results.length : selection ?? (matches ? 0 : -1);
+  const selected = selection === "ask" ? results.length : selection ?? (current ? 0 : -1);
   // Keyboard navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !count) return;
@@ -1681,9 +1687,10 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--bd)" }}>
           <SearchIcon />
-          <input ref={inputRef} value={q} onChange={e => {
-            setQ(e.target.value);
-            setMatches(null);
+          <input ref={inputRef} value={query.text} onChange={e => {
+            const text = e.target.value;
+            setQuery({ text });
+            if (!text.trim()) setMatches(null);
             setSelection(null);
           }}
             onKeyDown={handleKeyDown}
@@ -1709,12 +1716,12 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
             </button>
           ))}
         </div>}
-        {matches?.length === 0 && (
+        {current && results.length === 0 && (
           <div style={{ padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14 }}>
             No results found
           </div>
         )}
-        {usingFallback && q && results.length > 0 && (
+        {matches?.usingFallback && results.length > 0 && (
           <div style={{ padding: "6px 18px 10px", fontSize: 11, color: "var(--txM)", textAlign: "center" }}>
             Showing title matches. Build your site for full-text search.
           </div>
@@ -1725,7 +1732,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
               background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
               font: "inherit", fontSize: 14, border: "none", borderTop: "1px solid var(--bd)",
               overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
-            <strong>Ask AI:</strong> {q.trim()}
+            <strong>Ask AI:</strong> {question}
           </button>
         )}
       </div>
