@@ -63,15 +63,15 @@ const SearchIcon = () => (
 
 const CONFIG_CODE = `export default {
   name: "My Docs",
-  logo: "./assets/logo.svg",
   theme: {
     accent: "#8b3a2f",
     preset: "editorial",
   },
-  sidebar: [
-    { label: "Getting Started", path: "/start" },
-    { label: "API Reference",   path: "/api"   },
-    { label: "Guides",          path: "/guides" },
+  navigation: [
+    {
+      group: "Overview",
+      pages: ["index"],
+    },
   ],
   search: { provider: "local" },
 };`;
@@ -516,9 +516,8 @@ function HeroContent() {
       <div>
         <div
           style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 500, color: "var(--accent)", letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 24 }}
-          aria-label="Introducing version 4.0"
         >
-          <SparkleIcon /> INTRODUCING V4.0
+          <SparkleIcon /> Open-source docs platform
         </div>
         <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "clamp(40px, 5vw, 64px)", fontWeight: 400, lineHeight: 1.05, letterSpacing: "-0.02em", marginBottom: 24 }}>
           Beautiful docs,<br />
@@ -533,7 +532,7 @@ function HeroContent() {
         </div>
         <div className="hero-badges" style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--tx2)", fontFamily: "Inter, sans-serif" }}><CheckIcon /> Optimized for Agents</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--tx2)", fontFamily: "Inter, sans-serif" }}><CheckIcon /> 4 theme presets included</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--tx2)", fontFamily: "Inter, sans-serif" }}><CheckIcon /> 10 theme presets included</span>
         </div>
       </div>
       <LiquidRing block radius={8} bg="#ffffff">
@@ -557,7 +556,7 @@ function HeroContent() {
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 18, fontWeight: 600, color: "#1a1716", marginBottom: 8, fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic" }}>Introduction</div>
               <p style={{ fontSize: 11, lineHeight: 1.7, color: "#4a443e", marginBottom: 14 }}>
-                Tome is an open-source documentation platform for Markdown and MDX. Beautiful docs without the $250/month price tag.
+                Tome is an open-source documentation platform for Markdown and MDX. Beautiful docs without the $450/month price tag.
               </p>
               {/* Diataxis link cards */}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
@@ -646,12 +645,12 @@ function FeaturesContent() {
             <CiCdIcon />
             <h3 style={{ fontFamily: "Inter, sans-serif", fontSize: 20, fontWeight: 600, marginTop: 16, marginBottom: 10, color: "var(--tx)" }}>CI/CD Integration</h3>
             <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--tx2)", lineHeight: 1.65, maxWidth: 360, marginBottom: 24 }}>
-              Deploy your docs with every commit. GitHub, GitLab, and Bitbucket supported out of the box with zero-config preview environments.
+              Deploy your docs with every commit. New projects include a GitHub Actions workflow with pull request previews. Other CI systems can run the CLI.
             </p>
             <div style={{ background: "var(--bgAlt)", borderRadius: 8, padding: 16, border: "1px solid var(--bdLight)", fontFamily: '"Fira Code", monospace', fontSize: 12, lineHeight: 1.7 }}>
-              <div style={{ color: "var(--accent)", marginBottom: 2 }}><span style={{ color: "var(--txM)" }}># </span>tome.yaml</div>
-              <div style={{ color: "var(--accent)" }}>deploy:</div>
-              <div style={{ color: "var(--tx2)", paddingLeft: 16 }}>on: push</div>
+              <div style={{ color: "var(--accent)", marginBottom: 2 }}><span style={{ color: "var(--txM)" }}># </span>deploy.yml</div>
+              <div style={{ color: "var(--accent)" }}>- name: Deploy</div>
+              <div style={{ color: "var(--tx2)", paddingLeft: 16 }}>run: npx tome deploy</div>
             </div>
           </div>
         </LiquidRing>
@@ -659,7 +658,7 @@ function FeaturesContent() {
           <div className="feature-card-accent" style={{ background: "var(--accent)", borderRadius: 12, padding: 36, color: "#fff", height: "100%" }}>
             <GlobeIcon />
             <h3 style={{ fontFamily: "Inter, sans-serif", fontSize: 20, fontWeight: 600, marginTop: 16, marginBottom: 10 }}>Custom Domains</h3>
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, lineHeight: 1.65, color: "rgba(255,255,255,0.9)", marginBottom: 20 }}>Your brand, your identity. Fully managed SSL certificates and global edge caching included.</p>
+            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, lineHeight: 1.65, color: "rgba(255,255,255,0.9)", marginBottom: 20 }}>Your brand, your identity. Fully managed SSL certificates on the Cloud and Team plans.</p>
             <DomainAnimation />
           </div>
         </LiquidRing>
@@ -667,13 +666,13 @@ function FeaturesContent() {
           <div className="feature-card-accent" style={{ background: "var(--accent)", borderRadius: 12, padding: 28, color: "#fff", height: "100%" }}>
             <CodeIcon />
             <h3 style={{ fontFamily: "Inter, sans-serif", fontSize: 18, fontWeight: 600, marginTop: 12, marginBottom: 8 }}>DX-first</h3>
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, lineHeight: 1.6, color: "rgba(255,255,255,0.9)" }}>Markdown, MDX, and Markdoc support. Designed by developers who value speed.</p>
+            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, lineHeight: 1.6, color: "rgba(255,255,255,0.9)" }}>Markdown and MDX support. Designed by developers who value speed.</p>
           </div>
         </LiquidRing>
         <LiquidRing block radius={12} bg="var(--sf)" style={{ height: "100%" }}>
           <div className="feature-card" style={{ background: "var(--sf)", borderRadius: 12, padding: 28, height: "100%" }}>
-            <h3 style={{ fontFamily: "Inter, sans-serif", fontSize: 18, fontWeight: 600, marginBottom: 8, color: "var(--tx)" }}>Semantic Search</h3>
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)", lineHeight: 1.6, marginBottom: 20 }}>Instant results across all your projects with AI-powered semantic understanding.</p>
+            <h3 style={{ fontFamily: "Inter, sans-serif", fontSize: 18, fontWeight: 600, marginBottom: 8, color: "var(--tx)" }}>Full-Text Search</h3>
+            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)", lineHeight: 1.6, marginBottom: 20 }}>Instant results from a search index built with your docs. It runs in the browser, so there is no server to manage.</p>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", background: "var(--bgAlt)", borderRadius: 8, border: "1px solid var(--bdLight)" }}>
               <SearchIcon />
               <span style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)" }}>How to authenticate via JWT?</span>

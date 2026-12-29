@@ -30,7 +30,7 @@ describe("Features", () => {
     "CI/CD Integration",
     "Custom Domains",
     "DX-first",
-    "Semantic Search",
+    "Full-Text Search",
   ];
 
   it("renders all 4 feature titles", () => {
