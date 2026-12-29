@@ -280,7 +280,8 @@ describe("feedback analytics", () => {
 
 describe("client navigation", () => {
   it.each(["custom", "posthog"])("counts the initial path, pushes and returns exactly once with %s", provider => {
-    const script = providerScript({ provider, key: "project" }).split("</script>")[0].replace(/^<script[^>]*>/, "");
+    const tag = providerScript({ provider, key: "project" });
+    const script = tag.slice(tag.indexOf(">") + 1, tag.indexOf("</script>"));
     const location = { pathname: "/first", get href() { return "https://docs.test" + this.pathname; } };
     const events: string[] = [];
     const handlers: Record<string, () => void> = {};
