@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
 import { AiChat } from "./AiChat.js";
+import { matchRoute, parseInternalHref, siteRelativePath, type MinimalRoute, type NavigationOptions } from "./routing.js";
 import { buildSystemPrompt, callAiProvider, getAiApiKey, getDefaultModel } from "./ai-api.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
@@ -67,16 +68,22 @@ function formatRelativeDate(isoDate: string): string {
 }
 
 // ── PAGEFIND CLIENT (TOM-15) ─────────────────────────────
-let pagefindInstance: any = null;
-const PAGEFIND_PATH = "/_pagefind/pagefind.js";
-async function initPagefind(): Promise<any> {
-  if (pagefindInstance) return pagefindInstance;
+interface PagefindClient {
+  search(query: string): Promise<{
+    results: Array<{ data(): Promise<{ url: string; meta?: { title?: string }; excerpt?: string }> }>;
+  }>;
+}
+
+async function initPagefind(basePath: string): Promise<PagefindClient | null> {
+  const baseUrl = basePath.replace(/\/+$/, "") + "/";
+  const path = baseUrl + "_pagefind/pagefind.js";
   try {
-    // Dynamic path variable prevents Vite from resolving at build time
-    pagefindInstance = await import(/* @vite-ignore */ PAGEFIND_PATH);
-    await pagefindInstance.init();
-    return pagefindInstance;
+    const pagefind = await import(/* @vite-ignore */ path);
+    await pagefind.options({ baseUrl });
+    await pagefind.init();
+    return pagefind;
   } catch {
+    // Development and sites without an index still support title search.
     return null;
   }
 }
@@ -93,16 +100,14 @@ function AlgoliaSearchModal({
   appId,
   apiKey,
   indexName,
-  onNavigate,
+  onSelect,
   onClose,
-  basePath = "",
 }: {
   appId: string;
   apiKey: string;
   indexName: string;
-  onNavigate: (id: string) => void;
+  onSelect: (href: string) => void;
   onClose: () => void;
-  basePath?: string;
 }) {
   const [DocSearchComponent, setDocSearchComponent] = useState<React.ComponentType<any> | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -118,26 +123,6 @@ function AlgoliaSearchModal({
       }
     });
   }, []);
-
-  // Extract page ID from a DocSearch result URL
-  const extractPageId = useCallback((url: string): string => {
-    try {
-      const parsed = new URL(url, "http://localhost");
-      let pathname = parsed.pathname;
-      // Strip basePath prefix
-      if (basePath) {
-        const bp = basePath.replace(/\/$/, "");
-        if (pathname.startsWith(bp)) pathname = pathname.slice(bp.length);
-      }
-      return pathname
-        .replace(/^\//, "")
-        .replace(/\/index\.html$/, "")
-        .replace(/\.html$/, "")
-        || "index";
-    } catch {
-      return "index";
-    }
-  }, [basePath]);
 
   if (loadFailed) {
     return (
@@ -184,15 +169,13 @@ function AlgoliaSearchModal({
         indexName={indexName}
         navigator={{
           navigate({ itemUrl }: { itemUrl: string }) {
-            const pageId = extractPageId(itemUrl);
-            onNavigate(pageId);
+            onSelect(itemUrl);
           },
         }}
         hitComponent={({ hit, children }: { hit: { url: string }; children: React.ReactNode }) => (
           <a href={hit.url} onClick={(e: React.MouseEvent) => {
             e.preventDefault();
-            const pageId = extractPageId(hit.url);
-            onNavigate(pageId);
+            onSelect(hit.url);
           }}>
             {children}
           </a>
@@ -311,6 +294,10 @@ function ChangelogView({ entries }: { entries: ChangelogViewEntry[] }) {
   );
 }
 
+function isExternalHref(href: string): boolean {
+  return /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href);
+}
+
 // ── NAVIGATION TYPES ────────────────────────────────────
 type NavItem = { title: string; id: string; urlPath: string; icon?: string; badge?: { text: string; variant: string } };
 type NavGroup = { section: string; pages: (NavItem | NavGroup)[] };
@@ -381,7 +368,9 @@ interface ShellProps {
     [key: string]: unknown;
   };
   navigation: Array<NavGroup>;
+  routes?: MinimalRoute[];
   currentPageId: string;
+  scrollTarget?: { hash: string };
   pageHtml?: string;
   pageComponent?: React.ComponentType<{ components?: Record<string, React.ComponentType> }>;
   mdxComponents?: Record<string, React.ComponentType>;
@@ -404,7 +393,7 @@ interface ShellProps {
     playgroundAuth?: { type: "bearer" | "apiKey"; header?: string };
   }>;
   AsyncApiReferenceComponent?: React.ComponentType<{ manifest: any }>;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, options?: NavigationOptions) => void;
   allPages: Array<{ id: string; title: string; description?: string }>;
   versioning?: VersioningInfo;
   currentVersion?: string;
@@ -424,7 +413,7 @@ interface ShellProps {
 }
 
 export function Shell({
-  config, navigation, currentPageId, pageHtml, pageComponent, mdxComponents,
+  config, navigation, routes, currentPageId, scrollTarget, pageHtml, pageComponent, mdxComponents,
   pageTitle, pageDescription, headings, tocEnabled = true, editUrl, lastUpdated, changelogEntries,
   apiManifest, asyncApiManifest, apiBaseUrl, apiPlayground, apiAuth, ApiReferenceComponent, AsyncApiReferenceComponent, onNavigate, allPages,
   versioning, currentVersion, i18n, currentLocale, docContext, basePath = "", isDraft, dir: dirProp, overrides,
@@ -534,7 +523,11 @@ export function Shell({
     }
   }, [mobile, sbOpen]);
 
-  useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [currentPageId]);
+  const navigateToHref = useCallback((href: string, knownId?: string) => {
+    const { id, hash, search } = parseInternalHref(href, basePath, routes);
+    if (hash || search) onNavigate(knownId ?? id, { hash, search });
+    else onNavigate(knownId ?? id);
+  }, [basePath, onNavigate, routes]);
 
   // ── Image zoom: delegate click on .tome-content img ──
   useEffect(() => {
@@ -557,32 +550,15 @@ export function Shell({
     const el = contentRef.current;
     if (!el) return;
     const handler = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest("a");
-      if (!anchor) return;
-      const href = anchor.getAttribute("href");
-      if (!href) return;
-      // Skip external links, mailto, tel, pure anchors
-      if (href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("//")) return;
-      // Pure heading anchor — let default scrolling work
-      if (href.startsWith("#")) return;
-      // Internal link — resolve page ID by stripping basePath
+      const anchor = (e.target as HTMLElement).closest(".tome-content a");
+      const href = anchor?.getAttribute("href");
+      if (!href || href.startsWith("#") || isExternalHref(href)) return;
       e.preventDefault();
-      let pageId = href.replace(/^\.\//, "").replace(/^\//, "").replace(/\.mdx?$/, "").replace(/\/$/, "");
-      // Strip basePath prefix (e.g. "docs/" from "/docs/quickstart")
-      if (basePath) {
-        const normalized = basePath.replace(/^\//, "").replace(/\/$/, "");
-        if (normalized && pageId.startsWith(normalized + "/")) {
-          pageId = pageId.slice(normalized.length + 1);
-        } else if (normalized && pageId === normalized) {
-          pageId = "index";
-        }
-      }
-      if (!pageId) pageId = "index";
-      onNavigate(pageId);
+      navigateToHref(href);
     };
     el.addEventListener("click", handler);
     return () => el.removeEventListener("click", handler);
-  }, [onNavigate, basePath]);
+  }, [navigateToHref]);
 
   // ── Image zoom: Escape to dismiss ──
   useEffect(() => {
@@ -660,6 +636,27 @@ export function Shell({
     htmlContentRef.current.innerHTML = stripped;
     lastHtmlRef.current = stripped;
   }, [pageHtml, currentPageId]);
+
+  // Run after the HTML is in place. Scrolling to a heading replaces the page reset.
+  useLayoutEffect(() => {
+    const root = contentRef.current;
+    if (!root) return;
+    const fragment = scrollTarget?.hash.slice(1);
+    if (fragment) {
+      let id = fragment;
+      try {
+        id = decodeURIComponent(fragment);
+      } catch {
+        // A literal percent sign can be part of an ID.
+      }
+      const heading = document.getElementById(id);
+      if (heading && root.contains(heading)) {
+        heading.scrollIntoView({ block: "start" });
+        return;
+      }
+    }
+    root.scrollTo(0, 0);
+  }, [currentPageId, scrollTarget]);
 
   // Smooth scroll handler for TOC links
   const scrollToHeading = useCallback((e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
@@ -794,9 +791,34 @@ export function Shell({
   const PageComponent = pageComponent;
   const aiApiKey = config.ai?.enabled ? getAiApiKey() : undefined;
 
-  // Compute banner link properties
-  const bannerLink = config.banner?.link;
-  const bannerIsInternal = bannerLink ? (bannerLink.startsWith("#") || (basePath && bannerLink.startsWith(basePath + "/"))) : false;
+  function navigationLinkProps(href: string): React.AnchorHTMLAttributes<HTMLAnchorElement> {
+    const external = { href, target: "_blank", rel: "noopener noreferrer" };
+    const path = href.split(/[?#]/, 1)[0];
+    const outsideBase = path.startsWith("/") && siteRelativePath(path, basePath) === null;
+    if (isExternalHref(href) || outsideBase) return external;
+
+    // Banner and top nav config also accept legacy #page-id links.
+    let url = href;
+    if (href.startsWith("#")) {
+      url = basePath.replace(/\/+$/, "") + "/" + href.slice(1);
+    } else {
+      const { id } = parseInternalHref(href, basePath);
+      if (matchRoute(id, routes ?? []) === null) return external;
+    }
+    return {
+      href: url,
+      onClick(e: React.MouseEvent) {
+        e.preventDefault();
+        navigateToHref(url);
+      },
+    };
+  }
+
+  function selectSearchResult(result: SearchTarget) {
+    if ("href" in result) navigateToHref(result.href);
+    else onNavigate(result.id);
+    setSearch(false);
+  }
 
   return (
     <div dir={dir} className="tome-grain" style={{ ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100vh", overflow: "clip" }}>
@@ -810,15 +832,8 @@ export function Shell({
         }}>
           {config.banner.link ? (
             <a
-              href={bannerIsInternal && bannerLink!.startsWith("#") ? (basePath + "/" + bannerLink!.slice(1)) : bannerLink!}
-              {...(bannerIsInternal ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+              {...navigationLinkProps(config.banner.link)}
               style={{ color: "#fff", textDecoration: "underline" }}
-              onClick={bannerIsInternal ? (e: React.MouseEvent) => {
-                e.preventDefault();
-                const bp = basePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const pageId = bannerLink!.startsWith("#") ? bannerLink!.slice(1) : bannerLink!.replace(new RegExp("^" + bp + "/?"), "");
-                onNavigate(pageId || "index");
-              } : undefined}
             >
               {config.banner.text}
             </a>
@@ -849,14 +864,14 @@ export function Shell({
           appId={config.search.appId}
           apiKey={config.search.apiKey}
           indexName={config.search.indexName}
-          onNavigate={(id) => { onNavigate(id); setSearch(false); }}
+          onSelect={href => selectSearchResult({ href })}
           onClose={() => setSearch(false)}
-          basePath={basePath}
         />
       ) : searchOpen ? (
         <SearchModal
           allPages={allPages}
-          onNavigate={(id) => { onNavigate(id); setSearch(false); }}
+          basePath={basePath}
+          onSelect={selectSearchResult}
           onClose={() => setSearch(false)}
           mobile={mobile}
           aiSearch={config.search?.ai && config.ai?.enabled && aiApiKey ? {
@@ -1019,18 +1034,11 @@ export function Shell({
             {config.topNav && config.topNav.length > 0 && !mobile && (
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 {config.topNav.map((link) => {
-                  const isInternal = link.href.startsWith("#") || (basePath && link.href.startsWith(basePath + "/"));
-                  const isExternal = !isInternal;
+                  const linkProps = navigationLinkProps(link.href);
                   return (
                     <a
                       key={link.label}
-                      href={isInternal && link.href.startsWith("#") ? (basePath + "/" + link.href.slice(1)) : link.href}
-                      {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                      onClick={isInternal ? (e: React.MouseEvent) => {
-                        e.preventDefault();
-                        const pageId = link.href.startsWith("#") ? link.href.slice(1) : link.href.replace(new RegExp("^" + basePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/?"), "");
-                        onNavigate(pageId);
-                      } : undefined}
+                      {...linkProps}
                       style={{
                         display: "flex", alignItems: "center", gap: 4,
                         color: "var(--txM)", textDecoration: "none", fontSize: 12,
@@ -1041,7 +1049,7 @@ export function Shell({
                       onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")}
                     >
                       {link.label}
-                      {isExternal && <ExtLinkIcon />}
+                      {linkProps.target && <ExtLinkIcon />}
                     </a>
                   );
                 })}
@@ -1242,9 +1250,8 @@ export function Shell({
                           href={crumb.href}
                           onClick={(e: React.MouseEvent) => {
                             e.preventDefault();
-                            // Find the page id for this href
-                            const page = flattenNav(navigation).find(p => p.urlPath === crumb.href);
-                            if (page) onNavigate(page.id);
+                            const href = e.currentTarget.getAttribute("href")!;
+                            navigateToHref(href, allNavPages.find(p => p.urlPath === href)?.id);
                           }}
                           style={{ color: "var(--tx2)", textDecoration: "none", cursor: "pointer" }}
                         >
@@ -1543,16 +1550,17 @@ export function Shell({
 }
 
 // ── SEARCH RESULT TYPE (TOM-15) ──────────────────────────
-interface SearchResult {
-  id: string;
+type SearchTarget = { href: string } | { id: string };
+type SearchResult = SearchTarget & {
   title: string;
   excerpt?: string;
-}
+};
 
 // ── SEARCH MODAL (TOM-15) ────────────────────────────────
-function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
+function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }: {
   allPages: Array<{ id: string; title: string; description?: string }>;
-  onNavigate: (id: string) => void;
+  basePath: string;
+  onSelect: (result: SearchTarget) => void;
   onClose: () => void;
   mobile?: boolean;
   aiSearch?: { provider: "openai" | "anthropic" | "custom"; model?: string; apiKey?: string; context?: string };
@@ -1560,7 +1568,7 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selected, setSelected] = useState(0);
-  const [pagefindReady, setPagefindReady] = useState<boolean | null>(null);
+  const [pagefind, setPagefind] = useState<PagefindClient | null>();
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1569,9 +1577,10 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
 
   // Try to initialize Pagefind on mount
   useEffect(() => {
-    initPagefind().then((pf) => setPagefindReady(!!pf));
-    setTimeout(() => inputRef.current?.focus(), 50);
-  }, []);
+    initPagefind(basePath).then(setPagefind);
+    const timer = setTimeout(() => inputRef.current?.focus(), 50);
+    return () => clearTimeout(timer);
+  }, [basePath]);
 
   // Fallback search: filter allPages by title/description
   const fallbackSearch = useCallback((query: string): SearchResult[] => {
@@ -1592,24 +1601,15 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
     }
 
     // Try Pagefind first
-    const pf = pagefindInstance;
-    if (pf) {
+    if (pagefind) {
       try {
-        const search = await pf.search(query);
+        const search = await pagefind.search(query);
         const items: SearchResult[] = [];
         for (const result of search.results.slice(0, 8)) {
           const data = await result.data();
-          // Pagefind URLs look like "/index.html" or "/quickstart/index.html"
-          // Extract the page ID from the URL path
-          const url: string = data.url || "";
-          const id = url
-            .replace(/^\//, "")
-            .replace(/\/index\.html$/, "")
-            .replace(/\.html$/, "")
-            || "index";
           items.push({
-            id,
-            title: data.meta?.title || id,
+            href: data.url,
+            title: data.meta?.title || data.url,
             excerpt: data.excerpt || undefined,
           });
         }
@@ -1629,7 +1629,7 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
     setSelected(0);
     // Track search query in analytics
     (window as any).__tome?.trackSearch(query, fallbackResults.length);
-  }, [fallbackSearch]);
+  }, [fallbackSearch, pagefind]);
 
   // Debounced search on query change
   useEffect(() => {
@@ -1683,9 +1683,9 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
       setSelected(i => Math.max(i - 1, 0));
     } else if (e.key === "Enter" && results.length > 0) {
       e.preventDefault();
-      onNavigate(results[selected].id);
+      onSelect(results[selected]);
     }
-  }, [results, selected, onNavigate]);
+  }, [results, selected, onSelect]);
 
   return (
     <div onClick={onClose} style={{
@@ -1727,7 +1727,7 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
         )}
         {results.length > 0 && <div style={{ padding: 6, maxHeight: mobile ? "none" : 360, overflow: "auto", flex: mobile ? 1 : undefined }}>
           {results.map((r, i) => (
-            <button key={r.id + i} onClick={() => onNavigate(r.id)} style={{
+            <button key={r.title + i} onClick={() => onSelect(r)} style={{
               display: "block", width: "100%", textAlign: "left",
               background: i === selected ? "var(--acD)" : "none",
               border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
@@ -1747,7 +1747,7 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
             No results found
           </div>
         )}
-        {pagefindReady === false && q && results.length > 0 && (
+        {pagefind === null && q && results.length > 0 && (
           <div style={{ padding: "6px 18px 10px", fontSize: 11, color: "var(--txM)", textAlign: "center" }}>
             Showing title matches. Build your site for full-text search.
           </div>

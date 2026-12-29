@@ -8,27 +8,54 @@ export interface MinimalRoute {
   urlPath: string;
 }
 
-/**
- * Extract page ID from a pathname by stripping basePath prefix.
- * Returns null if the resolved ID doesn't match any known route.
- */
+export interface NavigationOptions {
+  search?: string;
+  hash?: string;
+}
+
+export function isSiteRoot(pathname: string, basePath: string): boolean {
+  return pathname.replace(/\/+$/, "") === basePath.replace(/\/+$/, "");
+}
+
+export function siteRelativePath(pathname: string, basePath: string): string | null {
+  const base = basePath.replace(/\/+$/, "");
+  if (pathname === base || pathname.startsWith(base + "/")) return pathname.slice(base.length);
+  return null;
+}
+
+function pathToId(pathname: string, basePath: string): string {
+  let path = siteRelativePath(pathname, basePath) ?? pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Keep the original path when a page name contains a malformed escape.
+  }
+  return path.replace(/\/+$/, "")
+    .replace(/\/index\.html$/, "")
+    .replace(/\.(?:html|mdx?)$/, "")
+    .replace(/^\//, "") || "index";
+}
+
+export function parseInternalHref(href: string, basePath: string, routes: MinimalRoute[] = []) {
+  let url: URL;
+  try {
+    url = new URL(href, "https://tome.invalid/");
+  } catch {
+    return { id: "index", search: "", hash: "" };
+  }
+  const id = pathToId(url.pathname, basePath);
+  return { id: matchRoute(id, routes) ?? id, search: url.search, hash: url.hash };
+}
+
 export function pathnameToPageId(
   pathname: string,
   basePath: string,
   routes: MinimalRoute[],
 ): string | null {
-  let relative = pathname;
-  // Handle basePath stripping — treat "/" basePath as empty to avoid stripping all leading slashes
-  const normalizedBase = basePath === "/" ? "" : basePath.replace(/\/+$/, "");
-  if (normalizedBase && relative.startsWith(normalizedBase)) {
-    relative = relative.slice(normalizedBase.length);
-  }
-  const id =
-    relative
-      .replace(/^\//, "")
-      .replace(/\/index\.html$/, "")
-      .replace(/\.html$/, "")
-      .replace(/\/$/, "") || "index";
+  return matchRoute(pathToId(pathname, basePath), routes);
+}
+
+export function matchRoute(id: string, routes: MinimalRoute[]): string | null {
   // Match by ID first (most common: urlPath matches ID)
   const routeById = routes.find((r) => r.id === id);
   if (routeById) return id;

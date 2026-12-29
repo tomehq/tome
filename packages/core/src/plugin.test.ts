@@ -931,7 +931,53 @@ describe("generateBundle — search.json", () => {
     });
 
     const parsed = JSON.parse(emitted.find((f: any) => f.fileName === "search.json").source);
-    expect(parsed.searchEndpoint).toBe("/pagefind/pagefind.js");
+    expect(parsed.searchEndpoint).toBe("/_pagefind/pagefind.js");
+  });
+
+  it.each([
+    ["/", "", ""],
+    ["/docs/", "", "/docs"],
+    ["/docs/", "https://example.org", "https://example.org/docs"],
+    ["/docs/", "https://example.org/docs/", "https://example.org/docs"],
+  ])("uses base path %s and base URL '%s' for generated resources", async (basePath, baseUrl, resourceUrl) => {
+    setupPluginEnv();
+    writeFileSync(join(tmpDir, "openapi.json"), JSON.stringify({
+      openapi: "3.0.0", info: { title: "Test API", version: "1.0" }, paths: {},
+    }));
+    writeFileSync(
+      join(tmpDir, "tome.config.js"),
+      `export default {
+        name: "Test Site", basePath: "${basePath}", baseUrl: "${baseUrl}",
+        api: { spec: "openapi.json", path: "/api-reference" },
+        navigation: [{ group: "Guide", pages: ["intro"] }],
+      };`
+    );
+    const plugin = tomePlugin({ root: tmpDir }).find(p => p.name === "vite-plugin-tome")!;
+    await (plugin.configResolved as Function)({});
+    const files = new Map<string, string>();
+    await (plugin.generateBundle as Function).call({
+      emitFile: (file: { fileName: string; source: string }) => files.set(file.fileName, file.source),
+    });
+
+    const prefix = basePath === "/" ? "" : "/docs";
+    const endpoint = `${prefix}/_pagefind/pagefind.js`;
+    const skill = files.get("skill.md")!;
+    const robots = files.get("robots.txt")!;
+    for (const file of ["llms.txt", "llms-full.txt", "mcp.json", "skill.md", "robots.txt", "search.json"]) {
+      expect.soft(skill).toContain(`| ${prefix}/${file} |`);
+    }
+    for (const file of ["llms.txt", "llms-full.txt", "mcp.json", "search.json"]) {
+      expect.soft(skill).toContain(`\`${prefix}/${file}\``);
+    }
+    for (const file of ["llms.txt", "llms-full.txt", "skill.md", "mcp.json"]) {
+      expect.soft(robots).toContain(`: ${resourceUrl}/${file}`);
+    }
+    if (baseUrl) expect.soft(robots).toContain(`Sitemap: ${resourceUrl}/sitemap.xml`);
+    expect.soft(skill).toContain(`Available at ${prefix}/api-reference`);
+    expect.soft(skill).toContain(`[API Reference](${resourceUrl}/api-reference)`);
+    expect.soft(skill).toContain(endpoint);
+    expect.soft(JSON.parse(files.get("search.json")!).searchEndpoint).toBe(endpoint);
+    expect(JSON.parse(files.get("mcp.json")!).searchEndpoint).toBe(endpoint);
   });
 
   it("search.json uses baseUrl for page URLs when configured", async () => {

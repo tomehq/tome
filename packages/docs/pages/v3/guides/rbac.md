@@ -8,7 +8,7 @@ RBAC lets you control which pages are visible to which users based on their assi
 ## Requirements
 
 - Your site must be deployed to Tome Cloud
-- [SSO](/v3/guides/sso) must be enabled (RBAC uses the authenticated email to look up roles)
+- [SSO](/guides/sso) must be enabled (RBAC uses the authenticated email to look up roles)
 
 ## Role hierarchy
 

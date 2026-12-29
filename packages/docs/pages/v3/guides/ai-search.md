@@ -3,7 +3,7 @@ title: AI Search
 description: Augment keyword search results with AI-generated answers using your own API key.
 ---
 
-During local development, the dev server searches only page titles and descriptions. AI search shows a short answer above those results. AI chat and AI search use the same [provider and key settings](/v3/reference/config#aiconfig).
+During local development, the dev server searches only page titles and descriptions. AI search shows a short answer above those results. AI chat and AI search use the same [provider and key settings](/reference/config#aiconfig).
 
 ## Requirements
 

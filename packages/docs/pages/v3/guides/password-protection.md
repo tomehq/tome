@@ -40,6 +40,6 @@ When password protection is enabled:
 
 ## Notes
 
-- Password protection applies to the entire site. You cannot protect individual pages with this feature. For page-level access control, see [RBAC](/v3/guides/rbac).
+- Password protection applies to the entire site. You cannot protect individual pages with this feature. For page-level access control, see [RBAC](/guides/rbac).
 - The password is hashed with a secure one-way hash. There is no way to recover a forgotten password. Use `tome protect` to set a new one.
 - Search engines and AI agents cannot access password-protected sites.

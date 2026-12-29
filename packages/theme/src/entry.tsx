@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Shell } from "./Shell.js";
-import { pathnameToPageId as _pathnameToPageId, pageIdToPath as _pageIdToPath } from "./routing.js";
+import {
+  isSiteRoot,
+  pathnameToPageId as _pathnameToPageId,
+  pageIdToPath as _pageIdToPath,
+  type NavigationOptions,
+} from "./routing.js";
 import {
   loadPage,
   computeEditUrl,
@@ -306,11 +311,12 @@ function App() {
 
   const [pageData, setPageData] = useState<LoadedPage | null>(null);
   const [loading, setLoading] = useState(true);
+  const [scrollTarget, setScrollTarget] = useState<{ hash: string }>();
 
   // Navigation counter for race condition protection — only the latest navigation wins
   const navCounterRef = useRef(0);
 
-  const navigateTo = useCallback(async (id: string, opts?: { replace?: boolean; skipScroll?: boolean }) => {
+  const navigateTo = useCallback(async (id: string, opts: NavigationOptions & { replace?: boolean } = {}) => {
     // Increment counter — this navigation's ID
     const navId = ++navCounterRef.current;
 
@@ -331,8 +337,9 @@ function App() {
     if (navCounterRef.current !== navId) return;
 
     // Only update state and push history after successful page load
-    const fullPath = pageIdToPath(id);
-    if (opts?.replace) {
+    const { search = "", hash = "" } = opts;
+    const fullPath = pageIdToPath(id) + search + hash;
+    if (opts.replace) {
       window.history.replaceState(null, "", fullPath);
     } else {
       window.history.pushState(null, "", fullPath);
@@ -341,50 +348,36 @@ function App() {
     setCurrentPageId(id);
     setPageData(data);
     setLoading(false);
-    // Scroll to heading anchor if present, otherwise scroll to top
-    if (!opts?.skipScroll) {
-      const anchor = window.location.hash.slice(1);
-      if (anchor) {
-        requestAnimationFrame(() => {
-          const el = document.getElementById(anchor);
-          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-      } else {
-        window.scrollTo(0, 0);
-      }
-    }
+    setScrollTarget({ hash });
   }, []);
 
-  // Initial page load — use the eagerly-started promise from module scope
   useEffect(() => {
-    // If user landed on a legacy hash URL, redirect to clean path
-    const hash = window.location.hash.slice(1);
-    if (hash && routes.some((r: any) => r.id === hash)) {
-      const fullPath = pageIdToPath(hash);
-      window.history.replaceState(null, "", fullPath);
-      navigateTo(hash, { replace: true });
-    } else {
-      // Use the pre-fetched promise instead of starting a new load
-      const fullPath = pageIdToPath(currentPageId);
-      window.history.replaceState(null, "", fullPath);
-      _initialPagePromise.then((data) => {
-        setPageData(data);
-        setLoading(false);
-      });
-    }
+    const { pathname, search, hash } = window.location;
+    const legacy = hash && isSiteRoot(pathname, basePath) && hash.slice(1) === _initialPageId;
+    const heading = legacy ? "" : hash;
+    window.history.replaceState(null, "", pageIdToPath(_initialPageId) + search + heading);
+    _initialPagePromise.then((data) => {
+      if (navCounterRef.current !== 0) return;
+      setPageData(data);
+      setLoading(false);
+      setScrollTarget({ hash: heading });
+    });
   }, []);
 
-  // Listen for browser back/forward navigation
   useEffect(() => {
     const onPopState = () => {
-      const id = pathnameToPageId(window.location.pathname);
-      if (id && id !== currentPageId) {
-        navigateTo(id, { replace: true, skipScroll: true });
+      const { pathname, search, hash } = window.location;
+      const id = pathnameToPageId(pathname);
+      if (!id) return;
+      if (id === currentPageId && !loading) {
+        setScrollTarget({ hash });
+      } else {
+        navigateTo(id, { replace: true, search, hash });
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [currentPageId, navigateTo]);
+  }, [currentPageId, loading, navigateTo]);
 
   // Mermaid diagram rendering: load from CDN and render .tome-mermaid elements.
   // Also re-renders when theme changes (dark ↔ light) so colors stay correct.
@@ -564,7 +557,9 @@ function App() {
       <Shell
         config={config}
         navigation={navigation}
+        routes={routes}
         currentPageId={currentPageId}
+        scrollTarget={scrollTarget}
         pageHtml={!pageData?.isMdx ? (loading ? "" : pageData?.html || "<p>Page not found</p>") : undefined}
         pageComponent={pageData?.isMdx ? pageData.component : undefined}
         mdxComponents={MDX_COMPONENTS}

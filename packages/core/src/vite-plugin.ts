@@ -781,11 +781,15 @@ export default { ${exportNames.join(", ")} };
 
       // TOM-24: Analytics injection moved to transformIndexHtml
 
+      const bp = (config.basePath || "/").replace(/\/$/, "");
+      const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
+
       // Generate MCP manifest at build time (TOM-33)
       if (config.mcp?.enabled !== false) {
         const manifest = {
           name: config.name,
           version: "1.0.0",
+          searchEndpoint,
           pages: await Promise.all(
             routes
               .filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft)
@@ -926,7 +930,6 @@ export default { ${exportNames.join(", ")} };
       // Each page gets a lightweight HTML file that:
       // 1. Contains page text in data-pagefind-body for search indexing
       // 2. Loads the SPA entry point so client-side routing takes over
-      const bp = (config.basePath || "/").replace(/\/$/, "");
 
       // Find the main entry JS + CSS assets from the bundle
       let entryJs = "";
@@ -1060,6 +1063,7 @@ export default { ${exportNames.join(", ")} };
       }
 
       // ── skill.md generation ──────────────────────────────────
+      const resourceUrl = siteUrl.endsWith(bp) ? siteUrl : siteUrl + bp;
       // Agent-readable file describing the site's capabilities and structure
       const skillParts: string[] = [
         `# ${config.name}`,
@@ -1074,19 +1078,19 @@ export default { ${exportNames.join(", ")} };
         "",
         "| Resource | Path | Description |",
         "|----------|------|-------------|",
-        "| llms.txt | /llms.txt | Lightweight page index with titles, descriptions, and URLs |",
-        "| llms-full.txt | /llms-full.txt | Full raw markdown content of all pages |",
-        "| MCP manifest | /mcp.json | Machine-readable page metadata with headings and tags |",
-        "| skill.md | /skill.md | This file — agent capabilities and site structure |",
-        "| robots.txt | /robots.txt | Crawler directives with AI agent permissions |",
-        "| Search API | /search.json | Pagefind search index metadata for programmatic search |",
+        `| llms.txt | ${bp}/llms.txt | Lightweight page index with titles, descriptions, and URLs |`,
+        `| llms-full.txt | ${bp}/llms-full.txt | Full raw markdown content of all pages |`,
+        `| MCP manifest | ${bp}/mcp.json | Machine-readable page metadata with headings and tags |`,
+        `| skill.md | ${bp}/skill.md | This file — agent capabilities and site structure |`,
+        `| robots.txt | ${bp}/robots.txt | Crawler directives with AI agent permissions |`,
+        `| Search API | ${bp}/search.json | Pagefind search index metadata for programmatic search |`,
         "",
         "## Site Structure",
         "",
         "### Pages",
         "",
         ...visibleRoutes.map((r) => {
-          const url = siteUrl ? `${siteUrl}${r.urlPath}` : r.urlPath;
+          const url = resourceUrl + r.urlPath;
           const desc = r.frontmatter.description ? ` — ${r.frontmatter.description}` : "";
           return `- **[${r.frontmatter.title}](${url})**${desc}`;
         }),
@@ -1095,15 +1099,15 @@ export default { ${exportNames.join(", ")} };
         "",
         "### For AI Agents",
         "",
-        "1. **Quick overview**: Read `/llms.txt` for a page index with titles and URLs",
-        "2. **Full content**: Read `/llms-full.txt` for complete raw markdown of all pages",
-        "3. **Structured data**: Parse `/mcp.json` for machine-readable metadata including headings, tags, and content",
-        "4. **Search**: Use Pagefind search at `/pagefind/pagefind.js` or check `/search.json` for index metadata",
+        `1. **Quick overview**: Read \`${bp}/llms.txt\` for a page index with titles and URLs`,
+        `2. **Full content**: Read \`${bp}/llms-full.txt\` for complete raw markdown of all pages`,
+        `3. **Structured data**: Parse \`${bp}/mcp.json\` for machine-readable metadata including headings, tags, and content`,
+        `4. **Search**: Use Pagefind search at \`${searchEndpoint}\` or check \`${bp}/search.json\` for index metadata`,
         "",
         "### Capabilities",
         "",
         `- **Search provider**: ${config.search?.provider || "local (Pagefind)"}`,
-        ...(config.api ? [`- **API reference**: Available at /api-reference`] : []),
+        ...(config.api ? [`- **API reference**: Available at ${bp}/api-reference`] : []),
         ...(config.versioning ? [`- **Versioned docs**: ${config.versioning.versions.join(", ")} (current: ${config.versioning.current})`] : []),
         ...(config.i18n && config.i18n.locales.length > 1 ? [`- **Internationalization**: ${config.i18n.locales.join(", ")}`] : []),
         "",
@@ -1153,13 +1157,13 @@ export default { ${exportNames.join(", ")} };
         "Allow: /",
         "",
         "# Machine-readable resources",
-        ...(siteUrl ? [`Sitemap: ${siteUrl}/sitemap.xml`] : []),
+        ...(siteUrl ? [`Sitemap: ${resourceUrl}/sitemap.xml`] : []),
         "",
         "# AI/LLM Resources",
-        `# llms.txt: ${siteUrl ? siteUrl + "/llms.txt" : "/llms.txt"}`,
-        `# llms-full.txt: ${siteUrl ? siteUrl + "/llms-full.txt" : "/llms-full.txt"}`,
-        `# skill.md: ${siteUrl ? siteUrl + "/skill.md" : "/skill.md"}`,
-        `# MCP manifest: ${siteUrl ? siteUrl + "/mcp.json" : "/mcp.json"}`,
+        `# llms.txt: ${resourceUrl}/llms.txt`,
+        `# llms-full.txt: ${resourceUrl}/llms-full.txt`,
+        `# skill.md: ${resourceUrl}/skill.md`,
+        `# MCP manifest: ${resourceUrl}/mcp.json`,
         "",
       ];
 
@@ -1177,7 +1181,7 @@ export default { ${exportNames.join(", ")} };
         generator: "tome",
         site: config.name,
         totalPages: visibleRoutes.length,
-        searchEndpoint: "/pagefind/pagefind.js",
+        searchEndpoint,
         pages: await Promise.all(
           visibleRoutes.map(async (r) => {
             const url = siteUrl ? `${siteUrl}${r.urlPath}` : r.urlPath;

@@ -1,4 +1,4 @@
-import type { MinimalRoute } from "./routing.js";
+import { isSiteRoot, type MinimalRoute } from "./routing.js";
 
 // ── NAVIGATION ERRORS ─────────────────────────────────────
 export class PageNotFoundError extends Error {
@@ -82,15 +82,13 @@ export function resolveInitialPageId(
   basePath: string,
   pathnameToPageIdFn: (pathname: string, basePath: string, routes: MinimalRoute[]) => string | null,
 ): string {
-  // History API: resolve page from pathname
-  const resolved = pathnameToPageIdFn(pathname, basePath, routes);
-  if (resolved) return resolved;
+  // Only the root used to encode the page ID in the fragment.
+  if (isSiteRoot(pathname, basePath)) {
+    const hashId = hash.replace(/^#/, "");
+    if (hashId && routes.some(r => r.id === hashId)) return hashId;
+  }
 
-  // Legacy hash fallback: support old /#page-id URLs
-  const hashId = hash.startsWith("#") ? hash.slice(1) : hash;
-  if (hashId && routes.some((r) => r.id === hashId)) return hashId;
-
-  return routes[0]?.id || "index";
+  return pathnameToPageIdFn(pathname, basePath, routes) ?? routes[0]?.id ?? "index";
 }
 
 // ── PAGE LOADER ──────────────────────────────────────────

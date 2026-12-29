@@ -44,7 +44,7 @@ When `textInput` is `true`, clicking a thumb button reveals a text field where t
 
 ## Analytics integration
 
-Feedback events are automatically tracked when [analytics](/v3/guides/search-analytics) is configured. Each feedback event includes:
+Feedback events are automatically tracked when [analytics](/guides/search-analytics) is configured. Each feedback event includes:
 
 - **Page ID** identifying which page was rated
 - **Rating** (`up` or `down`)

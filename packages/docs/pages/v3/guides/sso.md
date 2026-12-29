@@ -116,4 +116,4 @@ All management endpoints require a Bearer token from `tome login`.
 
 ## Combining with RBAC
 
-SSO authenticates the visitor. For page-level access control based on roles, see [RBAC](/v3/guides/rbac). RBAC uses the email and groups from the SSO session to determine which pages a visitor can access.
+SSO authenticates the visitor. For page-level access control based on roles, see [RBAC](/guides/rbac). RBAC uses the email and groups from the SSO session to determine which pages a visitor can access.
