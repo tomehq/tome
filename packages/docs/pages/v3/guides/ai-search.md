@@ -3,14 +3,11 @@ title: AI Search
 description: Augment keyword search results with AI-generated answers using your own API key.
 ---
 
-AI search adds an LLM-powered answer card above your standard Pagefind search results. When a reader searches your docs, the AI reads the top matching pages and synthesizes a concise answer.
+During local development, the dev server searches only page titles and descriptions. AI search shows a short answer above those results. AI chat and AI search use the same [provider and key settings](/v3/reference/config#aiconfig).
 
 ## Requirements
 
-AI search requires two config options to be set:
-
-1. `search.ai` must be `true`
-2. `ai.enabled` must be `true` (this configures the AI provider and API key)
+Set both `search.ai` and `ai.enabled` to `true` in `tome.config.js`.
 
 ```js
 // tome.config.js
@@ -27,38 +24,34 @@ export default {
 };
 ```
 
-## How it works
+## Use a key locally
 
-1. The reader types a query in the search modal (`Ctrl+K` / `Cmd+K`)
-2. Pagefind runs its standard keyword search and returns matching pages
-3. The top 5 results are sent as context to the configured LLM
-4. The AI generates a 2-3 sentence answer based on the documentation content
-5. The answer appears in a highlighted card above the keyword results
-
-The keyword results remain fully functional. The AI answer is an addition, not a replacement.
-
-## Bring your own key (BYOK)
-
-AI search uses the same API key and provider as [AI Chat](/v3/guides/ai-chat). Set your API key in the environment variable specified by `apiKeyEnv` (default: `TOME_AI_KEY`):
+Set your provider key in the environment variable named by `ai.apiKeyEnv`. The default is `TOME_AI_KEY`. Start the dev server with that variable set.
 
 ```bash
-TOME_AI_KEY=sk-ant-... npx @tomehq/cli dev
+TOME_AI_KEY=your-key pnpm exec tome dev
 ```
 
-Supported providers:
+Anyone who can access the dev server can read the key. Keep the server private.
 
 | Provider | `provider` value | Models |
 |----------|-----------------|--------|
-| Anthropic | `"anthropic"` | Claude (default) |
-| OpenAI | `"openai"` | GPT-4o (default) |
+| Anthropic | `"anthropic"` | `claude-sonnet-5-6` (default) |
+| OpenAI | `"openai"` | `gpt-4o-mini` (default) |
 
-## Privacy
+## What the provider receives
 
-The API key is injected at build time and used client-side. Search queries and page content are sent directly from the reader's browser to the AI provider. Tome does not proxy or store these requests.
+Open search with `Ctrl+K` or `Cmd+K` and type at least three characters. Your browser sends the query, up to five matching excerpts, and available documentation context directly to the provider. This context can include content from other pages.
+
+## Published sites
+
+`tome build` omits the provider key because anyone can download the site files. AI chat and AI search are off in the published site. Keyword search still works.
+
+AI chat and AI search on a published site need a server-side proxy to keep the key private. Tome does not ship a proxy yet. If you published a site with a key in its JavaScript, revoke and replace that key, then rebuild and republish the site.
 
 ## Disabling AI search
 
-Remove `search.ai` or set it to `false`:
+Remove `search.ai` or set it to `false`.
 
 ```js
 search: {

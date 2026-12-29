@@ -1,4 +1,7 @@
 declare const __TOME_AI_API_KEY__: string | undefined;
+interface Window {
+  __TOME_AI_API_KEY__?: string;
+}
 declare const __TOME_VERSION__: string | undefined;
 
 declare module "virtual:tome/config" {

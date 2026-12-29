@@ -1,6 +1,7 @@
-import { describe, it, expect, afterAll, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
 import { resolve } from "path";
-import { mkdirSync, writeFileSync, rmSync, existsSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { build, resolveConfig } from "vite";
 import tomePlugin from "./vite-plugin.js";
 
 // ── OpenAPI JSON spec fixture ────────────────────────────
@@ -23,7 +24,7 @@ const OPENAPI_JSON = JSON.stringify({
 // Each test gets a unique temp dir to avoid ESM module cache collisions
 // (Node caches dynamic import() by URL, so re-using the same path
 // for tome.config.js returns stale config from a previous test).
-const TMP_BASE = resolve(__dirname, "../.test-tmp-vite-plugin");
+const TMP_BASE = mkdtempSync(resolve(__dirname, "../.test-tmp-vite-plugin-"));
 let testCounter = 0;
 
 function getTmpRoot(): string {
@@ -69,6 +70,100 @@ async function createPlugin(files: Record<string, string>, configOverride?: stri
 
 afterAll(() => {
   if (existsSync(TMP_BASE)) rmSync(TMP_BASE, { recursive: true, force: true });
+});
+
+describe("AI provider key", () => {
+  const key = "planted-value-do-not-ship";
+  const envName = "TOME_TEST_PROVIDER_KEY";
+  const privateValues = {
+    apiKeyEnv: envName,
+    webhookUrl: "https://example.invalid/private-webhook-url",
+    webhookSecret: "private-webhook-secret",
+    sourceToken: "private-content-source-token",
+    pluginToken: "private-tome-plugin-token",
+    remarkToken: "private-remark-plugin-token",
+  };
+  const searchKey = "public-algolia-search-key";
+
+  function aiSite() {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": `export default {
+        name: "Test",
+        ai: { enabled: true, apiKeyEnv: "${envName}" },
+        search: { ai: true, apiKey: "${searchKey}" },
+        webhooks: [{
+          channel: "http", url: "${privateValues.webhookUrl}", secret: "${privateValues.webhookSecret}"
+        }],
+        contentSources: [{
+          name: "test-source", token: "${privateValues.sourceToken}", async fetchPages() { return []; }
+        }],
+        tomePlugins: [{ name: "test-plugin", token: "${privateValues.pluginToken}" }],
+        plugins: { remark: [["remark-gfm", { token: "${privateValues.remarkToken}" }]] },
+      };`,
+      "pages/index.md": "# Home",
+      "index.html": '<html><head></head><body><div id="root"></div><script type="module" src="/entry.ts"></script></body></html>',
+      "entry.ts": 'import "@tomehq/theme/entry";',
+    });
+    return {
+      root,
+      configFile: false as const,
+      plugins: tomePlugin({ root }),
+      resolve: { alias: { "@tomehq/theme/entry": resolve(__dirname, "../../theme/src/entry.tsx") } },
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the key and build-only settings out of every production file and warns once", async () => {
+    const site = aiSite();
+    const warn = vi.spyOn(console, "warn");
+    vi.stubEnv(envName, key);
+    await build({ ...site, build: { outDir: "out" } });
+    const out = resolve(site.root, "out");
+    const files = readdirSync(out, { recursive: true, withFileTypes: true })
+      .filter(file => file.isFile())
+      .map(file => ({ name: file.name, contents: readFileSync(resolve(file.parentPath, file.name)) }));
+    expect(files.some(file => file.name.endsWith(".js"))).toBe(true);
+    const markers = [key, ...Object.values(privateValues)];
+    const leaks = files.flatMap(({ name, contents }) =>
+      markers.filter(marker => contents.includes(marker)).map(marker => ({ file: name, marker }))
+    );
+    expect(leaks).toEqual([]);
+    expect(files.some(file => file.name.endsWith(".js") && file.contents.includes(searchKey))).toBe(true);
+    expect(readFileSync(resolve(out, "skill.md"), "utf8")).not.toContain("Built-in AI assistant available");
+    const warnings = warn.mock.calls.map(args => args.join(" ")).filter(message => message.includes("AI chat"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/key.*public.*AI chat and AI search.*off/i);
+    expect(warnings[0]).not.toContain(key);
+  }, 30000);
+
+  it("omits the define and stays quiet when building without a key", async () => {
+    const warn = vi.spyOn(console, "warn");
+    vi.stubEnv(envName, undefined);
+    const config = await resolveConfig({ ...aiSite(), mode: "development" }, "build");
+    expect(config.define).not.toHaveProperty("__TOME_AI_API_KEY__");
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("AI chat"));
+  });
+
+  it("exposes only public settings in the dev browser config", async () => {
+    const site = aiSite();
+    await resolveConfig(site, "serve");
+    const plugin = site.plugins.find(plugin => plugin.name === "vite-plugin-tome")!;
+    const source = await (plugin.load as Function)("\0virtual:tome/config");
+    for (const marker of Object.values(privateValues)) expect(source).not.toContain(marker);
+    const config = JSON.parse(source.slice("export default ".length, -1));
+    expect(config).toMatchObject({ ai: { enabled: true }, search: { apiKey: searchKey } });
+  });
+
+  it.each([key, undefined])("defines the dev key even when empty (%s)", async value => {
+    vi.stubEnv(envName, value);
+    const config = await resolveConfig(aiSite(), "serve");
+    expect(config.define?.__TOME_AI_API_KEY__).toBe(JSON.stringify(value ?? ""));
+  });
 });
 
 // ── resolveId ────────────────────────────────────────────

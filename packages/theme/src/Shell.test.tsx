@@ -790,6 +790,13 @@ describe("Shell changelog rendering", () => {
 // ── AI Chat (TOM-32) ─────────────────────────────────────
 
 describe("Shell AI chat integration", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("hides AI chat on a built site with AI enabled and no key", () => {
+    renderShell({ config: { ...baseConfig, ai: { enabled: true } } });
+    expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
+  });
+
   it("does not render AI chat when ai is not enabled", () => {
     renderShell();
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
@@ -802,7 +809,8 @@ describe("Shell AI chat integration", () => {
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
   });
 
-  it("renders AI chat floating button when ai.enabled is true", () => {
+  it("renders AI chat floating button in dev when ai.enabled is true without a key", () => {
+    vi.stubGlobal("__TOME_AI_API_KEY__", "");
     renderShell({
       config: { ...baseConfig, ai: { enabled: true, provider: "openai" } },
     });

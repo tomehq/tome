@@ -79,10 +79,10 @@ Page IDs are filenames without extensions, relative to `pages/`. Nested groups a
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | `boolean` | `false` | Enable AI chat widget |
+| `enabled` | `boolean` | `false` | Enable AI chat during local development. Set `search.ai` to `true` for AI search too. Published sites need a server-side proxy, which Tome does not ship yet. |
 | `provider` | `"openai" \| "anthropic" \| "custom"` | `"anthropic"` | AI provider |
-| `model` | `string` | — | Model identifier |
-| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Environment variable for API key |
+| `model` | `string` | `"claude-sonnet-5-6"` (Anthropic), `"gpt-4o-mini"` (OpenAI) | Model identifier |
+| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Name of the environment variable that holds the provider key for `tome dev` only. `tome build` omits the key. |
 
 ## McpConfig
 

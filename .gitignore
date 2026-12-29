@@ -9,6 +9,7 @@ out/
 .env.*
 !.env.example
 coverage/
+packages/core/.test-tmp-*/
 .mcp.json
 /config.json
 .claude/

@@ -1,5 +1,33 @@
-import { describe, it, expect } from "vitest";
-import { buildSystemPrompt, getDefaultModel } from "../ai-api.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { buildSystemPrompt, callAnthropic, getAiApiKey, getDefaultModel } from "../ai-api.js";
+
+describe("getAiApiKey", () => {
+  beforeEach(() => {
+    // Keep the window override separate from the global define in jsdom.
+    vi.stubGlobal("window", {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns the defined key", () => {
+    vi.stubGlobal("__TOME_AI_API_KEY__", "dev-key");
+    expect(getAiApiKey()).toBe("dev-key");
+  });
+
+  it("preserves an empty dev key", () => {
+    vi.stubGlobal("__TOME_AI_API_KEY__", "");
+    expect(getAiApiKey()).toBe("");
+  });
+
+  it("returns undefined without a define or window key", () => {
+    expect(getAiApiKey()).toBeUndefined();
+  });
+
+  it("prefers the window key over the define", () => {
+    vi.stubGlobal("__TOME_AI_API_KEY__", "dev-key");
+    window.__TOME_AI_API_KEY__ = "window-key";
+    expect(getAiApiKey()).toBe("window-key");
+  });
+});
 
 describe("buildSystemPrompt", () => {
   it("returns base instruction when no context", () => {
@@ -33,10 +61,39 @@ describe("getDefaultModel", () => {
   });
 
   it("returns claude model for anthropic", () => {
-    expect(getDefaultModel("anthropic")).toContain("claude");
+    expect(getDefaultModel("anthropic")).toBe("claude-sonnet-5-6");
   });
 
   it("returns claude model for custom provider", () => {
     expect(getDefaultModel("custom")).toContain("claude");
+  });
+});
+
+describe("callAnthropic", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("allows 4096 tokens and returns the first text block after thinking", async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({
+      content: [
+        { type: "thinking", thinking: "Considering the question" },
+        { type: "text", text: "First answer" },
+        { type: "text", text: "More details" },
+      ],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const answer = await callAnthropic(
+      [{ role: "user", content: "How?" }], "test-key", "custom-model", "Answer briefly",
+    );
+    expect.soft(answer).toBe("First answer");
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+      model: "custom-model", max_tokens: 4096,
+    });
+  });
+
+  it("falls back when there is no text block", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      content: [{ type: "thinking", thinking: "No answer yet" }],
+    })));
+    expect(await callAnthropic([], "test-key", "custom-model", "")).toBe("No response.");
   });
 });

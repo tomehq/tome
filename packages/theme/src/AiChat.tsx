@@ -40,6 +40,7 @@ import {
   buildSystemPrompt,
   callOpenAI,
   callAnthropic,
+  getAiApiKey,
   getDefaultModel,
   type AiMessage,
 } from "./ai-api.js";
@@ -54,7 +55,7 @@ export function AiChat({ provider, model, apiKey, context }: AiChatProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const resolvedKey = apiKey || (typeof window !== "undefined" ? (window as any).__TOME_AI_API_KEY__ : undefined);
+  const resolvedKey = apiKey || getAiApiKey();
   const resolvedModel = model || getDefaultModel(provider);
 
   // Scroll to bottom on new messages
@@ -219,19 +220,19 @@ export function AiChat({ provider, model, apiKey, context }: AiChatProps) {
           >
             <p style={{ marginBottom: 8, fontWeight: 500, color: "var(--tx)" }}>AI not configured</p>
             <p style={{ marginBottom: 8 }}>
-              To enable AI chat, set the <code style={{
+              Set the environment variable named by <code style={{
                 fontFamily: "var(--font-code)",
                 fontSize: "0.88em",
                 background: "var(--cdBg)",
                 padding: "0.15em 0.4em",
                 borderRadius: 4,
-              }}>apiKeyEnv</code> in <code style={{
+              }}>ai.apiKeyEnv</code> in <code style={{
                 fontFamily: "var(--font-code)",
                 fontSize: "0.88em",
                 background: "var(--cdBg)",
                 padding: "0.15em 0.4em",
                 borderRadius: 4,
-              }}>tome.config.js</code> and provide the environment variable at build time.
+              }}>tome.config.js</code> and restart the local dev server. The default variable is TOME_AI_KEY.
             </p>
             <p style={{ fontSize: 11.5, color: "var(--txM)" }}>
               Example: <code style={{
@@ -240,7 +241,7 @@ export function AiChat({ provider, model, apiKey, context }: AiChatProps) {
                 background: "var(--cdBg)",
                 padding: "0.15em 0.4em",
                 borderRadius: 4,
-              }}>TOME_AI_KEY=sk-... tome build</code>
+              }}>TOME_AI_KEY=your-key tome dev</code>
             </p>
           </div>
         )}

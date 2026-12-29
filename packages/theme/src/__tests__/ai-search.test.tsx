@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from "vitest";
 import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import Shell from "../Shell.js";
@@ -19,14 +19,6 @@ beforeAll(() => {
     })),
   });
 });
-
-// ── Mock the ai-api module ──────────────────────────────
-
-vi.mock("../ai-api.js", () => ({
-  callAiProvider: vi.fn().mockResolvedValue("The configuration page explains how to set up your project."),
-  buildSystemPrompt: vi.fn().mockReturnValue("system prompt"),
-  getDefaultModel: vi.fn().mockReturnValue("gpt-4o-mini"),
-}));
 
 // ── Minimal Shell props ─────────────────────────────────
 
@@ -60,8 +52,6 @@ const allPages = [
 ];
 
 function renderShell(configOverrides = {}) {
-  (window as any).__TOME_AI_API_KEY__ = "test-key";
-
   return render(
     <Shell
       config={{ ...baseConfig, ...configOverrides }}
@@ -79,7 +69,13 @@ function renderShell(configOverrides = {}) {
 
 // ── Setup ────────────────────────────────────────────────
 
+const providerFetch = vi.fn<typeof fetch>(async () => Response.json({
+  content: [{ type: "text", text: "The configuration page explains how to set up your project." }],
+}));
+
 beforeEach(() => {
+  vi.stubGlobal("fetch", providerFetch);
+  vi.stubGlobal("__TOME_AI_API_KEY__", "test-key");
   localStorage.clear();
   (window as any).__tome = {
     trackSearch: vi.fn(),
@@ -87,9 +83,48 @@ beforeEach(() => {
   };
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  providerFetch.mockClear();
+  vi.useRealTimers();
+});
+
 // ── Tests ────────────────────────────────────────────────
 
 describe("AI Search in SearchModal", () => {
+  it("uses the dev key for both chat and search", async () => {
+    renderShell();
+    fireEvent.click(screen.getByTestId("ai-chat-button"));
+    fireEvent.change(screen.getByTestId("ai-chat-input"), { target: { value: "Configure" } });
+    fireEvent.click(screen.getByTestId("ai-chat-send"));
+    expect(await screen.findByTestId("ai-chat-message-assistant")).toBeInTheDocument();
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("ai-chat-close"));
+
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "Configure" } });
+    expect(await screen.findByText("AI Answer", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(providerFetch).toHaveBeenCalledTimes(2);
+    for (const [url, request] of providerFetch.mock.calls) {
+      expect(url).toBe("https://api.anthropic.com/v1/messages");
+      expect(new Headers(request?.headers).get("x-api-key")).toBe("test-key");
+      expect(JSON.parse(String(request?.body)).model).toBe("claude-sonnet-5-6");
+    }
+  });
+
+  it("keeps keyword search available without AI on a built site", async () => {
+    vi.stubGlobal("__TOME_AI_API_KEY__", undefined);
+    vi.useFakeTimers();
+    renderShell();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "Configure" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(screen.getByText("How to configure")).toBeInTheDocument();
+    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("opens search modal with Cmd+K", async () => {
     renderShell();
     await act(async () => {

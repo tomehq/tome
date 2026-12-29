@@ -5,6 +5,14 @@
 
 export type AiProvider = "openai" | "anthropic" | "custom";
 
+// An empty string means dev without a key. Builds omit the define entirely.
+export function getAiApiKey(): string | undefined {
+  if (typeof window !== "undefined" && window.__TOME_AI_API_KEY__) {
+    return window.__TOME_AI_API_KEY__;
+  }
+  return typeof __TOME_AI_API_KEY__ !== "undefined" ? __TOME_AI_API_KEY__ : undefined;
+}
+
 export interface AiMessage {
   role: "user" | "assistant";
   content: string;
@@ -71,7 +79,7 @@ export async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 1024,
+      max_tokens: 4096,
       system: systemPrompt,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     }),
@@ -80,8 +88,8 @@ export async function callAnthropic(
     const err = await res.text();
     throw new Error(`Anthropic API error (${res.status}): ${err}`);
   }
-  const data = await res.json();
-  return data.content?.[0]?.text || "No response.";
+  const data: { content?: Array<{ type: string; text?: string }> } = await res.json();
+  return data.content?.find(block => block.type === "text")?.text || "No response.";
 }
 
 /**
@@ -89,7 +97,7 @@ export async function callAnthropic(
  */
 export function getDefaultModel(provider: AiProvider): string {
   if (provider === "openai") return "gpt-4o-mini";
-  return "claude-sonnet-4-20250514";
+  return "claude-sonnet-5-6";
 }
 
 /**

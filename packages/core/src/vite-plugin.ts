@@ -35,6 +35,14 @@ const RESOLVED_ANALYTICS = "\0" + VIRTUAL_ANALYTICS;
 const RESOLVED_DOC_CONTEXT = "\0" + VIRTUAL_DOC_CONTEXT;
 const RESOLVED_OVERRIDES = "\0" + VIRTUAL_OVERRIDES;
 
+function getBrowserConfig(config: TomeConfig) {
+  const { webhooks, contentSources, tomePlugins, plugins, ai, ...browserConfig } = config;
+  if (!ai) return browserConfig;
+
+  const { apiKeyEnv, ...publicAi } = ai;
+  return { ...browserConfig, ai: publicAi };
+}
+
 // ── TOME PLUGIN HOOK RUNNER ──────────────────────────────
 function runPluginHook<T>(plugins: TomePlugin[], hook: keyof NonNullable<TomePlugin['hooks']>, arg?: T): T {
   let result = arg as T;
@@ -356,7 +364,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     name: "vite-plugin-tome",
     enforce: "pre",
 
-    async config() {
+    async config(_config, { command }) {
       const cfg = await loadConfig(root);
       const result: Record<string, unknown> = {};
 
@@ -376,10 +384,14 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         "__TOME_VERSION__": JSON.stringify(tomeVersion),
       };
 
-      // Inject AI API key from environment at build time
-      if (cfg.ai?.enabled && cfg.ai?.apiKeyEnv) {
+      if (cfg.ai?.enabled) {
         const key = process.env[cfg.ai.apiKeyEnv] ?? "";
-        defines["__TOME_AI_API_KEY__"] = JSON.stringify(key);
+        if (command === "serve") {
+          // An empty dev key lets the theme show local setup instructions.
+          defines["__TOME_AI_API_KEY__"] = JSON.stringify(key);
+        } else if (key) {
+          console.warn("[tome] Tome omitted the AI provider key because the build output is public. AI chat and AI search are off in the built site.");
+        }
       }
 
       result.define = defines;
@@ -588,7 +600,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     async load(id) {
       // Serve config as virtual module
       if (id === RESOLVED_CONFIG) {
-        return `export default ${JSON.stringify(config)};`;
+        return `export default ${JSON.stringify(getBrowserConfig(config))};`;
       }
 
       // Serve route manifest as virtual module
@@ -1092,7 +1104,6 @@ export default { ${exportNames.join(", ")} };
         "",
         `- **Search provider**: ${config.search?.provider || "local (Pagefind)"}`,
         ...(config.api ? [`- **API reference**: Available at /api-reference`] : []),
-        ...(config.ai?.enabled ? [`- **AI chat**: Built-in AI assistant available`] : []),
         ...(config.versioning ? [`- **Versioned docs**: ${config.versioning.versions.join(", ")} (current: ${config.versioning.current})`] : []),
         ...(config.i18n && config.i18n.locales.length > 1 ? [`- **Internationalization**: ${config.i18n.locales.join(", ")}`] : []),
         "",

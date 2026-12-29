@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
 import { AiChat } from "./AiChat.js";
+import { buildSystemPrompt, callAiProvider, getAiApiKey, getDefaultModel } from "./ai-api.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -791,6 +792,7 @@ export function Shell({
   };
 
   const PageComponent = pageComponent;
+  const aiApiKey = config.ai?.enabled ? getAiApiKey() : undefined;
 
   // Compute banner link properties
   const bannerLink = config.banner?.link;
@@ -857,10 +859,10 @@ export function Shell({
           onNavigate={(id) => { onNavigate(id); setSearch(false); }}
           onClose={() => setSearch(false)}
           mobile={mobile}
-          aiSearch={config.search?.ai && config.ai?.enabled ? {
+          aiSearch={config.search?.ai && config.ai?.enabled && aiApiKey ? {
             provider: config.ai.provider || "anthropic",
             model: config.ai.model,
-            apiKey: (window as any).__TOME_AI_API_KEY__ || undefined,
+            apiKey: aiApiKey,
             context: docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n"),
           } : undefined}
         />
@@ -1518,11 +1520,11 @@ export function Shell({
       )}
 
       {/* TOM-32: AI Chat Widget (BYOK) */}
-      {config.ai?.enabled && (
+      {config.ai?.enabled && aiApiKey !== undefined && (
         <AiChat
           provider={config.ai.provider || "anthropic"}
           model={config.ai.model}
-          apiKey={typeof __TOME_AI_API_KEY__ !== "undefined" && __TOME_AI_API_KEY__ ? __TOME_AI_API_KEY__ : undefined}
+          apiKey={aiApiKey}
           context={docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n") ?? allPages.map((p) => `- ${p.title}${p.description ? ": " + p.description : ""}`).join("\n")}
         />
       )}
@@ -1646,7 +1648,6 @@ function SearchModal({ allPages, onNavigate, onClose, mobile, aiSearch }: {
     aiDebounceRef.current = setTimeout(async () => {
       setAiLoading(true);
       try {
-        const { callAiProvider, buildSystemPrompt, getDefaultModel } = await import("./ai-api.js");
         const model = aiSearch.model || getDefaultModel(aiSearch.provider);
         // Build context from search results + full doc context
         const searchContext = results.slice(0, 5).map(r => `Page: ${r.title}\n${r.excerpt || ""}`).join("\n\n");
