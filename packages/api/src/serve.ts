@@ -1,3 +1,5 @@
+import { isProjectSlug } from "./site-address.js";
+
 /**
  * Hostname-aware static site serving from R2.
  *
@@ -23,7 +25,7 @@ export function isApiHost(hostname: string): boolean {
 // ── Hostname → slug resolution ─────────────────────────────
 
 /**
- * Maps an incoming hostname to a project slug.
+ * Resolve a platform label (including any preview suffix) or a verified custom domain.
  *
  * - `{slug}.tome.center` → extract slug from subdomain (no DB hit)
  * - Custom domain       → D1 lookup (domains + projects join)
@@ -57,7 +59,7 @@ export async function resolveHostname(
     .bind(bare)
     .first<{ slug: string }>();
 
-  return row?.slug ?? null;
+  return isProjectSlug(row?.slug) ? row.slug : null;
 }
 
 // ── R2 file serving ────────────────────────────────────────
@@ -92,78 +94,44 @@ function guessContentType(path: string): string {
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
-function r2Headers(object: R2Object, path: string): Headers {
-  const headers = new Headers();
-  headers.set(
-    "Content-Type",
-    object.httpMetadata?.contentType ?? guessContentType(path),
-  );
-  headers.set("Cache-Control", "public, max-age=60, s-maxage=600");
-  headers.set("ETag", object.etag);
-  return headers;
-}
+export const PRIVATE_CACHE_CONTROL = "private, no-store";
 
-/**
- * Serves a file from R2 for the given project slug and request path.
- *
- * Resolution order:
- *   1. Exact match:        sites/{slug}/{path}
- *   2. Directory index:    sites/{slug}/{path}/index.html
- *   3. Root index:         sites/{slug}/index.html
- *   4. Custom 404 page:    sites/{slug}/404.html  (served with 404 status)
- *   5. Plain text 404
- */
 export async function serveFromR2(
-  slug: string,
+  prefix: string,
   path: string,
   bucket: R2Bucket,
+  isPrivate = false,
 ): Promise<Response> {
-  // Strip leading slash and default empty to index.html
-  let clean = path.replace(/^\/+/, "");
-  if (!clean) clean = "index.html";
+  const headers = new Headers();
+  if (isPrivate) headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
 
-  // Path traversal protection
+  const clean = path.replace(/^\/+/, "") || "index.html";
   if (clean.includes("..")) {
-    return new Response("Bad request", { status: 400 });
+    return new Response("Bad request", { status: 400, headers });
   }
 
-  const prefix = `sites/${slug}`;
+  async function serveFile(file: string, status = 200) {
+    const object = await bucket.get(`${prefix}/${file}`);
+    if (!object) return null;
 
-  // 1. Exact match
-  let object = await bucket.get(`${prefix}/${clean}`);
-  if (object) {
-    return new Response(object.body, { headers: r2Headers(object, clean) });
+    headers.set("Content-Type", object.httpMetadata?.contentType ?? guessContentType(file));
+    headers.set("ETag", object.etag);
+    if (!isPrivate) headers.set("Cache-Control", "public, max-age=60, s-maxage=600");
+    return new Response(object.body, { status, headers });
   }
 
-  // 2. Directory index fallback (only for paths without extensions)
+  const exact = await serveFile(clean);
+  if (exact) return exact;
+
   if (!clean.includes(".")) {
-    object = await bucket.get(`${prefix}/${clean}/index.html`);
-    if (object) {
-      return new Response(object.body, {
-        headers: r2Headers(object, "index.html"),
-      });
-    }
+    const directory = await serveFile(`${clean}/index.html`);
+    if (directory) return directory;
   }
 
-  // 3. Root index fallback
   if (clean !== "index.html") {
-    object = await bucket.get(`${prefix}/index.html`);
-    if (object) {
-      return new Response(object.body, {
-        headers: r2Headers(object, "index.html"),
-      });
-    }
+    const root = await serveFile("index.html");
+    if (root) return root;
   }
 
-  // 4. Custom 404 page
-  object = await bucket.get(`${prefix}/404.html`);
-  if (object) {
-    return new Response(object.body, {
-      status: 404,
-      headers: r2Headers(object, "404.html"),
-    });
-  }
-
-  // 5. Plain 404
-  return new Response("Not found", { status: 404 });
+  return await serveFile("404.html", 404) ?? new Response("Not found", { status: 404, headers });
 }

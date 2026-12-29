@@ -91,11 +91,22 @@ function mockBucket(files: Record<string, { body: string; contentType?: string }
 }
 
 describe("serveFromR2", () => {
+  it("never falls back to production or a stale preview file", async () => {
+    const bucket = mockBucket({
+      "sites/docs/index.html": { body: "production" },
+      "previews/docs/feature/index.html": { body: "old" },
+    });
+    const response = await serveFromR2("previews/docs/current", "/guide", bucket, true);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(response.status).toBe(404);
+    expect(bucket.get).not.toHaveBeenCalledWith(expect.stringMatching(/^sites\//));
+  });
+
   it("serves exact file match", async () => {
     const bucket = mockBucket({
       "sites/my-docs/style.css": { body: "body{}", contentType: "text/css" },
     });
-    const res = await serveFromR2("my-docs", "/style.css", bucket);
+    const res = await serveFromR2("sites/my-docs", "/style.css", bucket);
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("text/css");
     expect(await res.text()).toBe("body{}");
@@ -108,7 +119,7 @@ describe("serveFromR2", () => {
         contentType: "text/html",
       },
     });
-    const res = await serveFromR2("my-docs", "/getting-started", bucket);
+    const res = await serveFromR2("sites/my-docs", "/getting-started", bucket);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("<h1>Hi</h1>");
   });
@@ -117,7 +128,7 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/index.html": { body: "<html>root</html>" },
     });
-    const res = await serveFromR2("my-docs", "/unknown/path", bucket);
+    const res = await serveFromR2("sites/my-docs", "/unknown/path", bucket);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("<html>root</html>");
   });
@@ -126,7 +137,7 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/index.html": { body: "<html>home</html>" },
     });
-    const res = await serveFromR2("my-docs", "/", bucket);
+    const res = await serveFromR2("sites/my-docs", "/", bucket);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("<html>home</html>");
   });
@@ -135,21 +146,21 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/404.html": { body: "<h1>Custom 404</h1>" },
     });
-    const res = await serveFromR2("my-docs", "/nope.css", bucket);
+    const res = await serveFromR2("sites/my-docs", "/nope.css", bucket);
     expect(res.status).toBe(404);
     expect(await res.text()).toBe("<h1>Custom 404</h1>");
   });
 
   it("returns plain text 404 when no files exist", async () => {
     const bucket = mockBucket({});
-    const res = await serveFromR2("my-docs", "/missing.js", bucket);
+    const res = await serveFromR2("sites/my-docs", "/missing.js", bucket);
     expect(res.status).toBe(404);
     expect(await res.text()).toBe("Not found");
   });
 
   it("rejects path traversal with 400", async () => {
     const bucket = mockBucket({});
-    const res = await serveFromR2("my-docs", "/../etc/passwd", bucket);
+    const res = await serveFromR2("sites/my-docs", "/../etc/passwd", bucket);
     expect(res.status).toBe(400);
   });
 
@@ -157,7 +168,7 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/app.js": { body: "console.log(1)" },
     });
-    const res = await serveFromR2("my-docs", "/app.js", bucket);
+    const res = await serveFromR2("sites/my-docs", "/app.js", bucket);
     expect(res.headers.get("Cache-Control")).toBe(
       "public, max-age=60, s-maxage=600",
     );
@@ -168,7 +179,7 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/app.js": { body: "console.log(1)" },
     });
-    const res = await serveFromR2("my-docs", "/app.js", bucket);
+    const res = await serveFromR2("sites/my-docs", "/app.js", bucket);
     expect(res.headers.get("Content-Type")).toBe(
       "application/javascript; charset=utf-8",
     );
@@ -178,7 +189,7 @@ describe("serveFromR2", () => {
     const bucket = mockBucket({
       "sites/my-docs/file.xyz": { body: "data" },
     });
-    const res = await serveFromR2("my-docs", "/file.xyz", bucket);
+    const res = await serveFromR2("sites/my-docs", "/file.xyz", bucket);
     expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
   });
 });

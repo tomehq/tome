@@ -10,7 +10,8 @@ import { billing } from "./routes/billing.js";
 import { webhooks } from "./routes/webhooks.js";
 import { analytics } from "./routes/analytics.js";
 import { authRoutes } from "./routes/auth.js";
-import { isApiHost, resolveHostname, serveFromR2 } from "./serve.js";
+import { parseSiteLabel, sitePrefix } from "./site-address.js";
+import { isApiHost, PRIVATE_CACHE_CONTROL, resolveHostname, serveFromR2 } from "./serve.js";
 import { siteAuth } from "./routes/site-auth.js";
 import { github } from "./routes/github.js";
 import { sso } from "./routes/sso.js";
@@ -36,21 +37,42 @@ app.use("*", async (c, next) => {
     return fetch(c.req.raw);
   }
 
-  const slug = await resolveHostname(host, c.env.TOME_DB);
-  if (!slug) return c.text("Site not found", 404);
+  const label = await resolveHostname(host, c.env.TOME_DB);
+  const site = label && parseSiteLabel(label);
+  if (!site) return c.text("Site not found", 404);
+  const { slug, branchSlug } = site;
 
   // Single query for all access control fields (SSO, password, project ID)
   const row = await c.env.TOME_DB.prepare(
     "SELECT id, password_required, sso_enabled, sso_config_id FROM projects WHERE slug = ? LIMIT 1"
   ).bind(slug).first<{ id: string; password_required: number; sso_enabled: number; sso_config_id: string | null }>();
 
-  // Allow SSO/auth endpoints through
-  if (c.req.path.startsWith("/api/")) {
-    return next();
+  if (!row) return c.text("Site not found", 404);
+
+  const isPrivate = !!branchSlug || row.password_required === 1 || row.sso_enabled === 1;
+  if (isPrivate) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
+
+  let previewId: string | undefined;
+  if (branchSlug) {
+    const live = await c.env.TOME_DB.prepare(
+      `SELECT id FROM deployments
+       WHERE project_id = ? AND branch_slug = ? AND status = 'live' AND expires_at > ?`
+    ).bind(row.id, branchSlug, new Date().toISOString()).first<{ id: string }>();
+    if (!live) return c.text("Site not found", 404);
+    previewId = live.id;
   }
 
+  // Allow SSO/auth endpoints through
+  if (c.req.path.startsWith("/api/")) {
+    await next();
+    if (isPrivate) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
+    return;
+  }
+
+  const prefix = sitePrefix(slug, previewId);
+
   // SSO check (takes priority over password protection)
-  if (row?.sso_enabled === 1) {
+  if (row.sso_enabled === 1) {
     const cookieHeader = c.req.header("cookie") ?? "";
     const ssoMatch = cookieHeader.match(/(?:^|;\s*)tome_sso_session=([^;]*)/);
     const ssoToken = ssoMatch ? ssoMatch[1] : null;
@@ -83,7 +105,7 @@ app.use("*", async (c, next) => {
           }
         }
 
-        return serveFromR2(slug, c.req.path, c.env.TOME_BUCKET);
+        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate);
       }
     }
 
@@ -91,7 +113,7 @@ app.use("*", async (c, next) => {
   }
 
   // Password protection check
-  if (row?.password_required === 1) {
+  if (row.password_required === 1) {
     const cookieHeader = c.req.header("cookie") ?? "";
     const match = cookieHeader.match(/(?:^|;\s*)tome_site_session=([^;]*)/);
     const sessionToken = match ? match[1] : null;
@@ -105,7 +127,7 @@ app.use("*", async (c, next) => {
     }
   }
 
-  return serveFromR2(slug, c.req.path, c.env.TOME_BUCKET);
+  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate);
 });
 
 // ── Analytics CORS (permissive — public endpoint, any site can send events) ──
@@ -186,14 +208,6 @@ app.route("/api/github", github);
 app.route("/api/sso", sso);
 app.route("/api/roles", roles);
 app.route("/api/editor", editor);
-
-// ── R2 static site serving ───────────────────────────────
-// Serves deployed sites: GET /sites/{slug}/{path}
-app.get("/sites/:slug/*", async (c) => {
-  const slug = c.req.param("slug");
-  const path = c.req.path.replace(`/sites/${slug}/`, "") || "index.html";
-  return serveFromR2(slug, path, c.env.TOME_BUCKET);
-});
 
 // ── Global error handler ─────────────────────────────────
 app.onError((err, c) => {

@@ -87,7 +87,9 @@ tome deploy --preview --branch feature/auth
 | `--branch <name>` | auto-detect | Git branch name for preview |
 | `--expires <days>` | `7` | Preview expiry in days |
 
-Builds, collects output files, and uploads using hash-based deduplication. With `--preview`, deploys to a branch-specific URL (e.g., `feature-auth.preview.my-docs.tome.center`) and injects a preview banner.
+Production deployments skip files whose hashes have not changed. With `--preview`, Tome uploads a complete build to a branch-specific URL such as `https://my-docs--feature-auth.tome.center`. The previous preview stays live until the new deployment finishes.
+
+If the API does not return a preview URL at the start, Tome stops before uploading any files. This protects production when you use an older API.
 
 ---
 

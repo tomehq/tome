@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from "vitest";
 import {
-  slugifyBranch,
-  getPreviewUrl,
+  deployPreview,
   getExpiryDate,
   detectBranch,
   detectCommitSha,
@@ -9,65 +11,37 @@ import {
   generatePreviewBanner,
 } from "./preview.js";
 
-// ── slugifyBranch ──────────────────────────────────────
+describe("deployPreview", () => {
+  const config = { apiUrl: "https://api.example.test", token: "token", slug: "docs", branch: "Feature/docs" };
+  const start = { deploymentId: "id", needed: ["index.html"], skipped: 0, total: 1 };
+  let outDir: string;
 
-describe("slugifyBranch", () => {
-  it("converts simple branch names", () => {
-    expect(slugifyBranch("main")).toBe("main");
-    expect(slugifyBranch("develop")).toBe("develop");
+  beforeEach(async () => {
+    outDir = await mkdtemp(join(tmpdir(), "tome-preview-"));
+    onTestFinished(() => rm(outDir, { recursive: true, force: true }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    await writeFile(join(outDir, "index.html"), "preview");
   });
 
-  it("converts slashes to dashes", () => {
-    expect(slugifyBranch("feature/add-auth")).toBe("feature-add-auth");
+  it("stops before uploading or finalizing when an older API ignores preview", async () => {
+    const fetch = vi.fn(async () => Response.json(start));
+    vi.stubGlobal("fetch", fetch);
+    await expect(deployPreview(config, outDir)).rejects.toThrow(/does not support preview/i);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(config.apiUrl + "/api/deploy/start", expect.anything());
   });
 
-  it("converts underscores to dashes", () => {
-    expect(slugifyBranch("feature_new_thing")).toBe("feature-new-thing");
-  });
-
-  it("lowercases branch names", () => {
-    expect(slugifyBranch("Feature/MyBranch")).toBe("feature-mybranch");
-  });
-
-  it("removes non-alphanumeric characters", () => {
-    expect(slugifyBranch("feat@#$%special")).toBe("feat-special");
-  });
-
-  it("trims leading and trailing dashes", () => {
-    expect(slugifyBranch("-feature-")).toBe("feature");
-    expect(slugifyBranch("/feature/")).toBe("feature");
-  });
-
-  it("collapses consecutive dashes", () => {
-    expect(slugifyBranch("dependabot/npm_and_yarn/lodash")).toBe("dependabot-npm-and-yarn-lodash");
-  });
-
-  it("truncates to 50 characters", () => {
-    const longBranch = "a".repeat(100);
-    expect(slugifyBranch(longBranch).length).toBeLessThanOrEqual(50);
-  });
-
-  it("handles empty string", () => {
-    expect(slugifyBranch("")).toBe("");
-  });
-});
-
-// ── getPreviewUrl ──────────────────────────────────────
-
-describe("getPreviewUrl", () => {
-  it("generates standard preview URL", () => {
-    const url = getPreviewUrl("feature-auth", "my-docs");
-    expect(url).toBe("https://feature-auth.preview.my-docs.tome.center");
-  });
-
-  it("uses custom base domain", () => {
-    const url = getPreviewUrl("feature-auth", "my-docs", "example.com");
-    expect(url).toBe("https://feature-auth.preview.my-docs.example.com");
-  });
-
-  it("handles default base domain", () => {
-    const url = getPreviewUrl("main", "project");
-    expect(url).toContain("tome.center");
+  it("uses the server's preview URL and sends only the original branch name", async () => {
+    const previewUrl = "https://docs--server-label.tome.center";
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...start, previewUrl }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ deploymentId: "id", url: previewUrl }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await deployPreview(config, outDir)).previewUrl).toBe(previewUrl);
+    const payload = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(payload).toMatchObject({ branch: config.branch, preview: true });
+    expect(payload).not.toHaveProperty("branchSlug");
   });
 });
 

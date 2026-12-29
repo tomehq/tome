@@ -52,8 +52,6 @@ export {
 export type { DomainConfig, DomainStatus, DnsRecord } from "./domains.js";
 
 export {
-  slugifyBranch,
-  getPreviewUrl,
   getExpiryDate,
   detectBranch,
   detectCommitSha,
