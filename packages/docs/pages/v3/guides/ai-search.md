@@ -11,6 +11,8 @@ Add `ai: { enabled: true }` to `tome.config.js` and run `tome deploy`. Open the 
 
 Chat is available on public sites on the Cloud and Team plans. Community sites, previews, password-protected sites and sites with single sign-on (SSO) have no hosted chat.
 
+If the uploaded `_tome/chat-index.json` file exceeds 10 MB, Tome Cloud disables chat.
+
 ### Monthly limits
 
 Cloud includes **500 answers a month** and Team includes **2,000**. All sites on your account share the limit. When you reach it, readers can still search, but chat disappears until the first day of the next month at 00:00 UTC. There are no overage charges.
@@ -23,7 +25,9 @@ Tome also limits each visitor to 10 questions per minute per site. The daily lim
 
 Open your project in the dashboard and choose **AI chat** to see your account’s usage and local reset time. **Not answered** shows questions your docs couldn’t answer. Choose **All** to include answered, stopped and failed requests. Follow the page link to see where the reader asked the question.
 
-Tome saves each question, its outcome, the page and the date for 90 days. The log stores no IP addresses or answers. Readers’ questions can contain personal data, so mention the log in your privacy notice.
+Tome Cloud sends readers’ questions and the matching sections of your docs to OpenAI to write the answers.
+
+Tome saves each question, its outcome, the page and the date for 90 days. The log stores no IP addresses or answers. Readers’ questions can contain personal data. In your privacy notice, mention the question log and what Tome sends to OpenAI.
 
 Choose **Delete question log** to permanently remove all saved questions for that project, including those outside the current filter. Deleting the log doesn’t change your monthly usage.
 

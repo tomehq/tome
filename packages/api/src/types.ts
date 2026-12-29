@@ -1,6 +1,10 @@
 export interface Env {
   TOME_BUCKET: R2Bucket;
   TOME_DB: D1Database;
+  CHAT_API_KEY?: string;
+  CHAT_PROVIDER?: "openai" | "anthropic";
+  CHAT_MODEL?: string;
+  CHAT_RATE_LIMIT?: RateLimit;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   CLOUDFLARE_API_TOKEN: string;

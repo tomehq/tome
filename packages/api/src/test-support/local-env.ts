@@ -4,7 +4,7 @@ import { getPlatformProxy, unstable_splitSqlQuery as splitSqlQuery } from "wrang
 import type { Env } from "../types.js";
 
 export async function createLocalEnv(): Promise<{ env: Env; dispose: () => Promise<void> }> {
-  const { env: bindings, dispose } = await getPlatformProxy<Pick<Env, "TOME_DB" | "TOME_BUCKET">>({
+  const { env: bindings, dispose } = await getPlatformProxy<Env>({
     configPath: fileURLToPath(new URL("../../wrangler.toml", import.meta.url)),
     persist: false,
     remoteBindings: false,
@@ -13,6 +13,9 @@ export async function createLocalEnv(): Promise<{ env: Env; dispose: () => Promi
   const env: Env = {
     TOME_DB: bindings.TOME_DB,
     TOME_BUCKET: bindings.TOME_BUCKET,
+    CHAT_RATE_LIMIT: bindings.CHAT_RATE_LIMIT,
+    CHAT_PROVIDER: bindings.CHAT_PROVIDER,
+    CHAT_MODEL: bindings.CHAT_MODEL,
     ENVIRONMENT: "test",
     STRIPE_SECRET_KEY: "fake",
     STRIPE_WEBHOOK_SECRET: "fake",

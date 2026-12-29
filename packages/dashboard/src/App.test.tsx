@@ -479,6 +479,12 @@ describe("Billing", () => {
     }));
   });
 
+  it("lists unlimited custom domains for Team", async () => {
+    vi.stubGlobal("fetch", mockFetch({ user: { ...mockUser, plan: "team" } }));
+    render(<App />);
+    expect(await screen.findByText("Unlimited custom domains")).toBeInTheDocument();
+  });
+
   it("shows billing page heading", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);

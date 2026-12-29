@@ -188,12 +188,13 @@ deploy.post("/start", async (c) => {
   const deploymentId = crypto.randomUUID();
   await c.env.TOME_DB.prepare(
     `INSERT INTO deployments (id, project_id, user_id, status, file_count,
-       branch_slug, branch, expires_at, pr_number, commit_sha)
-     VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?)`
+       branch_slug, branch, expires_at, pr_number, commit_sha, has_chat)
+     VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(deploymentId, project.id, user.id, Object.keys(body.files).length,
       branchSlug, branchSlug ? body.branch : null, expiresAt,
-      branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null)
+      branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null,
+      Object.hasOwn(body.files, "_tome/chat-index.json") ? 1 : 0)
     .run();
 
   return c.json({

@@ -14,6 +14,7 @@
     "db:migrate:remote": "wrangler d1 execute TOME_DB --remote --file=migrations/0001_initial.sql"
   },
   "dependencies": {
+    "@tomehq/core": "workspace:*",
     "hono": "^4.13.27",
     "stripe": "^20.4.1"
   },
