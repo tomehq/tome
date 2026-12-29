@@ -244,6 +244,21 @@ describe("buildOgConfig", () => {
 // ── generateOgMetaTags ─────────────────────────────────
 
 describe("generateOgMetaTags", () => {
+  it.each([
+    ["/", "", ""],
+    ["/docs/", "", "/docs"],
+    ["/docs/", "https://example.org", "https://example.org/docs"],
+    ["/docs/", "https://example.org/docs/", "https://example.org/docs"],
+    ["/docs/", "not a URL", "/docs"],
+  ])("uses base path %s once with base URL '%s'", (basePath, baseUrl, expected) => {
+    const config = mockTomeConfig({ basePath, baseUrl });
+    const tags = generateOgMetaTags(mockRoute(), config);
+    expect(tags).toContain(`og:url" content="${expected}/getting-started"`);
+    expect(tags).toContain(`og:image" content="${expected}/og/getting-started.png"`);
+    const custom = mockRoute({ frontmatter: { title: "Custom", hidden: false, ogImage: "/custom.png" } });
+    expect(generateOgMetaTags(custom, config)).toContain(`og:image" content="${expected}/custom.png"`);
+  });
+
   it("generates og:title meta tag", () => {
     const tags = generateOgMetaTags(mockRoute(), mockTomeConfig());
     expect(tags).toContain('og:title');

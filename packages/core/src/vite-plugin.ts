@@ -5,6 +5,7 @@ import type { Plugin } from "vite";
 
 const _require = createRequire(import.meta.url);
 import { loadConfig, type TomeConfig, type TomePlugin } from "./config.js";
+import { getSiteAddress } from "./site-address.js";
 import { discoverPages, buildNavigation, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
 import { processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
@@ -34,6 +35,37 @@ const RESOLVED_API = "\0" + VIRTUAL_API;
 const RESOLVED_ANALYTICS = "\0" + VIRTUAL_ANALYTICS;
 const RESOLVED_DOC_CONTEXT = "\0" + VIRTUAL_DOC_CONTEXT;
 const RESOLVED_OVERRIDES = "\0" + VIRTUAL_OVERRIDES;
+
+function websiteSchema(config: TomeConfig, siteUrl: string) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: config.name,
+    url: siteUrl || undefined,
+    description: config.branding?.powered !== false
+      ? "Documentation site powered by Tome"
+      : `Documentation for ${config.name}`,
+    potentialAction: {
+      "@type": "SearchAction",
+      target: siteUrl ? `${siteUrl}/search?q={search_term_string}` : undefined,
+      "query-input": "required name=search_term_string",
+    },
+  };
+}
+
+function generateSitemap(siteUrl: string, routes: PageRoute[]) {
+  const entries = routes.map(({ urlPath }) => {
+    const path = urlPath.split("/").map(encodeURIComponent).join("/");
+    const loc = new URL(siteUrl + path).href.replaceAll("&", "&amp;").replaceAll("'", "&apos;");
+    return `  <url><loc>${loc}</loc></url>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries,
+    "</urlset>",
+  ].join("\n");
+}
 
 function getBrowserConfig(config: TomeConfig) {
   const { webhooks, contentSources, tomePlugins, plugins, ai, ...browserConfig } = config;
@@ -425,28 +457,14 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       }
 
       // Content negotiation: link to llms.txt for AI agent discovery
-      const llmsLink = `<link rel="alternate" type="text/markdown" href="/llms.txt" title="LLM-optimized documentation" />`;
+      const { basePath, siteUrl } = getSiteAddress(config);
+      const llmsLink = `<link rel="alternate" type="text/markdown" href="${basePath}/llms.txt" title="LLM-optimized documentation" />`;
       result = result.replace('</head>', `${llmsLink}\n</head>`);
 
       // Inject WebSite JSON-LD schema into the main index.html
-      const siteUrlForJsonLd = (config.baseUrl || "").replace(/\/$/, "");
-      const websiteSchema = {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: config.name,
-        url: siteUrlForJsonLd || undefined,
-        description: config.branding?.powered !== false
-          ? `Documentation site powered by Tome`
-          : `Documentation for ${config.name}`,
-        potentialAction: {
-          "@type": "SearchAction",
-          target: siteUrlForJsonLd ? `${siteUrlForJsonLd}/search?q={search_term_string}` : undefined,
-          "query-input": "required name=search_term_string",
-        },
-      };
       result = result.replace(
         "</head>",
-        `<script type="application/ld+json">${JSON.stringify(websiteSchema)}</script>\n</head>`
+        `<script type="application/ld+json">${JSON.stringify(websiteSchema(config, siteUrl))}</script>\n</head>`
       );
 
       if (!config?.sandbox?.enabled) return result;
@@ -781,8 +799,9 @@ export default { ${exportNames.join(", ")} };
 
       // TOM-24: Analytics injection moved to transformIndexHtml
 
-      const bp = (config.basePath || "/").replace(/\/$/, "");
+      const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
+      const visibleRoutes = routes.filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft);
 
       // Generate MCP manifest at build time (TOM-33)
       if (config.mcp?.enabled !== false) {
@@ -791,14 +810,13 @@ export default { ${exportNames.join(", ")} };
           version: "1.0.0",
           searchEndpoint,
           pages: await Promise.all(
-            routes
-              .filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft)
+            visibleRoutes
               .filter((r) => r.filePath !== "__api-reference__")
               .filter((r) => !config.mcp?.excludePages?.includes(r.id))
               .map(async (r) => {
                 const page = r.isMdx ? null : await getPage(r.id);
                 return {
-                  url: r.urlPath,
+                  url: bp + r.urlPath,
                   title: r.frontmatter.title,
                   description: r.frontmatter.description || "",
                   headings: page?.headings.map((h) => h.text) || [],
@@ -818,10 +836,13 @@ export default { ${exportNames.join(", ")} };
         });
       }
 
-      // ── llms.txt generation ─────────────────────────────────
-      // In production builds (generateBundle), always filter out drafts
-      const visibleRoutes = routes.filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft);
-      const baseUrl = config.baseUrl || "";
+      if (hasBaseUrl) {
+        this.emitFile({
+          type: "asset",
+          fileName: "sitemap.xml",
+          source: generateSitemap(siteUrl, visibleRoutes),
+        });
+      }
 
       // llms.txt — page index with titles, descriptions, URLs
       const llmsTxtLines = [
@@ -832,7 +853,7 @@ export default { ${exportNames.join(", ")} };
           : `> ${config.name} documentation`,
         "",
         ...visibleRoutes.map((r) => {
-          const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}${r.urlPath}` : r.urlPath;
+          const url = siteUrl + r.urlPath;
           const desc = r.frontmatter.description ? ` - ${r.frontmatter.description}` : "";
           return `- [${r.frontmatter.title}](${url})${desc}`;
         }),
@@ -900,7 +921,7 @@ export default { ${exportNames.join(", ")} };
       for (const r of routes) {
         if (r.frontmatter.redirect_from) {
           for (const from of r.frontmatter.redirect_from) {
-            allRedirects.push({ from, to: r.urlPath });
+            allRedirects.push({ from, to: bp + r.urlPath });
           }
         }
       }
@@ -954,7 +975,7 @@ export default { ${exportNames.join(", ")} };
 
         const title = route.frontmatter.title || "Untitled";
         const description = route.frontmatter.description || "";
-        const canonical = `${bp}${route.urlPath}`;
+        const canonical = siteUrl + route.urlPath;
 
         // Get page text content for Pagefind indexing
         let textContent = "";
@@ -998,25 +1019,6 @@ export default { ${exportNames.join(", ")} };
       }
 
       // ── JSON-LD schema markup injection ──────────────────────
-      // Inject structured data into every HTML file in the bundle
-      const siteUrl = (baseUrl || "").replace(/\/$/, "");
-
-      // WebSite schema for the main index.html
-      const websiteJsonLd = {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: config.name,
-        url: siteUrl || undefined,
-        description: config.branding?.powered !== false
-          ? `Documentation site powered by Tome`
-          : `Documentation for ${config.name}`,
-        potentialAction: {
-          "@type": "SearchAction",
-          target: siteUrl ? `${siteUrl}/search?q={search_term_string}` : undefined,
-          "query-input": "required name=search_term_string",
-        },
-      };
-
       // Inject JSON-LD into all HTML assets in the bundle
       for (const fileName of Object.keys(bundle || {})) {
         const chunk = bundle[fileName];
@@ -1034,11 +1036,11 @@ export default { ${exportNames.join(", ")} };
           const schemas: any[] = [];
 
           if (fileName === "index.html") {
-            schemas.push(websiteJsonLd);
+            schemas.push(websiteSchema(config, siteUrl));
           }
 
           if (routeMatch) {
-            const articleUrl = siteUrl ? `${siteUrl}${routeMatch.urlPath}` : routeMatch.urlPath;
+            const articleUrl = siteUrl + routeMatch.urlPath;
             schemas.push({
               "@context": "https://schema.org",
               "@type": "TechArticle",
@@ -1063,7 +1065,6 @@ export default { ${exportNames.join(", ")} };
       }
 
       // ── skill.md generation ──────────────────────────────────
-      const resourceUrl = siteUrl.endsWith(bp) ? siteUrl : siteUrl + bp;
       // Agent-readable file describing the site's capabilities and structure
       const skillParts: string[] = [
         `# ${config.name}`,
@@ -1090,7 +1091,7 @@ export default { ${exportNames.join(", ")} };
         "### Pages",
         "",
         ...visibleRoutes.map((r) => {
-          const url = resourceUrl + r.urlPath;
+          const url = siteUrl + r.urlPath;
           const desc = r.frontmatter.description ? ` — ${r.frontmatter.description}` : "";
           return `- **[${r.frontmatter.title}](${url})**${desc}`;
         }),
@@ -1157,13 +1158,13 @@ export default { ${exportNames.join(", ")} };
         "Allow: /",
         "",
         "# Machine-readable resources",
-        ...(siteUrl ? [`Sitemap: ${resourceUrl}/sitemap.xml`] : []),
+        ...(hasBaseUrl ? [`Sitemap: ${siteUrl}/sitemap.xml`] : []),
         "",
         "# AI/LLM Resources",
-        `# llms.txt: ${resourceUrl}/llms.txt`,
-        `# llms-full.txt: ${resourceUrl}/llms-full.txt`,
-        `# skill.md: ${resourceUrl}/skill.md`,
-        `# MCP manifest: ${resourceUrl}/mcp.json`,
+        `# llms.txt: ${siteUrl}/llms.txt`,
+        `# llms-full.txt: ${siteUrl}/llms-full.txt`,
+        `# skill.md: ${siteUrl}/skill.md`,
+        `# MCP manifest: ${siteUrl}/mcp.json`,
         "",
       ];
 
@@ -1184,7 +1185,7 @@ export default { ${exportNames.join(", ")} };
         searchEndpoint,
         pages: await Promise.all(
           visibleRoutes.map(async (r) => {
-            const url = siteUrl ? `${siteUrl}${r.urlPath}` : r.urlPath;
+            const url = siteUrl + r.urlPath;
             let headings: string[] = [];
             let wordCount = 0;
 
