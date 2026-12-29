@@ -1,3 +1,6 @@
+import { URL } from "node:url";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import { Hono } from "hono";
 import { editor } from "./editor.js";
@@ -21,6 +24,7 @@ const mockUser: User = {
 
 function mockDb(queryResults: Record<string, any> = {}) {
   return {
+    batch: vi.fn().mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]),
     prepare: vi.fn().mockImplementation((sql: string) => ({
       bind: vi.fn().mockReturnValue({
         first: vi.fn().mockImplementation(async () => {
@@ -33,7 +37,7 @@ function mockDb(queryResults: Record<string, any> = {}) {
           return null;
         }),
         all: vi.fn().mockResolvedValue({ results: queryResults.pages || [] }),
-        run: vi.fn().mockResolvedValue({ success: true }),
+        run: vi.fn().mockResolvedValue({ success: true, meta: { changes: 1 } }),
       }),
     })),
   } as unknown as D1Database;
@@ -68,7 +72,7 @@ describe("editor routes", () => {
 
   it("GET /pages returns pages for project", async () => {
     const db = mockDb({
-      project: { id: "p1" },
+      project: { project_id: "p1" },
       pages: [
         { id: "pg1", path: "getting-started", title: "Getting Started", status: "published" },
         { id: "pg2", path: "quickstart", title: "Quickstart", status: "draft" },
@@ -78,20 +82,20 @@ describe("editor routes", () => {
     const res = await app.request("/api/editor/pages?projectSlug=my-docs");
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toHaveLength(2);
+    expect((body as any).pages).toHaveLength(2);
   });
 
   it("POST /pages creates a new page", async () => {
-    const db = mockDb({ project: { id: "p1" } });
+    const db = mockDb({ project: { project_id: "p1" }, page: { path: "pages/new-page.md", status: "draft", source: "" } });
     const app = makeApp(db);
     const res = await app.request("/api/editor/pages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectSlug: "my-docs", path: "new-page", title: "New Page" }),
+      body: JSON.stringify({ projectSlug: "my-docs", path: "new-page.md", title: "New Page" }),
     });
     expect(res.status).toBe(201);
     const body = await res.json();
-    expect((body as any).path).toBe("new-page");
+    expect((body as any).path).toBe("pages/new-page.md");
     expect((body as any).status).toBe("draft");
   });
 
@@ -107,12 +111,12 @@ describe("editor routes", () => {
   });
 
   it("PUT /pages/:id saves draft", async () => {
-    const db = mockDb({ page: { id: "pg1", project_id: "p1" } });
+    const db = mockDb({ page: { id: "pg1", project_id: "p1", revision: 0 } });
     const app = makeApp(db);
     const res = await app.request("/api/editor/pages/pg1", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: "# Updated content", title: "Updated" }),
+      body: JSON.stringify({ source: "# Updated content", revision: 0 }),
     });
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -130,22 +134,20 @@ describe("editor routes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("POST /pages/:id/publish writes to R2 for non-Git projects", async () => {
+  it("POST /pages/:id/publish requires GitHub and leaves R2 alone", async () => {
     const bucket = mockBucket();
     const db = mockDb({
       page: {
-        id: "pg1", project_id: "p1", path: "quickstart",
+        id: "pg1", project_id: "p1", path: "pages/quickstart.md",
         title: "Quickstart", content: "# Quickstart\nGet started.",
         frontmatter: "{}", project_slug: "my-docs", proj_id: "p1",
       },
     });
     const app = makeApp(db, bucket);
     const res = await app.request("/api/editor/pages/pg1/publish", { method: "POST" });
-    expect(res.status).toBe(200);
-    const body = await res.json() as any;
-    expect(body.status).toBe("published");
-    expect(body.method).toBe("direct");
-    expect(bucket.put).toHaveBeenCalled();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Connect a GitHub repository to publish, or download this file." });
+    expect(bucket.put).not.toHaveBeenCalled();
   });
 
   it("DELETE /pages/:id removes page and versions", async () => {
@@ -154,7 +156,7 @@ describe("editor routes", () => {
     const app = makeApp(db, bucket);
     const res = await app.request("/api/editor/pages/pg1", { method: "DELETE" });
     expect(res.status).toBe(200);
-    expect(bucket.delete).toHaveBeenCalled();
+    expect(bucket.delete).not.toHaveBeenCalled();
   });
 
   it("GET /pages/:id/versions returns 404 for unknown page", async () => {
@@ -163,6 +165,29 @@ describe("editor routes", () => {
     const res = await app.request("/api/editor/pages/nonexistent/versions");
     expect(res.status).toBe(404);
   });
+});
+
+it("migrates colliding old names and retains draft bodies, blob SHAs and versions", () => {
+  const db = new DatabaseSync(":memory:");
+  const migrate = (name: string) => db.exec(readFileSync(new URL("../../migrations/" + name + ".sql", import.meta.url), "utf8"));
+  try {
+    db.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, github_repo TEXT, github_branch TEXT);
+      CREATE TABLE users (id TEXT PRIMARY KEY);
+      INSERT INTO projects VALUES ('p', 'acme/docs', 'docs');`);
+    migrate("0008_editor");
+    migrate("0011_editor_github_blob_sha");
+    db.exec(`INSERT INTO editor_pages (id, project_id, path, content, status, github_blob_sha)
+      VALUES ('a', 'p', 'x', 'draft text', 'published', 'base'), ('b', 'p', 'pages/x.md', 'other', 'draft', NULL);
+      INSERT INTO editor_versions (id, page_id, content) VALUES ('v', 'a', 'previous');`);
+    migrate("0015_editor_files");
+    expect(db.prepare("SELECT * FROM editor_pages ORDER BY id").all()).toMatchObject([
+      { path: "pages/x.md", content: "draft text", status: "draft", github_blob_sha: "base", needs_review: 1, repository: "acme/docs", branch: "docs" },
+      { path: "pages/pages/x.md.md", content: "other", status: "draft" },
+    ]);
+    expect(db.prepare("SELECT * FROM editor_versions").get()).toMatchObject({ page_id: "a", content: "previous", full_source: 0 });
+  } finally {
+    db.close();
+  }
 });
 
 describe("editor pages with local D1 and R2", () => {
@@ -194,7 +219,7 @@ describe("editor pages with local D1 and R2", () => {
       `INSERT INTO projects (id, user_id, slug, name, github_repo, github_installation_id, github_branch)
        VALUES ('p1', 'u1', 'my-docs', 'my-docs', '${REPO}', ${INSTALLATION_ID}, 'main')`,
       `INSERT INTO editor_pages (id, project_id, path, title, content)
-       VALUES ('pg1', 'p1', 'guides/quick start', 'Quickstart', 'Get started.')`,
+       VALUES ('pg1', 'p1', 'pages/guides/quick start.md', 'Quickstart', 'Get started.')`,
     ].map((sql) => env.TOME_DB.prepare(sql)));
   });
 
@@ -214,7 +239,7 @@ describe("editor pages with local D1 and R2", () => {
   }
 
   /** Answers with the response shapes in GitHub's REST docs and records each request. */
-  function stubGitHub(permission?: string, fileResponse?: Response | Response[], writeResponse?: Response) {
+  function stubGitHub(permission?: string, fileResponse?: Response | Response[], writeResponse?: Response, fileApi?: (url: URL, init: RequestInit) => Response) {
     const requests: Array<{ method: string; path: string; body: string }> = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       const path = new URL(url).pathname;
@@ -229,9 +254,19 @@ describe("editor pages with local D1 and R2", () => {
       if (path === `/repos/${REPO}/collaborators/owner/permission` && permission) {
         return Response.json({ permission, role_name: permission, user: { id: GITHUB_ID, login: "owner" } });
       }
-      if (method === "GET" && path.startsWith(`/repos/${REPO}/contents/`) && fileResponse) {
-        return Array.isArray(fileResponse) ? fileResponse.shift() : fileResponse.clone();
+      if (fileApi) return fileApi(new URL(url), init);
+      if (path.endsWith("/git/ref/heads/main")) return Response.json({ object: { sha: "root" } });
+      if (path.endsWith("/trees/root")) return Response.json({ tree: [{ type: "tree", path: "pages", sha: "dir" }] });
+      if (path.endsWith("/trees/dir")) return Response.json({ tree: [{ type: "tree", path: "guides", sha: "guides" }] });
+      if (path.endsWith("/trees/guides")) {
+        const reply = Array.isArray(fileResponse) ? fileResponse.shift() : fileResponse?.clone();
+        if (!reply || reply.status === 404) return Response.json({ tree: [] });
+        if (!reply.ok) return reply;
+        const entry = await reply.json() as { type?: string; sha?: string };
+        return Response.json({ tree: [{ type: entry.type === "file" ? "blob" : "tree",
+          mode: "100644", path: "quick start.md", sha: entry.sha }] });
       }
+      if (path.includes("/git/blobs/")) return Response.json({ encoding: "base64", content: btoa("Original file") });
       if (method === "PUT") {
         if (writeResponse) return writeResponse;
         return Response.json({ content: { sha: "file-sha" }, commit: { sha: "commit-sha" } }, { status: 201 });
@@ -241,7 +276,7 @@ describe("editor pages with local D1 and R2", () => {
     return { commits: () => requests.filter((r) => r.method === "PUT") };
   }
 
-  function editorRequest(method: "POST" | "DELETE", path: string, body?: Record<string, unknown>) {
+  function editorRequest(method: "POST" | "DELETE" | "PUT" | "GET", path: string, body?: Record<string, unknown>) {
     const app = new Hono<{ Bindings: Env; Variables: { user: User } }>();
     app.use("/api/editor/*", auth);
     app.route("/api/editor", editor);
@@ -310,7 +345,8 @@ describe("editor pages with local D1 and R2", () => {
     const github = stubGitHub("write", Response.json({ type: "file", sha: "file-sha" }),
       Response.json({ content: { sha: "new-blob" }, commit: { sha: "new-commit" } }));
 
-    const res = await publish();
+    expect((await editorRequest("PUT", "/pages/pg1", { source: "New content", revision: 1 })).status).toBe(200);
+    const res = await editorRequest("POST", "/pages/pg1/publish", { revision: 2 });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ commitSha: "new-commit" });
     expect(JSON.parse(github.commits()[0].body).sha).toBe("file-sha");
@@ -362,18 +398,18 @@ describe("editor pages with local D1 and R2", () => {
     expect(await pageRow()).toEqual(before);
   });
 
-  it("returns a generic error and keeps the draft when a branch rule blocks creation", async () => {
+  it("explains branch protection and keeps the draft when a branch rule blocks creation", async () => {
     const message = "Could not update file: Changes must be made through a pull request";
     const github = stubGitHub("write", undefined, Response.json({ message }, { status: 409 }));
     const before = await pageRow();
 
     const res = await publish();
 
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
-      error: "GitHub did not accept the change. Check your repository connection and the rules for the branch.",
+      error: "GitHub branch protection blocked this commit. Open a pull request instead.",
     });
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(message));
+    expect(console.error).not.toHaveBeenCalled();
     expect(github.commits()).toHaveLength(1);
     expect(await pageRow()).toEqual(before);
   });
@@ -430,5 +466,139 @@ describe("editor pages with local D1 and R2", () => {
     expect.soft(github.commits()).toEqual([]);
     expect.soft(published.status).toBe(400);
     expect(created.status).toBe(400);
+  });
+  describe("repository files", () => {
+    const original = "\uFEFF---\r\ntitle: 'Test' # keep\r\n---\r\n\r\n{x} Hello world";
+    const filename = "docs/pages/Guide.mdx";
+    const open = () => editorRequest("POST", "/pages", { projectSlug: "my-docs", path: "Guide.mdx", folder: "docs/pages", open: true });
+    const list = () => editorRequest("GET", "/pages?projectSlug=my-docs");
+    function repository() {
+      const state = { sha: "original", text: original, denied: false, deniedPR: false };
+      const posts: Array<{ path: string; body: Record<string, string> }> = [];
+      const dir = (path: string) => ({ type: "tree", mode: "040000", sha: path, path });
+      const blob = (path: string) => ({ type: "blob", mode: "100644", sha: state.sha, path });
+      const github = stubGitHub("write", undefined, undefined, (url, init) => {
+        const path = url.pathname.split("/repos/acme/docs/")[1];
+        if (path === "git/ref/heads/main") return Response.json({ object: { sha: "root" } });
+        if (path === "git/trees/root") return Response.json(url.search
+          ? { truncated: true, tree: [blob("incomplete.md")] } : { tree: [dir("docs")] });
+        if (path === "git/trees/docs") return Response.json({ tree: [blob("tome.config.ts"), dir("pages"),
+          ...(url.search ? [blob("pages/Guide.mdx"), blob("pages/guide.mdx"), blob("pages/app.js"),
+            { ...blob("pages/link.md"), mode: "120000" }] : [])] });
+        if (path === "git/trees/pages") return Response.json({ tree: [blob("Guide.mdx")] });
+        if (path === "git/blobs/" + state.sha) return Response.json({ encoding: "base64", content: Buffer.from(state.text).toString("base64") });
+        if (init.method === "PUT") return state.denied ? new Response(null, { status: 403 })
+          : Response.json({ content: { sha: "new" }, commit: { sha: "commit" } });
+        if (init.method === "POST") {
+          posts.push({ path, body: JSON.parse(String(init.body)) });
+          if (path === "git/refs") return Response.json({});
+          if (path === "pulls" && state.deniedPR) return new Response(null, { status: 403 });
+          if (path === "pulls") return Response.json({ html_url: "https://github.com/acme/docs/pull/7" });
+        }
+        throw new Error("Unexpected request " + path);
+      });
+      return { state, posts, ...github };
+    }
+
+    it("lists a truncated tree with case-sensitive paths, opens exact text, skips no-ops, commits a one-word edit", async () => {
+      const github = repository();
+      const listing = await (await list()).json() as { pages: { path: string }[] };
+      expect(listing.pages.map(p => p.path)).toEqual(["pages/guides/quick start.md", filename, "docs/pages/guide.mdx"]);
+      expect(JSON.stringify(listing)).not.toContain("fake-installation-token");
+      const page = await (await open()).json() as { id: string; source: string };
+      expect(page.source).toBe(original);
+      const url = "/pages/" + page.id;
+      const noop = await editorRequest("POST", url + "/publish", { revision: 0 });
+      expect(await noop.json()).toMatchObject({ unchanged: true });
+      expect(github.commits()).toHaveLength(0);
+      const source = original.replace("world", "reader");
+      expect((await editorRequest("PUT", url, { source, revision: 1 })).status).toBe(200);
+      expect((await editorRequest("PUT", url, { source: "stale", revision: 1 })).status).toBe(409);
+      expect(await (await open()).json()).toMatchObject({ id: page.id, source, status: "draft", revision: 2 });
+      expect((await editorRequest("POST", url + "/publish", { revision: 2 })).status).toBe(200);
+      expect(github.commits()).toHaveLength(1);
+      expect(github.commits()[0].path).toBe("/repos/acme/docs/contents/" + filename);
+      expect(JSON.parse(github.commits()[0].body)).toMatchObject({
+        branch: "main", sha: "original", content: Buffer.from(source).toString("base64"),
+      });
+    });
+
+    it("requires a fresh comparison before a conflict PR and never changes main", async () => {
+      const github = repository();
+      const { id } = await (await open()).json() as { id: string };
+      const path = "/pages/" + id;
+      await editorRequest("PUT", path, { revision: 0, source: "Mine" });
+      github.state.sha = "outside";
+      github.state.text = "Theirs";
+      const conflict = await editorRequest("POST", path + "/publish", { revision: 1 });
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toMatchObject({ conflict: { sha: "outside", source: "Theirs" } });
+      const pull = (reviewed: string) => editorRequest("POST", path + "/publish", { revision: 1, pull: true, reviewed });
+      expect((await pull("older")).status).toBe(409);
+      expect(github.commits()).toHaveLength(0);
+      expect(await (await pull("outside")).json()).toEqual({ ok: true, pullRequest: "https://github.com/acme/docs/pull/7" });
+      const commit = JSON.parse(github.commits()[0].body);
+      expect(commit.branch).toMatch(/^tome\/edit-/);
+      expect(commit.sha).toBe("outside");
+      expect(github.posts).toMatchObject([
+        { path: "git/refs", body: { ref: "refs/heads/" + commit.branch, sha: "root" } },
+        { path: "pulls", body: { base: "main", head: commit.branch } },
+      ]);
+      expect(await (await editorRequest("GET", path)).json()).toMatchObject({ status: "draft", source: "Mine" });
+    });
+
+    it("reports missing PR permission and leaves the draft and base branch intact", async () => {
+      const github = repository();
+      github.state.deniedPR = true;
+      const { id } = await (await open()).json() as { id: string };
+      await editorRequest("PUT", "/pages/" + id, { revision: 0, source: "Mine" });
+      const res = await editorRequest("POST", "/pages/" + id + "/publish", { revision: 1, pull: true });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining("Pull requests") });
+      expect(JSON.parse(github.commits()[0].body).branch).not.toBe("main");
+      expect(await (await editorRequest("GET", "/pages/" + id)).json()).toMatchObject({ status: "draft", source: "Mine" });
+    });
+
+    it("explains missing Contents permission", async () => {
+      const github = repository();
+      github.state.denied = true;
+      const { id } = await (await open()).json() as { id: string };
+      await editorRequest("PUT", "/pages/" + id, { revision: 0, source: "Mine" });
+      const res = await editorRequest("POST", "/pages/" + id + "/publish", { revision: 1 });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining("Contents") });
+    });
+
+    it("bounds autosave history and serves only the selected page’s snapshots", async () => {
+      repository();
+      const { id } = await (await open()).json() as { id: string };
+      const path = "/pages/" + id;
+      for (let revision = 0; revision < 32; revision++) {
+        expect((await editorRequest("PUT", path, { source: "Text " + revision, revision })).status).toBe(200);
+      }
+      const versions = await (await editorRequest("GET", path + "/versions")).json() as { id: string }[];
+      expect(versions).toHaveLength(30);
+      expect(await (await editorRequest("GET", path + "/versions/" + versions[0].id)).json()).toEqual({ source: "Text 31" });
+      expect((await editorRequest("GET", "/pages/pg1/versions/" + versions[0].id)).status).toBe(404);
+    });
+
+    it.each(["../x.md", "a/./x.md", "%2e%2e/x.md", "a\\x.md", "a.js", "a.md/../x.md", "a.md/"])("rejects %s", async path => {
+      const github = repository();
+      const res = await editorRequest("POST", "/pages", { projectSlug: "my-docs", path });
+      expect(res.status).toBe(400);
+      expect(github.commits()).toHaveLength(0);
+    });
+
+    it("denies another owner's project and pages on every operation", async () => {
+      const github = repository();
+      await env.TOME_DB.prepare("INSERT INTO users(id,email,api_token) VALUES ('other','other@example.test','other')").run();
+      await env.TOME_DB.prepare("UPDATE projects SET user_id = 'other'").run();
+      for (const response of await Promise.all([list(), open(), publish(), editorRequest("GET", "/pages/pg1"),
+        editorRequest("PUT", "/pages/pg1", { source: "x", revision: 0 }), editorRequest("GET", "/pages/pg1/versions"),
+        editorRequest("GET", "/pages/pg1/versions/v"), editorRequest("DELETE", "/pages/pg1")])) {
+        expect(response.status).toBe(404);
+      }
+      expect(github.commits()).toHaveLength(0);
+    });
   });
 });

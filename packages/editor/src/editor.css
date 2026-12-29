@@ -151,3 +151,9 @@
   text-decoration: line-through;
   color: var(--txM, #696360);
 }
+
+.tome-editor-content table { border-collapse: collapse; width: 100%; }
+.tome-editor-content :is(td, th) { border: 1px solid var(--bd); padding: 6px; min-width: 3rem; }
+@media (pointer: coarse) {
+  .tome-editor button { min-height: 44px; }
+}

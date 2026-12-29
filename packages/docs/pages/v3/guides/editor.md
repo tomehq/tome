@@ -1,112 +1,53 @@
 ---
-title: WYSIWYG Editor
-description: Edit documentation visually in your browser with the Tome cloud editor.
+title: Web editor
+description: Open a Markdown or MDX page, save a draft, and commit it to GitHub or open a pull request.
 ---
 
-# WYSIWYG Editor
+# Web editor
 
-Edit documentation pages directly in your browser. The editor renders a visual editing experience with live formatting, MDX component insertion, and one-click publishing.
+Open your project in the dashboard and select **Editor**.
 
-## Accessing the editor
+Sign in with GitHub and connect your repository in the project settings. Install Tome Deploy on that repository. Your GitHub account needs write access.
 
-Navigate to your project in the dashboard, then click "Edit in Editor" to open the visual editor.
+The editor uses these GitHub App permissions on the repository.
 
-The editor URL follows this pattern:
+| Permission | Access | Purpose |
+| --- | --- | --- |
+| Metadata | Read | Check your access |
+| Contents | Read and write | Read files, create branches and commit changes |
+| Pull requests | Read and write | Open pull requests |
 
-```
-https://tome.center/dashboard/project/{your-project}/editor
-```
+If you have no connected repository, you can create drafts and **Download** a file. To publish it yourself, put it in your local pages folder and run your usual build and deploy process.
 
-## Editing pages
+## Open or create a page
 
-The editor has two panels:
+The sidebar lists Markdown and MDX files from the connected branch, including pages under a docs subfolder. A draft badge means the editor has an unpublished copy. Select a path to open it.
 
-- **Left sidebar**: page tree showing all pages with their status (draft or published)
-- **Main area**: the visual editor with formatting toolbar
+Choose **New** to create a page. If the repository has several pages folders, select the folder first. Use a relative path such as `guides/Setup.mdx`. The editor adds `.md` if you leave off the extension.
 
-Select a page from the sidebar to load it. Changes auto-save every 2 seconds.
+## Choose how to edit
 
-## Formatting toolbar
+**Source** shows the whole file, including the YAML frontmatter. Type `/` at the start of a line and choose a Markdown block or an MDX component template. The editor inserts text. It does not run MDX code.
 
-The toolbar provides quick access to common formatting:
+**Visual** opens only when the editor can load and save the page without changing its text. Pages with MDX expressions, components, HTML or unsupported formatting open in Source. You can switch back to Source at any time.
 
-| Button | Action | Shortcut |
-|--------|--------|----------|
-| **B** | Bold | Cmd+B |
-| *I* | Italic | Cmd+I |
-| `</>` | Inline code | Cmd+E |
-| H1-H4 | Headings | — |
-| • | Bullet list | — |
-| 1. | Numbered list | — |
-| " | Blockquote | — |
-| — | Horizontal rule | — |
-| ↩ | Undo | Cmd+Z |
-| ↪ | Redo | Cmd+Shift+Z |
+In Visual, edit the title and description above the body. Use **Code** to insert a fenced block and specify a language, **Image** to insert an HTTP or HTTPS image address, or **Table** to insert a table.
 
-## Slash commands
+## Save and restore drafts
 
-Type `/` at the start of a line to open the command menu. Available commands:
+Tome saves two seconds after you stop typing and before you switch pages. If saving fails, keep the page open and choose **Save now** to retry. You can also download the current text.
 
-- `/heading1`, `/heading2`, `/heading3` — insert headings
-- `/bulletList`, `/orderedList` — insert lists
-- `/codeBlock` — insert a fenced code block
-- `/blockquote` — insert a quote
-- `/divider` — insert a horizontal rule
-- `/callout` — insert an info/warning/tip callout
-- `/tabs` — insert tabbed content sections
-- `/steps` — insert a step-by-step guide
-- `/accordion` — insert a collapsible section
-- `/card` — insert a feature card
+Open **History** and choose a timestamp to view a saved version. **Restore as draft** copies that text into the editor. Tome keeps up to 30 recent saves per page.
 
-## Keyboard shortcuts
+**Discard draft** removes your editor copy and its history after confirmation. The file on GitHub stays unchanged.
 
-| Shortcut | Action |
-|----------|--------|
-| Cmd+S | Save draft |
-| Cmd+Shift+P | Publish page |
-| Cmd+B | Bold |
-| Cmd+I | Italic |
-| Cmd+E | Inline code |
-| Cmd+Z | Undo |
-| Cmd+Shift+Z | Redo |
+## Send changes to GitHub
 
-## Creating pages
+- **Publish** commits the file to the connected branch. If branch protection blocks the commit, open a pull request.
+- **Open pull request** commits the file to a new branch and opens a pull request against the connected branch. The draft remains in the editor.
 
-Click "New Page" in the sidebar. Enter a path (e.g. `guides/getting-started`) and title. The page starts as a draft.
+If GitHub has a different version, compare the highlighted lines. Choose **Keep mine as a pull request** to propose your copy for review. Check the diff before merging, since your draft may omit changes made on GitHub. **Load theirs** discards your draft and history after confirmation and opens the repository version.
 
-## Publishing
+Older editor drafts stored the body and metadata separately. Tome asks you to compare a reconstructed draft with GitHub if the text differs. You can open a pull request or load the original file from GitHub.
 
-Click the "Publish" button to deploy the page to your live documentation site. If your project has a connected GitHub repository, the editor also commits the markdown file to your repo.
-
-The publish flow:
-
-1. Saves the current draft
-2. Writes the markdown file to cloud storage
-3. If GitHub connected: creates a commit in your repository
-4. Page is immediately live at your documentation URL
-
-## Draft vs published
-
-Pages have two states:
-
-- **Draft**: saved in the editor, not visible on your live site
-- **Published**: deployed to your documentation URL
-
-The sidebar shows status badges for each page.
-
-## Frontmatter
-
-The editor includes fields for page metadata:
-
-- **Title**: the page heading (maps to `title` in frontmatter)
-- **Description**: page description for SEO and search
-
-Additional frontmatter fields (icon, tags, access) can be set by editing the markdown source directly.
-
-## Security
-
-The editor sanitizes all content before saving. Raw JavaScript expressions (`{expression}`) are stripped from the output. Only known MDX components (Callout, Tabs, Card, etc.) are preserved. This prevents code injection during server-side rendering.
-
-## Markdown source of truth
-
-The editor reads and writes standard markdown. No proprietary format. You can edit the same pages in your code editor, push via Git, and the changes appear in the visual editor on next load.
+A commit does not make a page live by itself. Your deployment workflow must build and deploy the updated branch. If you added a page, check whether you also need to add it to your navigation.

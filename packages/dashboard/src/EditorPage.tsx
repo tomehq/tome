@@ -1,48 +1,34 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import { TomeEditor } from "@tomehq/editor";
-import { sanitizeEditorContent } from "@tomehq/editor/sanitize";
+import React, { useState, useEffect, useRef } from "react";
+import { Difference, PageDocument } from "./PageDocument";
 import "@tomehq/editor/editor.css";
+import "./EditorPage.css";
 
-// ── Types ──────────────────────────────────────────────────
-interface User { id: string; email: string; name: string | null; avatarUrl: string | null; plan: string; createdAt: string; }
-interface PageEntry { id: string; path: string; title: string; description: string; status: "draft" | "published" | "changed"; content: string; updatedAt: string; }
-const saveLabels = { idle: "", saving: "Saving...", saved: "Saved", unsaved: "Unsaved changes" };
-type SaveStatus = keyof typeof saveLabels | { published: string };
-type PendingSave = { pageId: string; content: string; title: string; description: string };
+interface Entry { id?: string; path: string; status: "draft" | "published" }
+interface Page extends Entry { id: string; source: string; revision: number }
+interface Listing { branch: string | null; folders: string[]; pages: Entry[] }
+interface Version { id: string; created_at: string }
+interface Published { revision: number; unchanged?: boolean; commitSha?: string; pullRequest?: string }
+class Conflict extends Error {
+  constructor(message: string, readonly file: { source: string; sha: string } | null) { super(message); }
+}
 
-// ── API helper (mirrors App.tsx pattern) ──────────────────
 const API_URL = import.meta.env.VITE_API_URL ?? "https://api.tome.center";
-const DEV_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK === "1";
 
 async function api<T>(path: string, opts: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
-  if (DEV_MOCK) return {} as T;
   const res = await fetch(`${API_URL}${path}`, {
     method: opts.method ?? "GET",
     headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) },
     ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
   });
-  if (!res.ok) { const err = await res.json().catch(() => ({ error: res.statusText })); throw new Error((err as { error: string }).error); }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    if ("conflict" in data) throw new Conflict(data.error, data.conflict);
+    throw new Error(data.error || "Request failed");
+  }
   return res.json() as Promise<T>;
 }
 
-// ── Icons ──────────────────────────────────────────────────
-const FileIcon = () => (<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>);
-const PlusIcon = () => (<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>);
-const TrashIcon = () => (<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>);
-const ChevronLeftIcon = () => (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>);
 
-// ── Status Badge ──────────────────────────────────────────
-const statusColors: Record<string, { bg: string; tx: string }> = {
-  published: { bg: "rgba(21,128,61,0.1)", tx: "var(--green, #15803d)" },
-  draft: { bg: "rgba(161,98,7,0.1)", tx: "var(--yellow, #a16207)" },
-  changed: { bg: "rgba(139,58,47,0.1)", tx: "var(--coral, #8b3a2f)" },
-};
-function StatusBadge({ status }: { status: string }) {
-  const c = statusColors[status] ?? statusColors.draft;
-  return <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: 10, fontSize: 11, fontWeight: 500, fontFamily: "Inter, sans-serif", background: c.bg, color: c.tx }}>{status}</span>;
-}
-
-// ── New Page Modal ────────────────────────────────────────
 function NewPageModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (path: string, title: string) => void }) {
   const [path, setPath] = useState("");
   const [title, setTitle] = useState("");
@@ -53,8 +39,8 @@ function NewPageModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (p
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 24, color: "var(--tx)", margin: "0 0 20px" }}>New Page</h3>
         <form onSubmit={handleSubmit}>
           <label style={{ display: "block", marginBottom: 16 }}>
-            <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Page Path</span>
-            <input className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/guides/getting-started" autoFocus />
+            <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Path inside the pages folder</span>
+            <input className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="guides/getting-started.md" autoFocus />
           </label>
           <label style={{ display: "block", marginBottom: 24 }}>
             <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Title</span>
@@ -70,240 +56,262 @@ function NewPageModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (p
   );
 }
 
-// ── Navigation helper ─────────────────────────────────────
-const BASE = "/dashboard";
-function nav(to: string) { const p = to.startsWith(BASE) ? to : `${BASE}${to}`; window.history.pushState(null, "", p); window.dispatchEvent(new PopStateEvent("popstate")); }
 
-// Hover helpers (match App.tsx patterns)
-const hoverLink = { onMouseOver: (e: React.MouseEvent<HTMLAnchorElement>) => (e.currentTarget.style.color = "var(--coral)"), onMouseOut: (e: React.MouseEvent<HTMLAnchorElement>) => (e.currentTarget.style.color = "var(--txM)") };
+function download(page: Page) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([page.source], { type: "text/plain;charset=utf-8" }));
+  a.download = page.path.split("/").pop()!;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 
-// ── Editor Page ──────────────────────────────────────────
-export default function EditorPage({ slug, token }: { slug: string; token: string; user: { id: string; email: string; name: string | null; avatarUrl: string | null; plan: string; createdAt: string } }) {
-  const [pages, setPages] = useState<PageEntry[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
-  const [showNewPage, setShowNewPage] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editorContent, setEditorContent] = useState("");
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSave = useRef<PendingSave | null>(null);
-  const runningSave = useRef<Promise<boolean> | null>(null);
-  const selectedPage = pages.find((p) => p.id === selectedId) ?? null;
+const endpoint = "/api/editor/pages";
+interface Props { slug: string; token: string; user: { id: string; email: string; name: string | null; avatarUrl: string | null; plan: string; createdAt: string } }
 
-  // Load pages list
-  const loadPages = useCallback(async () => {
-    setLoading(true); setError(null);
+export default function EditorPage({ slug, token }: Props) {
+  const [listing, setListing] = useState<Listing>({ pages: [], folders: ["pages"], branch: null });
+  const [folder, setFolder] = useState("pages");
+  const [page, setPage] = useState<Page>();
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [conflict, setConflict] = useState<Conflict>();
+  const [versions, setVersions] = useState<Version[]>();
+  const [snapshot, setSnapshot] = useState<string>();
+  const [pr, setPr] = useState("");
+  const [session, setSession] = useState(0);
+  const revision = useRef(0);
+  const pending = useRef<Page | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const running = useRef<Promise<boolean> | undefined>(undefined);
+  const project = `/dashboard/project/${slug}`;
+
+  function select(next?: Page) {
+    revision.current = next?.revision ?? 0;
+    setPage(next);
+    setStatus("");
+    setPr("");
+    setConflict(undefined);
+    setVersions(undefined);
+    setSnapshot(undefined);
+    setSession(n => n + 1);
+  }
+
+  function updateStatus(path: string, status: Entry["status"]) {
+    setListing(prev => ({ ...prev, pages: prev.pages.map(item => item.path === path
+      ? { path, status, id: status === "draft" ? page?.id : undefined } : item) }));
+  }
+
+  async function save(draft: Page) {
+    setStatus("Saving…");
     try {
-      const data = await api<PageEntry[]>(`/api/editor/pages?projectSlug=${slug}`, { token });
-      const pageList = Array.isArray(data) ? data : [];
-      setPages(pageList);
-      if (pageList.length > 0 && !selectedId) setSelectedId(pageList[0].id);
-    } catch (err) { setError(err instanceof Error ? err.message : "Failed to load pages"); }
-    finally { setLoading(false); }
-  }, [slug, token, selectedId]);
-  useEffect(() => { loadPages(); }, [loadPages]);
-
-  // Load selected page content
-  useEffect(() => {
-    if (!selectedId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const page = await api<PageEntry>(`/api/editor/pages/${selectedId}`, { token });
-        if (cancelled) return;
-        setEditTitle(page.title); setEditDescription(page.description ?? ""); setEditorContent(page.content ?? ""); setSaveStatus("idle");
-      } catch { /* page may have been deleted */ }
-    })();
-    return () => { cancelled = true; };
-  }, [selectedId, token]);
-
-  // Auto-save with 2s debounce
-  const saveContent = useCallback(async (draft: PendingSave) => {
-    const { pageId, content, title, description } = draft;
-    setSaveStatus("saving");
-    try {
-      await api(`/api/editor/pages/${pageId}`, { method: "PUT", body: { content: sanitizeEditorContent(content), title, description }, token });
-      if (pendingSave.current === draft) {
-        pendingSave.current = null;
-        setSaveStatus("saved");
+      const result = await api<{ revision: number }>(`${endpoint}/${draft.id}`, {
+        method: "PUT", token, body: { source: draft.source, revision: revision.current },
+      });
+      revision.current = result.revision;
+      if (pending.current === draft) {
+        pending.current = undefined;
+        setStatus("Saved");
+        setError("");
       }
-      setPages((prev) => prev.map((p) => p.id === pageId ? { ...p, status: p.status === "published" ? "changed" : p.status, title, description } : p));
       return true;
-    } catch {
-      setSaveStatus("unsaved");
+    } catch (err) {
+      setStatus("Unsaved changes");
+      setError(`Could not save your changes. ${(err as Error).message}`);
       return false;
     }
-  }, [token]);
+  }
 
-  // Share any running save, then check for edits made while it was in flight.
-  const flushSave = useCallback(async (forPublish = false) => {
-    while (pendingSave.current?.pageId === selectedId) {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-      runningSave.current ??= saveContent(pendingSave.current).finally(() => { runningSave.current = null; });
-      if (!(await runningSave.current)) return false;
-      // Only Publish should skip the debounce for a newer edit.
-      if (!forPublish && saveTimerRef.current) break;
+  async function flush(force = true) {
+    while (pending.current) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      running.current ??= save(pending.current).finally(() => { running.current = undefined; });
+      if (!(await running.current)) return false;
+      if (!force && timer.current) break;
     }
     return true;
-  }, [saveContent, selectedId]);
+  }
 
-  const debouncedSave = useCallback((content: string, title: string, description: string) => {
-    if (!selectedId) return;
-    setSaveStatus("unsaved");
-    pendingSave.current = { pageId: selectedId, content, title, description };
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(flushSave, 2000);
-  }, [flushSave, selectedId]);
-  useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); }, []);
+  function edit(source: string) {
+    if (!page || source === page.source) return;
+    const next = { ...page, source, status: "draft" as const };
+    setPage(next);
+    setPr("");
+    updateStatus(page.path, "draft");
+    pending.current = next;
+    setStatus("Unsaved changes");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => flush(false), 2000);
+  }
 
-  // Handlers
-  const handleEditorChange = useCallback((md: string) => { setEditorContent(md); debouncedSave(md, editTitle, editDescription); }, [debouncedSave, editTitle, editDescription]);
-  const handleTitleChange = (v: string) => { setEditTitle(v); debouncedSave(editorContent, v, editDescription); };
-  const handleDescriptionChange = (v: string) => { setEditDescription(v); debouncedSave(editorContent, editTitle, v); };
-
-  const handlePublish = async () => {
-    if (!selectedId) return;
-    setError(null);
-    setPublishing(true);
+  async function action(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
     try {
-      if (!(await flushSave(true))) {
-        setError("Could not save your changes. Try publishing again.");
+      if (await flush()) await work();
+    } catch (err) {
+      if (err instanceof Conflict) setConflict(err);
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function read(entry: Entry, folders: string[]) {
+    if (entry.id) return api<Page>(`${endpoint}/${entry.id}`, { token });
+    const root = folders.find(f => entry.path.startsWith(f + "/"))!;
+    return api<Page>(endpoint, { token, method: "POST", body: {
+      projectSlug: slug, folder: root, path: entry.path.slice(root.length + 1), open: true,
+    } });
+  }
+
+  async function load(prefer?: string, cancelled = () => false) {
+    const data = await api<Listing>(`${endpoint}?projectSlug=${encodeURIComponent(slug)}`, { token });
+    if (cancelled()) return;
+    data.pages.sort((a, b) => a.path.localeCompare(b.path));
+    setListing(data);
+    setFolder(data.folders[0]);
+    const entry = data.pages.find(p => p.path === prefer) ?? data.pages[0];
+    const next = entry && await read(entry, data.folders);
+    if (!cancelled()) select(next);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    load(undefined, () => cancelled).catch(err => { if (!cancelled) setError(err.message); })
+      .finally(() => { if (!cancelled) setBusy(false); });
+    function warn(event: BeforeUnloadEvent) {
+      if (pending.current) { event.preventDefault(); event.returnValue = ""; }
+    }
+    function back(event: PopStateEvent) {
+      if (!pending.current) return;
+      event.stopImmediatePropagation();
+      const target = location.href;
+      history.pushState(null, "", project + "/editor");
+      setBusy(true);
+      flush().then(ok => { if (ok) location.assign(target); else setBusy(false); });
+    }
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("popstate", back, true);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer.current);
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("popstate", back, true);
+    };
+  }, [slug, token]);
+
+  function publish(pull: boolean) {
+    if (!page) return;
+    action(async () => {
+      const result = await api<Published>(`${endpoint}/${page.id}/publish`, {
+        method: "POST", token, body: { revision: revision.current, pull,
+          reviewed: pull && conflict ? conflict.file?.sha ?? null : undefined },
+      });
+      setConflict(undefined);
+      if (result.pullRequest) {
+        setPr(result.pullRequest);
+        setStatus("Pull request opened. Draft kept in the editor.");
         return;
       }
-      const result = await api<{ ok: boolean; method?: string; commitSha?: string }>(`/api/editor/pages/${selectedId}/publish`, { method: "POST", token });
-      setPages((prev) => prev.map((p) => p.id === selectedId ? { ...p, status: "published" } : p));
-      const published = result.method === "github"
-        ? "Published & committed to GitHub" + (result.commitSha ? ` (${result.commitSha.slice(0, 7)})` : "")
-        : "Published";
-      setSaveStatus({ published });
-    } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Publish failed");
-    } finally { setPublishing(false); }
-  };
+      revision.current = result.revision;
+      setPage({ ...page, status: "published" });
+      updateStatus(page.path, "published");
+      setStatus(result.unchanged ? "No changes to commit" :
+        "Committed to GitHub" + (result.commitSha ? ` (${result.commitSha.slice(0, 7)})` : ""));
+    });
+  }
 
-  const handleNewPage = async (path: string, title: string) => {
-    try {
-      const page = await api<PageEntry>("/api/editor/pages", { method: "POST", body: { projectSlug: slug, path, title }, token });
-      setPages((prev) => [...prev, page]); setSelectedId(page.id); setShowNewPage(false);
-    } catch (err) { setError(err instanceof Error ? err.message : "Failed to create page"); }
-  };
+  function discard() {
+    if (!page || !window.confirm(`Discard the draft and its history for ${page.path}? The GitHub file stays unchanged.`)) return;
+    action(async () => {
+      await api(`${endpoint}/${page.id}?revision=${revision.current}`, { token, method: "DELETE" });
+      select();
+      await load(page.path);
+    });
+  }
 
-  const handleDeletePage = async (pageId: string) => {
-    if (!window.confirm("Delete this page? This cannot be undone.")) return;
-    try {
-      await api(`/api/editor/pages/${pageId}`, { method: "DELETE", token });
-      setPages((prev) => prev.filter((p) => p.id !== pageId));
-      if (selectedId === pageId) { const rem = pages.filter((p) => p.id !== pageId); setSelectedId(rem.length > 0 ? rem[0].id : null); }
-    } catch { /* silently fail */ }
-  };
+  function create(path: string, title: string) {
+    setCreating(false);
+    action(async () => {
+      const filename = path.split("/").pop()!.includes(".") ? path : path + ".md";
+      const created = await api<Page>(endpoint, { method: "POST", token,
+        body: { path: filename, title, folder, projectSlug: slug } });
+      setListing(prev => ({ ...prev, pages: [...prev.pages, created] }));
+      select(created);
+    });
+  }
 
-  const saveLabel = typeof saveStatus === "string" ? saveLabels[saveStatus] : saveStatus.published;
-  const saveDot = saveStatus === "unsaved" ? "var(--yellow, #a16207)" : saveStatus === "saving" ? "var(--txM)" : "var(--green, #15803d)";
-  const sortedPages = [...pages].sort((a, b) => a.path.localeCompare(b.path));
-
-  return (
-    <div className="rv" style={{ fontFamily: "Inter, sans-serif" }}>
-      {/* Breadcrumb */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24, fontSize: 13 }}>
-        <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); nav("/"); }} style={{ color: "var(--txM)", textDecoration: "none", transition: "color .2s" }} {...hoverLink}>Projects</a>
-        <span style={{ color: "var(--txM)" }}>›</span>
-        <a href={`${BASE}/project/${slug}`} onClick={(e) => { e.preventDefault(); nav(`/project/${slug}`); }} style={{ color: "var(--txM)", textDecoration: "none", transition: "color .2s" }} {...hoverLink}>{slug}</a>
-        <span style={{ color: "var(--txM)" }}>›</span>
-        <span style={{ color: "var(--tx)", fontWeight: 500 }}>Editor</span>
-      </div>
-
-      {/* Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <button className="btn-ghost" style={{ padding: "6px 12px", fontSize: 13, display: "flex", alignItems: "center", gap: 4 }} onClick={() => nav(`/project/${slug}`)}>
-            <ChevronLeftIcon /> Back
-          </button>
-          <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 32, color: "var(--tx)", margin: 0 }}>Editor</h1>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {saveLabel && (
-            <span role="status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--txM)" }}>
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: saveDot, display: "inline-block" }} />{saveLabel}
-            </span>
-          )}
-          {selectedPage && (
-            <button className="btn-primary" style={{ padding: "8px 18px", fontSize: 13 }} onClick={handlePublish} disabled={publishing || selectedPage.status === "published"}>
-              {publishing ? "Publishing..." : "Publish"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Error banner */}
-      {error && <div role="alert" style={{ padding: "10px 16px", background: "rgba(185,28,28,0.08)", border: "1px solid rgba(185,28,28,0.2)", borderRadius: 6, color: "var(--red, #b91c1c)", fontSize: 13, marginBottom: 16 }}>{error}</div>}
-
-      {/* Two-panel layout */}
-      <div style={{ display: "flex", gap: 20, minHeight: "calc(100vh - 220px)" }}>
-        {/* LEFT: Page tree sidebar */}
-        <div style={{ width: 260, minWidth: 260, background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <span style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--txM)" }}>Pages</span>
-            <button onClick={() => setShowNewPage(true)} style={{ background: "none", border: "1px solid var(--bd)", borderRadius: 6, padding: "4px 8px", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--txM)", fontFamily: "Inter, sans-serif", transition: "border-color .2s, color .2s" }}
-              onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--coral)"; e.currentTarget.style.color = "var(--coral)"; }}
-              onMouseOut={(e) => { e.currentTarget.style.borderColor = "var(--bd)"; e.currentTarget.style.color = "var(--txM)"; }}>
-              <PlusIcon /> New
-            </button>
-          </div>
-          {loading ? <div style={{ padding: 24, textAlign: "center", color: "var(--txM)", fontSize: 13 }}>Loading...</div>
-           : sortedPages.length === 0 ? <div style={{ padding: 24, textAlign: "center", color: "var(--txM)", fontSize: 13 }}>No pages yet. Create your first page to get started.</div>
-           : <div style={{ flex: 1, overflow: "auto" }}>
-              {sortedPages.map((page) => {
-                const active = page.id === selectedId;
-                return (
-                  <div key={page.id} onClick={() => setSelectedId(page.id)} style={{ padding: "10px 12px", borderRadius: 8, cursor: "pointer", background: active ? "var(--coralD, rgba(139,58,47,0.08))" : "transparent", transition: "background .15s", marginBottom: 2, display: "flex", alignItems: "flex-start", gap: 8 }}
-                    onMouseOver={(e) => { if (!active) e.currentTarget.style.background = "var(--sfH, #eeece6)"; }}
-                    onMouseOut={(e) => { if (!active) e.currentTarget.style.background = "transparent"; }}>
-                    <span style={{ color: active ? "var(--coral)" : "var(--txM)", marginTop: 2, flexShrink: 0 }}><FileIcon /></span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: active ? 600 : 400, color: active ? "var(--coral)" : "var(--tx)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{page.title || page.path}</div>
-                      <div style={{ fontSize: 11, color: "var(--txM)", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{page.path}</div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                      <StatusBadge status={page.status} />
-                      <button onClick={(e) => { e.stopPropagation(); handleDeletePage(page.id); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 4, color: "var(--txM)", transition: "color .2s", borderRadius: 4, display: "flex" }}
-                        onMouseOver={(e) => (e.currentTarget.style.color = "var(--red, #b91c1c)")} onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")} title="Delete page"><TrashIcon /></button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>}
-        </div>
-
-        {/* RIGHT: Editor panel */}
-        <div style={{ flex: 1, background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-          {selectedPage ? (
-            <>
-              {/* Frontmatter editor */}
-              <div style={{ padding: "20px 24px 0", borderBottom: "1px solid var(--bd)" }}>
-                <input value={editTitle} onChange={(e) => handleTitleChange(e.target.value)} placeholder="Page title"
-                  style={{ width: "100%", border: "none", background: "transparent", fontSize: 24, fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontStyle: "italic", color: "var(--tx)", outline: "none", padding: "0 0 8px" }} />
-                <textarea value={editDescription} onChange={(e) => handleDescriptionChange(e.target.value)} placeholder="Page description (optional)" rows={2}
-                  style={{ width: "100%", border: "none", background: "transparent", fontSize: 13, fontFamily: "Inter, sans-serif", color: "var(--txM)", outline: "none", padding: "0 0 16px", resize: "none", lineHeight: 1.5 }} />
-              </div>
-              <div style={{ flex: 1, overflow: "auto" }}>
-                <TomeEditor content={editorContent} onChange={handleEditorChange} placeholder="Start writing your documentation..." />
-              </div>
-            </>
-          ) : (
-            <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12, color: "var(--txM)" }}>
-              <FileIcon /><span style={{ fontSize: 14 }}>Select a page to edit</span>
-              {pages.length === 0 && !loading && <button className="btn-primary" style={{ marginTop: 8, padding: "8px 18px", fontSize: 13 }} onClick={() => setShowNewPage(true)}>Create First Page</button>}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {showNewPage && <NewPageModal onClose={() => setShowNewPage(false)} onSubmit={handleNewPage} />}
+  const leave = () => action(async () => location.assign(project));
+  return <div className="page-editor">
+    <div className="editor-actions">
+      <button className="btn-ghost" onClick={leave} disabled={busy}>‹ Back to {slug}</button>
+      <h1>Editor</h1>
+      <span role="status">{busy ? "Working…" : status}</span>
+      {status === "Unsaved changes" && <button className="btn-ghost" onClick={() => action(async () => {})}>Save now</button>}
+      {pr && <a href={pr} target="_blank" rel="noreferrer">View pull request</a>}
     </div>
-  );
+    {error && <div role="alert">{error}</div>}
+    <div className="editor-layout" inert={busy}>
+      <aside>
+        <div className="editor-actions">
+          <strong>Pages</strong>
+          <button className="btn-ghost" onClick={() => action(async () => setCreating(true))}>+ New</button>
+          {listing.folders.length > 1 && <select aria-label="New page folder" value={folder} onChange={e => setFolder(e.target.value)}>
+            {listing.folders.map(root => <option key={root}>{root}</option>)}
+          </select>}
+        </div>
+        {listing.pages.map(entry => <button className="file" key={entry.path} aria-current={page?.path === entry.path}
+          onClick={() => action(async () => select(await read(entry, listing.folders)))}>
+          {entry.path}<small>{entry.status}</small>
+        </button>)}
+      </aside>
+      <section>
+        {!busy && !listing.branch && !error && <p>Publishing requires GitHub. <button className="btn-ghost" onClick={leave}>Connect GitHub in project settings</button> or download your file.</p>}
+        {page && <>
+          <strong>{page.path}</strong>
+          <div className="editor-actions">
+            {listing.branch && !conflict && <>
+              <button className="btn-primary" disabled={busy || page.status === "published"} onClick={() => publish(false)}>Publish</button>
+              to {listing.branch}
+              <button className="btn-ghost" disabled={busy || page.status === "published"} onClick={() => publish(true)}>Open pull request</button>
+            </>}
+            <button className="btn-ghost" onClick={() => download(page)}>Download</button>
+            <button className="btn-ghost" onClick={() => action(async () => {
+              setSnapshot(undefined);
+              setVersions(versions ? undefined : await api<Version[]>(`${endpoint}/${page.id}/versions`, { token }));
+            })}>{versions ? "Close history" : "History"}</button>
+            {page.status === "draft" && !conflict && <button className="btn-ghost" onClick={discard}>Discard draft</button>}
+          </div>
+          {versions && <>
+            <div className="editor-actions">
+              {!versions.length && "No saved versions yet."}
+              {versions.map(v => <button key={v.id} className="btn-ghost" onClick={() => action(async () => {
+                const data = await api<{ source: string }>(`${endpoint}/${page.id}/versions/${v.id}`, { token });
+                setSnapshot(data.source);
+              })}>{v.created_at} UTC</button>)}
+            </div>
+            {snapshot !== undefined && <>
+              <pre>{snapshot}</pre>
+              <button className="btn-ghost" onClick={() => {
+                edit(snapshot); setSession(n => n + 1); setVersions(undefined); setSnapshot(undefined);
+              }}>Restore as draft</button>
+            </>}
+          </>}
+          {conflict && <>
+            <Difference mine={page.source} theirs={conflict.file?.source ?? null} />
+            <div className="editor-actions">
+              <button className="btn-primary" onClick={() => publish(true)}>Keep mine as a pull request</button>
+              <button className="btn-ghost" onClick={discard}>{conflict.file ? "Load theirs" : "Discard draft"}</button>
+            </div>
+          </>}
+          <PageDocument key={session} source={page.source} onChange={edit} />
+        </>}
+      </section>
+    </div>
+    {creating && <NewPageModal onClose={() => setCreating(false)} onSubmit={create} />}
+  </div>;
 }

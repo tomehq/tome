@@ -1,365 +1,216 @@
-/**
- * Editor API routes — CRUD for WYSIWYG-edited documentation pages.
- *
- * All routes require authentication. Content is sanitized before saving.
- *
- * Routes:
- *   GET    /editor/pages?projectSlug=    — list pages for project
- *   GET    /editor/pages/:id             — get page content
- *   POST   /editor/pages                 — create new page
- *   PUT    /editor/pages/:id             — save draft
- *   POST   /editor/pages/:id/publish     — publish to live site
- *   GET    /editor/pages/:id/versions    — version history
- *   DELETE /editor/pages/:id             — delete page
- */
-
 import { Hono } from "hono";
+import { stringify } from "yaml";
 import type { Env, User } from "../types.js";
-import { checkRepoAccess, isDotSegment } from "../github-app.js";
-import { isProjectSlug } from "../site-address.js";
-import { syncToGitHub } from "./editor-github.js";
+import { checkRepoAccess } from "../github-app.js";
+import { EditorError, EditorRepository, pagePath, validPath } from "./editor-github.js";
 
-const editor = new Hono<{ Bindings: Env; Variables: { user: User } }>();
-
-const INVALID_PATH_ERROR = 'Page path cannot contain "." or ".." segments';
-
-function isValidPagePath(path: string): boolean {
-  return !path.split("/").some(isDotSegment);
+interface Project {
+  project_id: string;
+  github_repo: string | null;
+  github_branch: string | null;
+}
+interface Page extends Project {
+  id: string;
+  path: string;
+  status: "draft" | "published";
+  repository: string | null;
+  branch: string | null;
+  source: string | null;
+  title: string;
+  content: string;
+  frontmatter: string;
+  github_blob_sha: string | null;
+  needs_review: number;
+  revision: number;
 }
 
-async function getProjectBySlug(db: D1Database, slug: string, userId: string): Promise<{ id: string } | null> {
-  return db.prepare(
-    "SELECT id FROM projects WHERE slug = ? AND user_id = ?",
-  ).bind(slug, userId).first<{ id: string }>();
+const editor = new Hono<{ Bindings: Env; Variables: {
+  user: User; page: Page; project: Project; repo: EditorRepository | null;
+} }>();
+
+const stale = "This draft changed in another tab. Download your edits before reloading.";
+const invalid = "Use a .md or .mdx file inside the pages folder, without dot segments.";
+
+function sourceOf(page: Page, body = page.content) {
+  // Pre-migration drafts and snapshots stored the body separately.
+  const fields = JSON.parse(page.frontmatter || "{}");
+  return `---\n${stringify({ ...fields, title: page.title }, { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN", lineWidth: 0 })}---\n\n${body}`;
 }
 
-// ── GET /pages — list pages for a project ───────────────
+function documentOf(page: Page) {
+  return {
+    id: page.id, path: page.path, status: page.status, revision: page.revision,
+    source: page.source ?? sourceOf(page),
+  };
+}
+
+editor.onError((error, c) => {
+  if (error instanceof EditorError) return c.json({ error: error.message }, error.status);
+  if (error instanceof SyntaxError) return c.json({ error: "Invalid request." }, 400);
+  console.error("Editor request failed", error);
+  return c.json({ error: "Could not complete the editor request. Try again." }, 500);
+});
+
+editor.use("/pages", async (c, next) => {
+  const slug = c.req.method === "GET" ? c.req.query("projectSlug") : (await c.req.json()).projectSlug;
+  if (!slug) return c.json({ error: "Missing projectSlug" }, 400);
+  const project = await c.env.TOME_DB.prepare(
+    "SELECT id AS project_id, github_repo, github_branch FROM projects WHERE slug = ? AND user_id = ?",
+  ).bind(slug, c.get("user").id).first<Project>();
+  if (!project) return c.json({ error: "Project not found" }, 404);
+  c.set("project", project);
+  await next();
+});
+
+editor.use("/pages/:id/*", async (c, next) => {
+  const page = await c.env.TOME_DB.prepare(
+    `SELECT ep.*, p.github_repo, p.github_branch FROM editor_pages ep
+     JOIN projects p ON p.id = ep.project_id WHERE ep.id = ? AND p.user_id = ?`,
+  ).bind(c.req.param("id"), c.get("user").id).first<Page>();
+  if (!page) return c.json({ error: "Page not found" }, 404);
+  c.set("project", page);
+  c.set("page", page);
+  await next();
+});
+
+editor.use("*", async (c, next) => {
+  const { github_repo, github_branch } = c.get("project");
+  if (github_repo) {
+    const access = await checkRepoAccess(c.env, c.get("user").github_user_id, github_repo);
+    if (!access.allowed) return c.json({ error: access.reason }, 403);
+    c.set("repo", new EditorRepository(access.grant, github_branch || "main"));
+  } else c.set("repo", null);
+  await next();
+});
 
 editor.get("/pages", async (c) => {
-  const user = c.get("user");
-  const projectSlug = c.req.query("projectSlug");
-
-  if (!projectSlug) {
-    return c.json({ error: "Missing projectSlug query parameter" }, 400);
-  }
-
-  const project = await getProjectBySlug(c.env.TOME_DB, projectSlug, user.id);
-  if (!project) {
-    return c.json({ error: "Project not found" }, 404);
-  }
-
+  const repo = c.get("repo");
+  const { folders, files } = repo ? await repo.list() : { folders: ["pages"], files: [] };
   const { results } = await c.env.TOME_DB.prepare(
-    `SELECT id, path, title, status, created_at, updated_at
-     FROM editor_pages WHERE project_id = ? ORDER BY path ASC`,
-  ).bind(project.id).all();
-
-  return c.json(results ?? []);
+    `SELECT id, path, status FROM editor_pages
+     WHERE project_id = ? AND status = 'draft' ORDER BY path`,
+  ).bind(c.get("project").project_id).all<{ id: string; path: string; status: string }>();
+  const paths = new Set(results.map(row => row.path));
+  const pages = [...results, ...files.filter(path => !paths.has(path)).map(path => ({ path, status: "published" }))];
+  return c.json({ pages, folders, branch: repo?.branch ?? null });
 });
 
-// ── GET /pages/:id — get page content ───────────────────
+editor.get("/pages/:id", c => c.json(documentOf(c.get("page"))));
 
-editor.get("/pages/:id", async (c) => {
-  const user = c.get("user");
-  const pageId = c.req.param("id");
-
-  const page = await c.env.TOME_DB.prepare(
-    `SELECT ep.* FROM editor_pages ep
-     JOIN projects p ON ep.project_id = p.id
-     WHERE ep.id = ? AND p.user_id = ?`,
-  ).bind(pageId, user.id).first();
-
-  if (!page) {
-    return c.json({ error: "Page not found" }, 404);
-  }
-
-  return c.json(page);
-});
-
-// ── POST /pages — create new page ───────────────────────
-
+// Opening a GitHub file records the exact source and its server-observed SHA.
+// An existing draft always wins, even if another tab saved it during the read.
 editor.post("/pages", async (c) => {
-  const user = c.get("user");
-  const body = await c.req.json<{
-    projectSlug: string;
-    path: string;
-    title?: string;
-    content?: string;
-    frontmatter?: Record<string, unknown>;
-  }>();
-
-  if (!body.projectSlug || !body.path) {
-    return c.json({ error: "Missing projectSlug or path" }, 400);
-  }
-
-  // Normalize path: strip leading/trailing slashes, lowercase
-  const path = body.path.replace(/^\/+|\/+$/g, "").toLowerCase();
-  if (!isValidPagePath(path)) {
-    return c.json({ error: INVALID_PATH_ERROR }, 400);
-  }
-
-  const project = await getProjectBySlug(c.env.TOME_DB, body.projectSlug, user.id);
-  if (!project) {
-    return c.json({ error: "Project not found" }, 404);
-  }
-
-  // Check for duplicate path
-  const existing = await c.env.TOME_DB.prepare(
-    "SELECT id FROM editor_pages WHERE project_id = ? AND path = ?",
-  ).bind(project.id, path).first();
-
-  if (existing) {
-    return c.json({ error: "Page already exists at this path" }, 409);
-  }
-
-  const pageId = crypto.randomUUID();
-  await c.env.TOME_DB.prepare(
-    `INSERT INTO editor_pages (id, project_id, path, title, content, frontmatter, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    pageId,
-    project.id,
-    path,
-    body.title || "Untitled",
-    body.content || "",
-    JSON.stringify(body.frontmatter || {}),
-    user.id,
-  ).run();
-
-  return c.json({ id: pageId, path, status: "draft" }, 201);
+  const { path, title, open, folder = "pages" } = await c.req.json();
+  if (!validPath(path) || !validPath(folder) || (title != null && typeof title !== "string")) return c.json({ error: invalid }, 400);
+  const file = `${folder}/${path}`;
+  if (!pagePath(file)) return c.json({ error: invalid }, 400);
+  const db = c.env.TOME_DB;
+  const repo = c.get("repo");
+  const project = c.get("project");
+  const { folders, head } = repo ? await repo.list() : { folders: ["pages"], head: "" };
+  if (!folders.includes(folder)) return c.json({ error: invalid }, 400);
+  const current = repo && await repo.read(head, file);
+  if (open && !current) return c.json({ error: "File no longer exists. Reload the page list." }, 404);
+  if (!open && current) return c.json({ error: "This file already exists. Open it from the list." }, 409);
+  const id = crypto.randomUUID();
+  const source = current?.source ?? `---\n${stringify({ title: title || "Untitled" })}---\n\n`;
+  const row = await db.prepare(
+    `INSERT INTO editor_pages (id, project_id, path, source, status, github_blob_sha, repository, branch, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(project_id, path) DO UPDATE SET source = excluded.source,
+       github_blob_sha = excluded.github_blob_sha, repository = excluded.repository,
+       branch = excluded.branch, revision = revision + 1
+     WHERE editor_pages.status = 'published' AND excluded.status = 'published' AND
+       (editor_pages.github_blob_sha IS NOT excluded.github_blob_sha OR editor_pages.repository IS NOT excluded.repository
+        OR editor_pages.branch IS NOT excluded.branch)`,
+  ).bind(id, project.project_id, file, source, current ? "published" : "draft", current?.sha ?? null,
+    project.github_repo, repo?.branch ?? null, c.get("user").id).run();
+  if (!open && !row.meta.changes) return c.json({ error: "A draft already exists." }, 409);
+  const page = await db.prepare("SELECT * FROM editor_pages WHERE project_id = ? AND path = ?")
+    .bind(project.project_id, file).first<Page>();
+  if (!page) throw new EditorError(stale, 409);
+  return c.json(documentOf(page), open ? 200 : 201);
 });
-
-// ── PUT /pages/:id — save draft ─────────────────────────
 
 editor.put("/pages/:id", async (c) => {
-  const user = c.get("user");
-  const pageId = c.req.param("id");
-  const body = await c.req.json<{
-    content?: string;
-    title?: string;
-    frontmatter?: Record<string, unknown>;
-  }>();
-
-  // Verify ownership
-  const page = await c.env.TOME_DB.prepare(
-    `SELECT ep.id, ep.project_id FROM editor_pages ep
-     JOIN projects p ON ep.project_id = p.id
-     WHERE ep.id = ? AND p.user_id = ?`,
-  ).bind(pageId, user.id).first<{ id: string; project_id: string }>();
-
-  if (!page) {
-    return c.json({ error: "Page not found" }, 404);
-  }
-
-  // Build update query dynamically based on provided fields
-  const updates: string[] = [];
-  const binds: unknown[] = [];
-
-  if (body.content !== undefined) {
-    updates.push("content = ?");
-    binds.push(body.content);
-  }
-  if (body.title !== undefined) {
-    updates.push("title = ?");
-    binds.push(body.title);
-  }
-  if (body.frontmatter !== undefined) {
-    updates.push("frontmatter = ?");
-    binds.push(JSON.stringify(body.frontmatter));
-  }
-
-  if (updates.length === 0) {
-    return c.json({ error: "No fields to update" }, 400);
-  }
-
-  updates.push("updated_at = datetime('now')");
-  binds.push(pageId);
-
-  await c.env.TOME_DB.prepare(
-    `UPDATE editor_pages SET ${updates.join(", ")} WHERE id = ?`,
-  ).bind(...binds).run();
-
-  // Save version snapshot
-  if (body.content !== undefined) {
-    await c.env.TOME_DB.prepare(
-      `INSERT INTO editor_versions (id, page_id, content, created_by)
-       VALUES (?, ?, ?, ?)`,
-    ).bind(crypto.randomUUID(), pageId, body.content, user.id).run();
-  }
-
-  return c.json({ ok: true, updatedAt: new Date().toISOString() });
+  const page = c.get("page");
+  const { source, revision } = await c.req.json();
+  if (typeof source !== "string" || source.includes("\0") || /[\uD800-\uDFFF]/u.test(source)) return c.json({ error: "Expected text." }, 400);
+  if (revision !== page.revision) return c.json({ error: stale }, 409);
+  if (source === page.source) return c.json({ ok: true, revision });
+  const db = c.env.TOME_DB;
+  const [result] = await db.batch([
+    db.prepare(`UPDATE editor_pages SET source = ?, status = 'draft', revision = revision + 1,
+      updated_at = datetime('now') WHERE id = ? AND revision = ?`).bind(source, page.id, revision),
+    db.prepare(`INSERT INTO editor_versions (id, page_id, content, created_by, full_source)
+      SELECT ?, ?, ?, ?, 1 WHERE changes() = 1`).bind(crypto.randomUUID(), page.id, source, c.get("user").id),
+    db.prepare(`DELETE FROM editor_versions WHERE page_id = ? AND rowid NOT IN
+      (SELECT rowid FROM editor_versions WHERE page_id = ? ORDER BY rowid DESC LIMIT 30)`).bind(page.id, page.id),
+  ]);
+  if (!result.meta.changes) return c.json({ error: stale }, 409);
+  return c.json({ ok: true, revision: revision + 1 });
 });
-
-// ── POST /pages/:id/publish — deploy page to live site ──
-//
-// Two publish modes based on project configuration:
-//
-// 1. Git-connected projects (GitHub repo linked):
-//    - Commits the file to GitHub via API
-//    - The existing GitHub App webhook triggers a full site rebuild
-//    - The rebuild deploys ALL files from the repo (including this one)
-//    - Editor does NOT write directly to R2 (avoids dual source of truth)
-//    - This is the Mintlify model: Git is always the source of truth
-//
-// 2. Non-Git projects (no repo connected):
-//    - Writes the markdown file directly to R2
-//    - Page is immediately live
-//    - D1 editor_pages table is the source of truth
 
 editor.post("/pages/:id/publish", async (c) => {
-  const user = c.get("user");
-  const pageId = c.req.param("id");
-
-  const page = await c.env.TOME_DB.prepare(
-    `SELECT ep.*, p.slug as project_slug, p.id as proj_id FROM editor_pages ep
-     JOIN projects p ON ep.project_id = p.id
-     WHERE ep.id = ? AND p.user_id = ?`,
-  ).bind(pageId, user.id).first<{
-    id: string; project_id: string; path: string; title: string;
-    content: string; frontmatter: string; project_slug: string; proj_id: string;
-    github_blob_sha: string | null;
-  }>();
-
-  if (!page) {
-    return c.json({ error: "Page not found" }, 404);
+  const page = c.get("page");
+  if (!pagePath(page.path)) return c.json({ error: invalid }, 400);
+  const repo = c.get("repo");
+  if (!repo) return c.json({ error: "Connect a GitHub repository to publish, or download this file." }, 400);
+  const { revision, pull, reviewed } = c.req.raw.body ? await c.req.json() : {};
+  if ((page.source != null || revision != null) && revision !== page.revision) return c.json({ error: stale }, 409);
+  if (page.repository && (page.repository !== page.github_repo || (page.branch || "main") !== repo.branch)) {
+    return c.json({ error: "The connected repository or branch changed. Download your draft before switching back." }, 409);
   }
-
-  // Pages saved before paths were validated can still hold such a path.
-  if (!isValidPagePath(page.path)) {
-    return c.json({ error: INVALID_PATH_ERROR }, 400);
-  }
-
-  // Build the markdown file with frontmatter
-  const fm = JSON.parse(page.frontmatter || "{}");
-  fm.title = page.title;
-  const frontmatterYaml = Object.entries(fm)
-    .map(([k, v]) => `${k}: ${typeof v === "string" ? `"${v}"` : v}`)
-    .join("\n");
-  const markdown = `---\n${frontmatterYaml}\n---\n\n${page.content}`;
-  const filePath = `pages/${page.path}.md`;
-
-  // Check if project has a connected GitHub repo
-  const ghInfo = await c.env.TOME_DB.prepare(
-    "SELECT github_repo, github_branch FROM projects WHERE id = ?",
-  ).bind(page.project_id).first<{
-    github_repo: string | null;
-    github_branch: string | null;
-  }>();
-
-  let commitSha: string | undefined;
-
-  if (ghInfo?.github_repo) {
-    // ── Git-connected: commit to GitHub, let webhook handle deploy ──
-    const access = await checkRepoAccess(c.env, user.github_user_id, ghInfo.github_repo);
-    if (!access.allowed) {
-      return c.json({ error: access.reason }, 403);
-    }
-
-    const result = await syncToGitHub({
-      grant: access.grant,
-      branch: ghInfo.github_branch || "main",
-      filePath,
-      lastPublishedSha: page.github_blob_sha,
-      content: markdown,
-      commitMessage: `docs: update ${page.path} via Tome editor`,
-    });
-
-    if (result.status === "conflict") {
-      return c.json({ error: result.message }, 409);
-    }
-    if (result.status === "error") {
-      return c.json({ error: "GitHub did not accept the change. Check your repository connection and the rules for the branch." }, 500);
-    }
-
-    commitSha = result.commitSha;
-    await c.env.TOME_DB.prepare(
-      "UPDATE editor_pages SET status = 'published', github_blob_sha = ?, updated_at = datetime('now') WHERE id = ?",
-    ).bind(result.blobSha, pageId).run();
-    // NOTE: We do NOT write to R2 here. The GitHub webhook will trigger
-    // a full rebuild from the repo, which deploys all files including this one.
-    // This prevents the dual source of truth problem.
-  } else {
-    // ── Non-Git: write directly to R2 for immediate deploy ──
-    if (!isProjectSlug(page.project_slug)) {
-      return c.json({ error: "Invalid project slug" }, 400);
-    }
-    const r2Key = `sites/${page.project_slug}/${filePath}`;
-    await c.env.TOME_BUCKET.put(r2Key, markdown, {
-      customMetadata: { deploymentId: "editor", hash: "" },
-      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
-    });
-    await c.env.TOME_DB.prepare(
-      "UPDATE editor_pages SET status = 'published', updated_at = datetime('now') WHERE id = ?",
-    ).bind(pageId).run();
-  }
-
-  return c.json({
-    ok: true,
-    status: "published",
-    method: ghInfo?.github_repo ? "github" : "direct",
-    url: `https://${page.project_slug}.tome.center/${page.path}`,
-    commitSha,
+  const { folders, head } = await repo.list();
+  if (!folders.some(root => page.path.startsWith(root + "/"))) return c.json({ error: invalid }, 400);
+  const source = documentOf(page).source;
+  const result = await repo.publish(page.path, source, page.github_blob_sha, {
+    pull: pull === true, reviewed, head, needsReview: Boolean(page.needs_review),
   });
+  if ("conflict" in result) {
+    const error = page.needs_review
+      ? "Compare this older draft with GitHub before publishing. Its original frontmatter formatting was not stored."
+      : page.github_blob_sha
+      ? "The file changed in GitHub since you last published or opened it."
+      : "A file already exists at this path in GitHub. This editor did not create it.";
+    return c.json({ error, conflict: result.conflict }, 409);
+  }
+  if ("pullRequest" in result) return c.json({ ok: true, pullRequest: result.pullRequest });
+  const updated = await c.env.TOME_DB.prepare(
+    `UPDATE editor_pages SET status = 'published', needs_review = 0, source = ?, github_blob_sha = ?, revision = revision + 1,
+      repository = ?, branch = ?, updated_at = datetime('now') WHERE id = ? AND revision = ?`,
+  ).bind(source, result.sha, page.github_repo, repo.branch, page.id, page.revision).run();
+  if (!updated.meta.changes) return c.json({ error: "GitHub has this version. A newer draft may exist. Reload to check." }, 409);
+  return c.json({ ok: true, method: "github", status: "published", revision: page.revision + 1,
+    commitSha: result.commitSha, unchanged: result.unchanged });
 });
-
-// ── GET /pages/:id/versions — version history ───────────
 
 editor.get("/pages/:id/versions", async (c) => {
-  const user = c.get("user");
-  const pageId = c.req.param("id");
-
-  // Verify ownership
-  const page = await c.env.TOME_DB.prepare(
-    `SELECT ep.id FROM editor_pages ep
-     JOIN projects p ON ep.project_id = p.id
-     WHERE ep.id = ? AND p.user_id = ?`,
-  ).bind(pageId, user.id).first();
-
-  if (!page) {
-    return c.json({ error: "Page not found" }, 404);
-  }
-
   const { results } = await c.env.TOME_DB.prepare(
-    `SELECT id, created_by, created_at FROM editor_versions
-     WHERE page_id = ? ORDER BY created_at DESC LIMIT 50`,
-  ).bind(pageId).all();
-
-  return c.json(results ?? []);
+    "SELECT id, created_at FROM editor_versions WHERE page_id = ? ORDER BY rowid DESC LIMIT 30",
+  ).bind(c.get("page").id).all();
+  return c.json(results);
 });
 
-// ── DELETE /pages/:id — delete page ─────────────────────
+editor.get("/pages/:id/versions/:version", async (c) => {
+  const page = c.get("page");
+  const version = await c.env.TOME_DB.prepare(
+    "SELECT content, full_source FROM editor_versions WHERE page_id = ? AND id = ?",
+  ).bind(page.id, c.req.param("version")).first<{ content: string; full_source: number }>();
+  if (!version) return c.json({ error: "Version not found." }, 404);
+  return c.json({ source: version.full_source ? version.content : sourceOf(page, version.content) });
+});
 
 editor.delete("/pages/:id", async (c) => {
-  const user = c.get("user");
-  const pageId = c.req.param("id");
-
-  const page = await c.env.TOME_DB.prepare(
-    `SELECT ep.id, ep.path, p.slug as project_slug FROM editor_pages ep
-     JOIN projects p ON ep.project_id = p.id
-     WHERE ep.id = ? AND p.user_id = ?`,
-  ).bind(pageId, user.id).first<{ id: string; path: string; project_slug: string }>();
-
-  if (!page) {
-    return c.json({ error: "Page not found" }, 404);
-  }
-
-  // Legacy slugs can point inside another site's R2 prefix.
-  if (isProjectSlug(page.project_slug) && isValidPagePath(page.path)) {
-    const r2Key = `sites/${page.project_slug}/pages/${page.path}.md`;
-    await c.env.TOME_BUCKET.delete(r2Key).catch((err) => {
-      console.error("Failed to delete the editor page from R2:", err);
-    });
-  }
-
-  // Delete versions first (FK constraint)
-  await c.env.TOME_DB.prepare(
-    "DELETE FROM editor_versions WHERE page_id = ?",
-  ).bind(pageId).run();
-
-  // Delete page
-  await c.env.TOME_DB.prepare(
-    "DELETE FROM editor_pages WHERE id = ?",
-  ).bind(pageId).run();
-
+  const page = c.get("page");
+  const db = c.env.TOME_DB;
+  if (page.source != null && Number(c.req.query("revision") ?? -1) !== page.revision) return c.json({ error: stale }, 409);
+  const [, result] = await db.batch([
+    db.prepare(`DELETE FROM editor_versions WHERE page_id = ? AND EXISTS
+      (SELECT 1 FROM editor_pages WHERE id = ? AND revision = ?)`).bind(page.id, page.id, page.revision),
+    db.prepare("DELETE FROM editor_pages WHERE id = ? AND revision = ?").bind(page.id, page.revision),
+  ]);
+  if (!result.meta.changes) return c.json({ error: stale }, 409);
   return c.json({ ok: true });
 });
 

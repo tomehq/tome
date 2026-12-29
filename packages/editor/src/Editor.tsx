@@ -5,17 +5,13 @@
 
 import React, { useEffect } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Placeholder from "@tiptap/extension-placeholder";
-import Link from "@tiptap/extension-link";
-import Image from "@tiptap/extension-image";
-import { Markdown } from "tiptap-markdown";
+import { extensions } from "./visual.js";
 import { EditorToolbar } from "./toolbar.js";
 
 export interface TomeEditorProps {
   /** Initial markdown content */
   content?: string;
-  /** Called when content changes (debounced) */
+  /** Called when content changes */
   onChange?: (markdown: string) => void;
   /** Placeholder text when editor is empty */
   placeholder?: string;
@@ -33,20 +29,7 @@ export function TomeEditor({
   className,
 }: TomeEditorProps) {
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4] },
-        codeBlock: false, // We'll use a custom code block
-      }),
-      Placeholder.configure({ placeholder }),
-      Link.configure({ openOnClick: false, HTMLAttributes: { class: "tome-editor-link" } }),
-      Image.configure({ inline: false, allowBase64: true }),
-      Markdown.configure({
-        html: true,
-        transformPastedText: true,
-        transformCopiedText: true,
-      }),
-    ],
+    extensions: extensions(placeholder),
     content,
     editable: !readOnly,
     onUpdate: ({ editor }) => {
@@ -70,7 +53,7 @@ export function TomeEditor({
   // Update editable state
   useEffect(() => {
     if (editor) {
-      editor.setEditable(!readOnly);
+      editor.setEditable(!readOnly, false);
     }
   }, [editor, readOnly]);
 
