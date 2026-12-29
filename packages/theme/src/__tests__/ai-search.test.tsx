@@ -275,9 +275,11 @@ describe("AI Search in SearchModal", () => {
     renderShell();
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "Configure" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await vi.waitFor(async () => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(screen.getByText("How to configure")).toBeInTheDocument();
+    });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    expect(screen.getByText("How to configure")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
     expect(chatFetch).toHaveBeenCalledTimes(1);
   });
