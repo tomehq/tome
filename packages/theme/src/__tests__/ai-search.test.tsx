@@ -39,12 +39,6 @@ const navigation = [{
   ],
 }];
 
-const docContext = [
-  { id: "index", title: "Introduction", content: "Welcome to the documentation." },
-  { id: "config", title: "Configuration", content: "Configure your site with tome.config.js." },
-  { id: "theming", title: "Theming", content: "Choose from 10 theme presets." },
-];
-
 const allPages = [
   { id: "index", title: "Introduction", description: "Welcome to the docs" },
   { id: "config", title: "Configuration", description: "How to configure" },
@@ -62,20 +56,19 @@ function renderShell(configOverrides = {}) {
       headings={[]}
       allPages={allPages}
       onNavigate={() => {}}
-      docContext={docContext}
     />
   );
 }
 
 // ── Setup ────────────────────────────────────────────────
 
-const providerFetch = vi.fn<typeof fetch>(async () => Response.json({
-  content: [{ type: "text", text: "The configuration page explains how to set up your project." }],
-}));
+const chatFetch = vi.fn<typeof fetch>(async (_, init) =>
+  init?.method === "POST" ? new Response('{"type":"no_answer"}\n') : Response.json({ available: true })
+);
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", providerFetch);
-  vi.stubGlobal("__TOME_AI_API_KEY__", "test-key");
+  vi.stubGlobal("fetch", chatFetch);
+  sessionStorage.clear();
   localStorage.clear();
   (window as any).__tome = {
     trackSearch: vi.fn(),
@@ -85,35 +78,34 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  providerFetch.mockClear();
+  chatFetch.mockClear();
   vi.useRealTimers();
 });
 
 // ── Tests ────────────────────────────────────────────────
 
 describe("AI Search in SearchModal", () => {
-  it("uses the dev key for both chat and search", async () => {
+  it("waits for a keyboard selection, then opens chat and can search for an unanswered question", async () => {
     renderShell();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    fireEvent.change(screen.getByTestId("ai-chat-input"), { target: { value: "Configure" } });
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-    expect(await screen.findByTestId("ai-chat-message-assistant")).toBeInTheDocument();
-    expect(providerFetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("ai-chat-close"));
-
+    await screen.findByTestId("ai-chat-button");
     fireEvent.keyDown(document, { key: "k", metaKey: true });
-    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "Configure" } });
-    expect(await screen.findByText("AI Answer", {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(providerFetch).toHaveBeenCalledTimes(2);
-    for (const [url, request] of providerFetch.mock.calls) {
-      expect(url).toBe("https://api.anthropic.com/v1/messages");
-      expect(new Headers(request?.headers).get("x-api-key")).toBe("test-key");
-      expect(JSON.parse(String(request?.body)).model).toBe("claude-sonnet-5-6");
-    }
+    const input = screen.getByPlaceholderText("Search documentation...");
+    fireEvent.change(input, { target: { value: "Configure" } });
+    await screen.findByText("How to configure");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("I couldn't find that in these docs.", { selector: "p" })).toBeVisible();
+    expect(chatFetch).toHaveBeenCalledTimes(2);
+    expect(chatFetch.mock.calls[1][0]).toBe("/_tome/chat");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages).toEqual([{ role: "user", content: "Configure" }]);
+    fireEvent.click(screen.getByText("Search docs"));
+    expect(screen.getByPlaceholderText("Search documentation...")).toHaveValue("Configure");
   });
 
   it("keeps keyword search available without AI on a built site", async () => {
-    vi.stubGlobal("__TOME_AI_API_KEY__", undefined);
+    chatFetch.mockResolvedValueOnce(new Response("", { status: 404 }));
     vi.useFakeTimers();
     renderShell();
     fireEvent.keyDown(document, { key: "k", metaKey: true });
@@ -121,8 +113,8 @@ describe("AI Search in SearchModal", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(150); });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(screen.getByText("How to configure")).toBeInTheDocument();
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
   });
 
   it("opens search modal with Cmd+K", async () => {
@@ -174,49 +166,18 @@ describe("AI Search in SearchModal", () => {
       await new Promise(r => setTimeout(r, 600));
     });
 
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
   });
 
-  it("does not show AI answer for very short queries", async () => {
+  it("offers short questions too and sends only on click", async () => {
     renderShell();
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: "k", metaKey: true });
-    });
-
-    const input = screen.getByPlaceholderText("Search documentation...");
-    await act(async () => {
-      fireEvent.change(input, { target: { value: "hi" } });
-    });
-
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 600));
-    });
-
-    // Query too short (< 3 chars), no AI answer
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
-  });
-
-  it("shows AI answer card when query is long enough and AI is enabled", async () => {
-    renderShell();
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: "k", metaKey: true });
-    });
-
-    const input = screen.getByPlaceholderText("Search documentation...");
-    await act(async () => {
-      fireEvent.change(input, { target: { value: "how to configure my project" } });
-    });
-
-    // Wait for both keyword debounce (120ms) and AI debounce (500ms)
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 700));
-    });
-
-    // AI answer card should appear with the mocked response
-    expect(screen.getByText("AI Answer")).toBeInTheDocument();
-    expect(screen.getByText("The configuration page explains how to set up your project.")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "hi" } });
+    const ask = await screen.findByRole("button", { name: "Ask AI: hi" });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(ask);
+    await screen.findByText("Search docs");
+    expect(chatFetch).toHaveBeenCalledTimes(2);
   });
 
   it("tracks search queries in analytics", async () => {

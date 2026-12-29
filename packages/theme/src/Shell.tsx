@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
-import { AiChat } from "./AiChat.js";
+import { ChatLauncher, useChat } from "./ChatLauncher.js";
 import { matchRoute, parseInternalHref, siteRelativePath, type MinimalRoute, type NavigationOptions } from "./routing.js";
-import { buildSystemPrompt, callAiProvider, getAiApiKey, getDefaultModel } from "./ai-api.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -410,7 +409,6 @@ interface ShellProps {
   currentVersion?: string;
   i18n?: I18nInfo;
   currentLocale?: string;
-  docContext?: Array<{ id: string; title: string; content: string }>;
   basePath?: string;
   isDraft?: boolean;
   dir?: "ltr" | "rtl";
@@ -427,7 +425,7 @@ export function Shell({
   config, navigation, routes, currentPageId, scrollTarget, pageHtml, pageComponent, mdxComponents,
   pageTitle, pageDescription, headings, tocEnabled = true, editUrl, lastUpdated, changelogEntries,
   apiManifest, asyncApiManifest, apiBaseUrl, apiPlayground, apiAuth, ApiReferenceComponent, AsyncApiReferenceComponent, onNavigate, allPages,
-  versioning, currentVersion, i18n, currentLocale, docContext, basePath = "", isDraft, dir: dirProp, overrides,
+  versioning, currentVersion, i18n, currentLocale, basePath = "", isDraft, dir: dirProp, overrides,
 }: ShellProps) {
   // RTL support: resolve text direction from prop, i18n.localeDirs, or default to "ltr"
   const resolvedLocale = currentLocale || i18n?.defaultLocale || "en";
@@ -446,6 +444,12 @@ export function Shell({
   const [mobile, setMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
   const [sbOpen, setSb] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768);
   const [searchOpen, setSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath);
+  function closeSearch() {
+    setSearch(false);
+    setSearchQuery("");
+  }
   const [versionDropdownOpen, setVersionDropdown] = useState(false);
   const [localeDropdownOpen, setLocaleDropdown] = useState(false);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
@@ -685,7 +689,7 @@ export function Shell({
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setSearch(true); }
-      if (e.key === "Escape") setSearch(false);
+      if (e.key === "Escape") closeSearch();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -801,8 +805,6 @@ export function Shell({
   };
 
   const PageComponent = pageComponent;
-  const aiApiKey = config.ai?.enabled ? getAiApiKey() : undefined;
-
   function navigationLinkProps(href: string): React.AnchorHTMLAttributes<HTMLAnchorElement> {
     const external = { href, target: "_blank", rel: "noopener noreferrer" };
     const path = href.split(/[?#]/, 1)[0];
@@ -829,7 +831,7 @@ export function Shell({
   function selectSearchResult(result: SearchTarget) {
     if ("href" in result) navigateToHref(result.href);
     else onNavigate(result.id);
-    setSearch(false);
+    closeSearch();
   }
 
   return (
@@ -871,26 +873,25 @@ export function Shell({
       )}
 
       {/* Search Modal (TOM-16: branch on provider) */}
-      {searchOpen && config.search?.provider === "algolia" && config.search.appId && config.search.apiKey && config.search.indexName ? (
+      {searchOpen && !searchQuery && config.search?.provider === "algolia" && config.search.appId && config.search.apiKey && config.search.indexName ? (
         <AlgoliaSearchModal
           appId={config.search.appId}
           apiKey={config.search.apiKey}
           indexName={config.search.indexName}
           onSelect={href => selectSearchResult({ href })}
-          onClose={() => setSearch(false)}
+          onClose={closeSearch}
         />
       ) : searchOpen ? (
         <SearchModal
           allPages={allPages}
           basePath={basePath}
           onSelect={selectSearchResult}
-          onClose={() => setSearch(false)}
+          onClose={closeSearch}
           mobile={mobile}
-          aiSearch={config.search?.ai && config.ai?.enabled && aiApiKey ? {
-            provider: config.ai.provider || "anthropic",
-            model: config.ai.model,
-            apiKey: aiApiKey,
-            context: docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n"),
+          initialQuery={searchQuery}
+          onAsk={config.search?.ai && chat.available ? question => {
+            closeSearch();
+            chat.show(question);
           } : undefined}
         />
       ) : null}
@@ -1538,16 +1539,13 @@ export function Shell({
         />
       )}
 
-      {/* TOM-32: AI Chat Widget (BYOK) */}
-      {config.ai?.enabled && aiApiKey !== undefined && (
-        <AiChat
-          provider={config.ai.provider || "anthropic"}
-          model={config.ai.model}
-          apiKey={aiApiKey}
-          context={docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n") ?? allPages.map((p) => `- ${p.title}${p.description ? ": " + p.description : ""}`).join("\n")}
+      {chat.available && (
+        <ChatLauncher chat={chat} mobile={mobile} version={currentVersion}
+          locale={i18n ? currentLocale : undefined}
+          onNavigate={navigateToHref}
+          onSearch={question => { setSearchQuery(question); setSearch(true); }}
         />
       )}
-
       {/* Image zoom overlay */}
       {zoomSrc && (
         <div onClick={() => setZoomSrc(null)} style={{
@@ -1569,23 +1567,21 @@ type SearchResult = SearchTarget & {
 };
 
 // ── SEARCH MODAL (TOM-15) ────────────────────────────────
-function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }: {
+function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQuery, onAsk }: {
   allPages: Array<{ id: string; title: string; description?: string }>;
   basePath: string;
   onSelect: (result: SearchTarget) => void;
   onClose: () => void;
   mobile?: boolean;
-  aiSearch?: { provider: "openai" | "anthropic" | "custom"; model?: string; apiKey?: string; context?: string };
+  initialQuery: string;
+  onAsk?: (question: string) => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selected, setSelected] = useState(0);
   const [pagefind, setPagefind] = useState<PagefindClient | null>();
-  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const aiDebounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Try to initialize Pagefind on mount
   useEffect(() => {
@@ -1650,54 +1646,23 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [q, doSearch]);
 
-  // AI-enhanced search: fire after longer debounce for synthesized answer
-  useEffect(() => {
-    if (!aiSearch?.apiKey || !q.trim() || q.length < 3) {
-      setAiAnswer(null);
-      return;
-    }
-    if (aiDebounceRef.current) clearTimeout(aiDebounceRef.current);
-    aiDebounceRef.current = setTimeout(async () => {
-      setAiLoading(true);
-      try {
-        const model = aiSearch.model || getDefaultModel(aiSearch.provider);
-        // Build context from search results + full doc context
-        const searchContext = results.slice(0, 5).map(r => `Page: ${r.title}\n${r.excerpt || ""}`).join("\n\n");
-        const fullContext = aiSearch.context ? `${searchContext}\n\n---\n\n${aiSearch.context}` : searchContext;
-        const sysPrompt = buildSystemPrompt(
-          fullContext,
-          "You are a documentation search assistant. Answer the user's question concisely (2-3 sentences max) based on the documentation. Cite specific page names when relevant. If you can't answer from the docs, say so briefly."
-        );
-        const answer = await callAiProvider(
-          aiSearch.provider,
-          [{ role: "user", content: q }],
-          aiSearch.apiKey || "",
-          model,
-          sysPrompt,
-        );
-        setAiAnswer(answer);
-      } catch {
-        setAiAnswer(null);
-      } finally {
-        setAiLoading(false);
-      }
-    }, 500);
-    return () => { if (aiDebounceRef.current) clearTimeout(aiDebounceRef.current); };
-  }, [q, results, aiSearch]);
-
+  const ask = onAsk && q.trim() ? () => onAsk(q.trim()) : undefined;
+  const count = results.length + (ask ? 1 : 0);
   // Keyboard navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !count) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelected(i => Math.min(i + 1, results.length - 1));
+      setSelected(i => Math.min(i + 1, count - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelected(i => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && results.length > 0) {
+    } else if (e.key === "Enter") {
       e.preventDefault();
-      onSelect(results[selected]);
+      if (selected === results.length) ask?.();
+      else if (results[selected]) onSelect(results[selected]);
     }
-  }, [results, selected, onSelect]);
+  }, [results, selected, onSelect, count, ask]);
 
   return (
     <div onClick={onClose} style={{
@@ -1717,25 +1682,18 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
           <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search documentation..."
-            style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 15, fontFamily: "var(--font-body)" }}
+            style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 16, fontFamily: "var(--font-body)" }}
           />
           <kbd style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)", background: "var(--cdBg)", padding: "2px 6px", borderRadius: 2, border: "1px solid var(--bd)" }}>ESC</kbd>
         </div>
-        {/* AI Answer Card */}
-        {aiSearch && q.length >= 3 && (aiLoading || aiAnswer) && (
-          <div style={{
-            padding: "12px 18px", borderBottom: "1px solid var(--bd)",
-            background: "var(--acT)", fontSize: 13, lineHeight: 1.5, color: "var(--tx)",
-          }}>
-            <div style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase" as const, letterSpacing: 0.5, color: "var(--ac)", marginBottom: 6 }}>
-              AI Answer
-            </div>
-            {aiLoading ? (
-              <div style={{ color: "var(--txM)", fontStyle: "italic" }}>Thinking...</div>
-            ) : aiAnswer ? (
-              <div>{aiAnswer}</div>
-            ) : null}
-          </div>
+        {ask && (
+          <button onClick={ask} onMouseEnter={() => setSelected(results.length)}
+            style={{ textAlign: "start", padding: "12px 18px", minHeight: 44, cursor: "pointer",
+              background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
+              font: "inherit", fontSize: 14, border: "none", borderBottom: "1px solid var(--bd)",
+              overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+            <strong>Ask AI:</strong> {q.trim()}
+          </button>
         )}
         {results.length > 0 && <div style={{ padding: 6, maxHeight: mobile ? "none" : 360, overflow: "auto", flex: mobile ? 1 : undefined }}>
           {results.map((r, i) => (

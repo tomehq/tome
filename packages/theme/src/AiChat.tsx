@@ -1,377 +1,207 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { limit, streamChat, type ChatScope, type Exchange } from "./chat-client.js";
+import { ChatAnswer } from "./ChatAnswer.js";
+import { chatStyles } from "./chat-styles.js";
 
-// ── TYPES ────────────────────────────────────────────────
-export interface AiChatProps {
-  provider: "openai" | "anthropic" | "custom";
-  model?: string;
-  apiKey?: string;
-  context?: string; // serialized doc context for RAG
+export interface AiChatProps extends ChatScope {
+  request: { question?: string } | null;
+  missingKey?: string;
+  mobile: boolean;
+  onNavigate: (href: string) => void;
+  onSearch: (question: string) => void;
+  onClose: () => void;
 }
 
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-}
-
-// ── ICONS ────────────────────────────────────────────────
-const ChatIcon = () => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-  </svg>
-);
-
-const CloseIcon = () => (
-  <svg width={18} height={18} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M18 6L6 18M6 6l12 12" />
-  </svg>
-);
-
-const SendIcon = () => (
-  <svg width={16} height={16} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
-  </svg>
-);
-
-// ── API HELPERS (shared with AI search) ─────────────────
-import {
-  buildSystemPrompt,
-  callOpenAI,
-  callAnthropic,
-  getAiApiKey,
-  getDefaultModel,
-  type AiMessage,
-} from "./ai-api.js";
-
-// ── COMPONENT ───────────────────────────────────────────
-export function AiChat({ provider, model, apiKey, context }: AiChatProps) {
-  const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const resolvedKey = apiKey || getAiApiKey();
-  const resolvedModel = model || getDefaultModel(provider);
-
-  // Scroll to bottom on new messages
+function CopyAnswer({ text }: { text: string }) {
+  const [label, setLabel] = useState("Copy answer");
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  // Focus input when panel opens
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 100);
-    }
-  }, [open]);
-
-  const sendMessage = useCallback(async () => {
-    const text = input.trim();
-    if (!text || loading) return;
-    if (!resolvedKey) return;
-
-    const userMsg: Message = { role: "user", content: text };
-    const updatedMessages = [...messages, userMsg];
-    setMessages(updatedMessages);
-    setInput("");
-    setLoading(true);
-    setError(null);
-
+    if (label === "Copy answer") return;
+    const timer = setTimeout(() => setLabel("Copy answer"), 2000);
+    return () => clearTimeout(timer);
+  }, [label]);
+  return <button type="button" aria-live="polite" onClick={async () => {
     try {
-      let response: string;
-      const sysPrompt = buildSystemPrompt(context);
-      if (provider === "openai") {
-        response = await callOpenAI(updatedMessages as AiMessage[], resolvedKey, resolvedModel, sysPrompt);
-      } else {
-        response = await callAnthropic(updatedMessages as AiMessage[], resolvedKey, resolvedModel, sysPrompt);
-      }
-      setMessages((prev) => [...prev, { role: "assistant", content: response }]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to get response");
-    } finally {
-      setLoading(false);
+      await navigator.clipboard.writeText(text);
+      setLabel("Copied");
+    } catch {
+      setLabel("Couldn’t copy");
     }
-  }, [input, loading, messages, provider, resolvedKey, resolvedModel, context]);
+  }}>{label}</button>;
+}
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
+function ChatTurn({ turn, retry, onNavigate, onSearch }: {
+  turn: Exchange;
+  retry?: () => void;
+  onNavigate: AiChatProps["onNavigate"];
+  onSearch: AiChatProps["onSearch"];
+}) {
+  const { question, answer, state, sources } = turn;
+  return <article>
+    <p className="chat-question" dir="auto">{question}</p>
+    {answer && <ChatAnswer answer={answer} sources={sources} onNavigate={onNavigate} />}
+    {state === "waiting" && <p>Looking through the docs…</p>}
+    {state === "stopped" && <p>Stopped</p>}
+    {state === "no_answer" && <>
+      <p>I couldn't find that in these docs.</p>
+      <button onClick={() => onSearch(question)}>Search docs</button>
+    </>}
+    {state === "error" && <>
+      <p>{turn.error}</p>
+      {retry && <button onClick={retry}>Try again</button>}
+    </>}
+    {answer && state !== "streaming" && <CopyAnswer text={answer} />}
+  </article>;
+}
+
+function announcement(turn?: Exchange) {
+  switch (turn?.state) {
+    case "waiting": return "Looking through the docs…";
+    case "streaming": return "Answer in progress";
+    case "stopped": return "Stopped";
+    case "no_answer": return "I couldn't find that in these docs.";
+    case "error": return turn.error;
+    case "done": return turn.answer;
+  }
+}
+
+export function AiChat(props: AiChatProps) {
+  const { mobile, request, missingKey, onClose } = props;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const active = useRef<AbortController | null>(null);
+  const [draft, setDraft] = useState("");
+  const [turns, setTurns] = useState<Exchange[]>([]);
+  const last = turns.at(-1);
+  const busy = last?.state === "waiting" || last?.state === "streaming";
+  const count = Array.from(draft).length;
+
+  useLayoutEffect(() => {
+    if (!request) return;
+    const panel = dialog.current!;
+    if (mobile) panel.showModal();
+    else panel.show();
+    input.current?.focus({ preventScroll: true });
+    const viewport = mobile && window.visualViewport;
+    function fit() {
+      if (!viewport) return;
+      panel.style.height = viewport.height + "px";
+      panel.style.top = viewport.offsetTop + "px";
+    }
+    if (viewport) {
+      fit();
+      viewport.addEventListener("resize", fit);
+      viewport.addEventListener("scroll", fit);
+    }
+    return () => {
+      panel.close();
+      if (viewport) {
+        viewport.removeEventListener("resize", fit);
+        viewport.removeEventListener("scroll", fit);
+        panel.style.height = panel.style.top = "";
       }
-    },
-    [sendMessage],
-  );
+    };
+  }, [request, mobile]);
 
-  // ── Floating button (closed state) ─────────────────────
-  if (!open) {
-    return (
-      <button
-        data-testid="ai-chat-button"
-        onClick={() => setOpen(true)}
-        aria-label="Open AI chat"
-        style={{
-          position: "fixed",
-          bottom: 24,
-          right: 24,
-          zIndex: 900,
-          width: 48,
-          height: 48,
-          borderRadius: "50%",
-          background: "var(--ac)",
-          color: "#fff",
-          border: "none",
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
-          transition: "transform 0.15s",
-        }}
-      >
-        <ChatIcon />
-      </button>
-    );
+  useLayoutEffect(() => {
+    const list = log.current;
+    if (request && list && following.current) list.scrollTop = list.scrollHeight;
+  }, [request, turns]);
+
+  useEffect(() => () => active.current?.abort(), []);
+
+  function send(value: string, retry = false) {
+    const question = value.trim();
+    if (!question || missingKey) return;
+    if (Array.from(value).length > limit || active.current) {
+      setDraft(value);
+      return;
+    }
+    const history = retry ? turns.slice(0, -1) : turns;
+    const controller = new AbortController();
+    active.current = controller;
+    following.current = true;
+    setDraft("");
+    input.current?.focus();
+    void streamChat(props, question, history.at(-1), controller.signal, turn => {
+      if (controller.signal.aborted) return;
+      setTurns([...history, turn]);
+      if (turn.state !== "waiting" && turn.state !== "streaming") active.current = null;
+    });
   }
 
-  // ── Chat panel (open state) ────────────────────────────
-  return (
-    <div
-      data-testid="ai-chat-panel"
-      style={{
-        position: "fixed",
-        bottom: 24,
-        right: 24,
-        zIndex: 900,
-        width: 380,
-        maxWidth: "calc(100vw - 48px)",
-        height: 520,
-        maxHeight: "calc(100vh - 48px)",
-        background: "var(--sf)",
-        border: "1px solid var(--bd)",
-        borderRadius: 12,
-        boxShadow: "0 16px 64px rgba(0,0,0,0.3)",
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        fontFamily: "var(--font-body)",
-      }}
-    >
-      {/* Header */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "12px 16px",
-          borderBottom: "1px solid var(--bd)",
-          flexShrink: 0,
-        }}
-      >
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: "var(--tx)",
-          }}
-        >
-          Ask AI
-        </span>
-        <button
-          data-testid="ai-chat-close"
-          onClick={() => setOpen(false)}
-          aria-label="Close AI chat"
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--txM)",
-            cursor: "pointer",
-            display: "flex",
-            padding: 4,
-          }}
-        >
-          <CloseIcon />
-        </button>
-      </div>
+  // Search supplies a one-shot question. Opening the launcher alone never sends.
+  useEffect(() => {
+    let cancelled = false;
+    if (request?.question) {
+      queueMicrotask(() => { if (!cancelled) send(request.question!); });
+    }
+    return () => { cancelled = true; };
+  }, [request]);
 
-      {/* Messages */}
-      <div
-        style={{
-          flex: 1,
-          overflow: "auto",
-          padding: "12px 16px",
-        }}
-      >
-        {!resolvedKey && (
-          <div
-            data-testid="ai-chat-no-key"
-            style={{
-              textAlign: "center",
-              color: "var(--txM)",
-              fontSize: 13,
-              padding: "24px 8px",
-              lineHeight: 1.6,
-            }}
-          >
-            <p style={{ marginBottom: 8, fontWeight: 500, color: "var(--tx)" }}>AI not configured</p>
-            <p style={{ marginBottom: 8 }}>
-              Set the environment variable named by <code style={{
-                fontFamily: "var(--font-code)",
-                fontSize: "0.88em",
-                background: "var(--cdBg)",
-                padding: "0.15em 0.4em",
-                borderRadius: 4,
-              }}>ai.apiKeyEnv</code> in <code style={{
-                fontFamily: "var(--font-code)",
-                fontSize: "0.88em",
-                background: "var(--cdBg)",
-                padding: "0.15em 0.4em",
-                borderRadius: 4,
-              }}>tome.config.js</code> and restart the local dev server. The default variable is TOME_AI_KEY.
-            </p>
-            <p style={{ fontSize: 11.5, color: "var(--txM)" }}>
-              Example: <code style={{
-                fontFamily: "var(--font-code)",
-                fontSize: "0.88em",
-                background: "var(--cdBg)",
-                padding: "0.15em 0.4em",
-                borderRadius: 4,
-              }}>TOME_AI_KEY=your-key tome dev</code>
-            </p>
-          </div>
-        )}
+  function stop() {
+    active.current?.abort();
+    active.current = null;
+    if (busy) setTurns(turns => [...turns.slice(0, -1), { ...turns.at(-1)!, state: "stopped" }]);
+    input.current?.focus();
+  }
 
-        {messages.map((msg, i) => (
-          <div
-            key={i}
-            data-testid={`ai-chat-message-${msg.role}`}
-            style={{
-              marginBottom: 12,
-              display: "flex",
-              justifyContent: msg.role === "user" ? "flex-end" : "flex-start",
-            }}
-          >
-            <div
-              style={{
-                maxWidth: "85%",
-                padding: "8px 12px",
-                borderRadius: 10,
-                fontSize: 13,
-                lineHeight: 1.55,
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                background:
-                  msg.role === "user" ? "var(--ac)" : "var(--cdBg)",
-                color: msg.role === "user" ? "#fff" : "var(--tx)",
-              }}
-            >
-              {msg.content}
-            </div>
-          </div>
-        ))}
-
-        {loading && (
-          <div
-            data-testid="ai-chat-loading"
-            style={{
-              display: "flex",
-              justifyContent: "flex-start",
-              marginBottom: 12,
-            }}
-          >
-            <div
-              style={{
-                padding: "8px 12px",
-                borderRadius: 10,
-                fontSize: 13,
-                background: "var(--cdBg)",
-                color: "var(--txM)",
-              }}
-            >
-              Thinking...
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div
-            data-testid="ai-chat-error"
-            style={{
-              padding: "8px 12px",
-              borderRadius: 8,
-              fontSize: 12,
-              background: "rgba(220,50,50,0.1)",
-              color: "#d44",
-              marginBottom: 12,
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Input */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "10px 12px",
-          borderTop: "1px solid var(--bd)",
-          flexShrink: 0,
-        }}
-      >
-        <input
-          ref={inputRef}
-          data-testid="ai-chat-input"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={resolvedKey ? "Ask a question..." : "API key required"}
-          disabled={!resolvedKey}
-          style={{
-            flex: 1,
-            background: "var(--cdBg)",
-            border: "1px solid var(--bd)",
-            borderRadius: 8,
-            padding: "8px 12px",
-            color: "var(--tx)",
-            fontSize: 13,
-            fontFamily: "var(--font-body)",
-            outline: "none",
-          }}
-        />
-        <button
-          data-testid="ai-chat-send"
-          onClick={sendMessage}
-          disabled={!resolvedKey || !input.trim() || loading}
-          aria-label="Send message"
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: 8,
-            background: resolvedKey && input.trim() ? "var(--ac)" : "var(--cdBg)",
-            color: resolvedKey && input.trim() ? "#fff" : "var(--txM)",
-            border: "none",
-            cursor: resolvedKey && input.trim() ? "pointer" : "default",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <SendIcon />
-        </button>
-      </div>
+  return <dialog ref={dialog} className="tome-chat" aria-label="Ask AI"
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onKeyDown={event => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        onClose();
+      }
+    }}>
+    <style>{chatStyles}</style>
+    <header>
+      <strong>Ask AI</strong>
+      {!!turns.length && <button onClick={() => { stop(); setTurns([]); setDraft(""); }}>New chat</button>}
+      <button onClick={onClose} aria-label="Close chat" className="chat-close">×</button>
+    </header>
+    <div className="chat-log" ref={log} tabIndex={0} aria-label="Conversation" role="region"
+      onScroll={event => {
+        const list = event.currentTarget;
+        following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+      }}>
+      {missingKey ? <div className="chat-welcome">
+        <strong>Set up chat</strong>
+        <p>Set <code>{missingKey}</code> to your provider key in the server environment, then restart <code>tome dev</code>.</p>
+      </div> : !turns.length && <div className="chat-welcome">
+        <strong>What would you like to know?</strong>
+        <p>Ask a question about these docs.</p>
+      </div>}
+      {turns.map((turn, i) => <ChatTurn key={i} turn={turn}
+        retry={turn === last ? () => send(turn.question, true) : undefined}
+        onNavigate={href => { if (mobile) onClose(); props.onNavigate(href); }}
+        onSearch={question => { onClose(); props.onSearch(question); }}
+      />)}
     </div>
-  );
+    <div role="status" className="chat-status" aria-atomic="true">{announcement(last)}</div>
+    {!missingKey && <footer>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!busy) send(draft);
+      }}>
+        <textarea ref={input} rows={2} aria-label="Ask a question" placeholder="Ask a question…"
+          dir="auto" value={draft} onChange={event => setDraft(event.target.value)}
+          aria-invalid={count > limit} aria-describedby={count >= 1800 ? "chat-limit" : undefined}
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            if (!busy && !event.repeat) send(draft);
+          }} />
+        {busy ? <button key="stop" type="button" onClick={stop}>Stop</button> :
+          <button key="send" type="submit" disabled={!draft.trim() || count > limit}>Send</button>}
+      </form>
+      {count >= 1800 && <div id="chat-limit" role="status">
+        {count > limit && "Question too long. "}{count.toLocaleString()} / 2,000
+      </div>}
+      <small>AI answers can be wrong. Check the sources.</small>
+    </footer>}
+  </dialog>;
 }
 
 export default AiChat;

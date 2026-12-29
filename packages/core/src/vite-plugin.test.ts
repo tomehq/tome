@@ -118,7 +118,7 @@ describe("AI provider key", () => {
     vi.unstubAllEnvs();
   });
 
-  it("keeps the key and build-only settings out of every production file and warns once", async () => {
+  it("keeps the key and build-only settings out of every production file", async () => {
     const site = aiSite();
     const warn = vi.spyOn(console, "warn");
     vi.stubEnv(envName, key);
@@ -135,10 +135,9 @@ describe("AI provider key", () => {
     expect(leaks).toEqual([]);
     expect(files.some(file => file.name.endsWith(".js") && file.contents.includes(searchKey))).toBe(true);
     expect(readFileSync(resolve(out, "skill.md"), "utf8")).not.toContain("Built-in AI assistant available");
-    const warnings = warn.mock.calls.map(args => args.join(" ")).filter(message => message.includes("AI chat"));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/key.*public.*AI chat and AI search.*off/i);
-    expect(warnings[0]).not.toContain(key);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(key);
+    expect(files.filter(file => file.name.endsWith(".js")).some(file =>
+      /api\.(openai|anthropic)\.com/.test(file.contents.toString()))).toBe(false);
   }, 30000);
 
   it("omits the define and stays quiet when building without a key", async () => {
@@ -159,10 +158,10 @@ describe("AI provider key", () => {
     expect(config).toMatchObject({ ai: { enabled: true }, search: { apiKey: searchKey } });
   });
 
-  it.each([key, undefined])("defines the dev key even when empty (%s)", async value => {
+  it.each([key, undefined])("never defines the dev key (%s)", async value => {
     vi.stubEnv(envName, value);
     const config = await resolveConfig(aiSite(), "serve");
-    expect(config.define?.__TOME_AI_API_KEY__).toBe(JSON.stringify(value ?? ""));
+    expect(config.define).not.toHaveProperty("__TOME_AI_API_KEY__");
   });
 });
 
@@ -265,21 +264,6 @@ describe("vite-plugin load", () => {
     expect(result).not.toContain("api-reference");
   });
 
-  it("doc-context excludes api-reference route", async () => {
-    const plugin = await createPlugin(
-      {
-        "pages/index.md": "---\ntitle: Home\n---\n# Home\nSome content here.",
-        "openapi.json": OPENAPI_JSON,
-      },
-      `export default { name: "Test", api: { spec: "./openapi.json" } };`,
-    );
-    const load = plugin.load as Function;
-    const result = await load("\0virtual:tome/doc-context");
-    expect(result).toBeDefined();
-    expect(result).not.toContain("__api-reference__");
-    expect(result).toContain("Home");
-  });
-
   it("page loader includes api-reference route when api configured", async () => {
     const plugin = await createPlugin(
       {
@@ -376,9 +360,7 @@ describe("vite-plugin generateBundle", () => {
     const [search] = JSON.parse(file("search.json")).pages;
     expect(search.headings).toEqual(page.headings);
     expect(search.wordCount).toBeGreaterThan(5);
-    const context = await (plugin.load as Function)("\0virtual:tome/doc-context");
-    expect(context).toContain(JSON.stringify(page.content));
-    for (const output of [context, shell, file("llms-full.txt"), file("mcp.json"), file("search.json")]) {
+    for (const output of [shell, file("llms-full.txt"), file("mcp.json"), file("search.json")]) {
       expect(output).not.toMatch(/private|Hidden|Draft|<Callout|import Secret/);
     }
     expect(emittedFiles.map(f => f.fileName)).not.toContain("hidden/index.html");
@@ -426,7 +408,6 @@ describe("vite-plugin generateBundle", () => {
       'export default { name: "Test", mcp: { enabled: false } };');
     const { ctx } = makeMockContext();
     await expect((plugin.generateBundle as Function).call(ctx, {}, {})).rejects.toThrow("broken.mdx");
-    await expect((plugin.load as Function)("\0virtual:tome/doc-context")).rejects.toThrow("broken.mdx");
   });
 
   it("does not crash when api-reference route exists (was ENOENT bug)", async () => {

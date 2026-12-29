@@ -254,13 +254,6 @@ describe("recma-sandbox", () => {
       expect(result.error).toContain("WebSocket");
     });
 
-    it("blocks __TOME_AI_API_KEY__ access", () => {
-      const tree = programWith(exprStmt(id("__TOME_AI_API_KEY__")));
-      const result = runPlugin(tree);
-      expect(result.passed).toBe(false);
-      expect(result.error).toContain("__TOME_AI_API_KEY__");
-    });
-
     it("blocks computed member on blocked object (window['location'])", () => {
       const tree = programWith(exprStmt({
         type: "MemberExpression",

@@ -790,10 +790,13 @@ describe("Shell changelog rendering", () => {
 // ── AI Chat (TOM-32) ─────────────────────────────────────
 
 describe("Shell AI chat integration", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 
-  it("hides AI chat on a built site with AI enabled and no key", () => {
-    renderShell({ config: { ...baseConfig, ai: { enabled: true } } });
+  it("hides AI chat on a static site even with AI enabled", async () => {
+    const fetch = vi.fn(async () => new Response("<html></html>"));
+    vi.stubGlobal("fetch", fetch);
+    await act(async () => { renderShell({ config: { ...baseConfig, ai: { enabled: true } } }); });
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
   });
 
@@ -809,12 +812,12 @@ describe("Shell AI chat integration", () => {
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
   });
 
-  it("renders AI chat floating button in dev when ai.enabled is true without a key", () => {
-    vi.stubGlobal("__TOME_AI_API_KEY__", "");
+  it("renders AI chat floating button in dev when ai.enabled is true without a key", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ available: false, missingKey: "TOME_AI_KEY" }));
     renderShell({
       config: { ...baseConfig, ai: { enabled: true, provider: "openai" } },
     });
-    expect(screen.getByTestId("ai-chat-button")).toBeInTheDocument();
+    expect(await screen.findByTestId("ai-chat-button")).toBeInTheDocument();
   });
 });
 

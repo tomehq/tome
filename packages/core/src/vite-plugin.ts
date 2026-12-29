@@ -20,6 +20,7 @@ import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
 import { buildChatIndex, collectPassages } from "./chat-index.js";
+import { serveChat } from "./chat-dev.js";
 import { extractMdxText } from "./mdx-text.js";
 
 function escapeHtml(text: string) {
@@ -45,7 +46,6 @@ const VIRTUAL_PAGE_PREFIX = "virtual:tome/page/";
 const VIRTUAL_PAGE_LOADER = "virtual:tome/page-loader";
 const VIRTUAL_API = "virtual:tome/api";
 const VIRTUAL_ANALYTICS = "virtual:tome/analytics";
-const VIRTUAL_DOC_CONTEXT = "virtual:tome/doc-context";
 const VIRTUAL_OVERRIDES = "virtual:tome/overrides";
 
 const RESOLVED_CONFIG = "\0" + VIRTUAL_CONFIG;
@@ -54,7 +54,6 @@ const RESOLVED_PAGE_PREFIX = "\0" + VIRTUAL_PAGE_PREFIX;
 const RESOLVED_PAGE_LOADER = "\0" + VIRTUAL_PAGE_LOADER;
 const RESOLVED_API = "\0" + VIRTUAL_API;
 const RESOLVED_ANALYTICS = "\0" + VIRTUAL_ANALYTICS;
-const RESOLVED_DOC_CONTEXT = "\0" + VIRTUAL_DOC_CONTEXT;
 const RESOLVED_OVERRIDES = "\0" + VIRTUAL_OVERRIDES;
 
 function websiteSchema(config: TomeConfig, siteUrl: string) {
@@ -154,6 +153,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
   // Cache processed pages (HTML only — MDX pages are loaded directly by Vite)
   const pageCache = new Map<string, ProcessedPage>();
+  let devIndex: ReturnType<typeof loadDevIndex> | undefined;
   const passages = new Map<string, ReturnType<typeof collectPassages>>();
   // TOM-54: Cache git last-updated dates per page
   const gitDates = new Map<string, string>();
@@ -310,6 +310,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     navigation = buildNavigation(siteRoutes(), config);
     pageCache.clear();
     passages.clear();
+    devIndex = undefined;
     if (linkCheck) {
       linkCheck.pages.clear();
       linkCheck.draftIds.clear();
@@ -377,7 +378,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
     // MDX also passes through here for raw downloads. Its JSX is rendered by Rollup.
-    const indexChat = config.ai?.enabled && !isDevMode;
+    const indexChat = config.ai?.enabled;
     const collect = (linkCheck || indexChat) && !route.isMdx
       ? (tree: Root, offset: number) => {
           if (indexChat) passages.set(route.absolutePath, collectPassages(tree));
@@ -437,12 +438,34 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     };
   }
 
+  async function visiblePages() {
+    return Promise.all(routes
+      .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
+      .map(async route => {
+        if (route.isMdx) {
+          const page = readMdxText(route, config.ai?.enabled
+            ? tree => passages.set(route.absolutePath, collectPassages(tree))
+            : undefined);
+          return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
+        }
+        const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
+        const markdown = processed?.raw ?? "";
+        const headings = processed?.headings.map(h => h.text) ?? [];
+        return { ...route, page: { markdown, text: markdown.trim(), headings } };
+      }));
+  }
+
+  async function loadDevIndex() {
+    const pages = await visiblePages();
+    return buildChatIndex(config, getSiteAddress(config).basePath, pages.filter(r => r.page.markdown), passages);
+  }
+
   // ── CORE PLUGIN ────────────────────────────────────────
   const corePlugin: Plugin = {
     name: "vite-plugin-tome",
     enforce: "pre",
 
-    async config(_config, { command }) {
+    async config() {
       const cfg = await loadConfig(root);
       const result: Record<string, unknown> = {};
 
@@ -462,16 +485,9 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         "__TOME_VERSION__": JSON.stringify(tomeVersion),
       };
 
-      if (cfg.ai?.enabled) {
-        const key = process.env[cfg.ai.apiKeyEnv] ?? "";
-        if (command === "serve") {
-          // An empty dev key lets the theme show local setup instructions.
-          defines["__TOME_AI_API_KEY__"] = JSON.stringify(key);
-        } else if (key) {
-          console.warn("[tome] Tome omitted the AI provider key because the build output is public. AI chat and AI search are off in the built site.");
-        }
+      if (cfg.ai?.enabled && cfg.ai.provider === "custom") {
+        console.warn('[tome] AI provider "custom" is unsupported. Choose "anthropic" or "openai" to use chat.');
       }
-
       result.define = defines;
 
       return result;
@@ -480,6 +496,8 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     async configResolved(resolvedConfig: any) {
       isDevMode = resolvedConfig?.command === "serve";
       await loadAll();
+      // Vite otherwise exposes variables prefixed with VITE_ to browser modules.
+      if (config.ai && resolvedConfig?.env) delete resolvedConfig.env[config.ai.apiKeyEnv];
       options.onSiteResolved?.(config, siteRoutes());
     },
 
@@ -517,11 +535,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       if (!config?.sandbox?.enabled) return result;
       // Build connect-src dynamically: always allow self + mermaid/KaTeX CDN
       const connectSrc = ["'self'", "https://cdn.jsdelivr.net"];
-      // If AI chat is enabled, allow the provider's API endpoint
-      if (config.ai?.enabled) {
-        if (config.ai.provider === "openai") connectSrc.push("https://api.openai.com");
-        else if (config.ai.provider === "anthropic") connectSrc.push("https://api.anthropic.com");
-      }
       const csp = [
         `default-src 'self'`,
         `script-src 'self' 'unsafe-inline'`,
@@ -542,6 +555,9 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         if (!req.url || !config) return next();
         const urlPath = req.url.split("?")[0];
 
+        if (config.ai?.enabled && urlPath === getSiteAddress(config).basePath + "/_tome/chat") {
+          return serveChat(req, res, config, () => devIndex ??= loadDevIndex());
+        }
         // Check for .md suffix
         const isMdRequest = urlPath.endsWith(".md");
         // Check Accept header for text/markdown or text/plain
@@ -609,7 +625,9 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
           // Invalidate cache for changed page
           const rel = file.slice(pagesDir.length + 1);
           const id = rel.replace(/\.(md|mdx)$/, "").replace(/\/?index$/, "") || "index";
-          pageCache.delete(id);
+          for (const route of routes) {
+            if (route.absolutePath === file) pageCache.delete(route.id);
+          }
 
           // Reload routes in case frontmatter changed
           const i18nCfg: I18nConfig | undefined = config.i18n && config.i18n.locales.length > 1
@@ -617,6 +635,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
             : undefined;
           routes = await discoverPages(pagesDir, config.versioning ?? undefined, i18nCfg);
           navigation = buildNavigation(routes, config);
+          devIndex = undefined;
 
           // Trigger HMR
           const mod = srv.moduleGraph.getModuleById(RESOLVED_ROUTES);
@@ -656,7 +675,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       if (id === VIRTUAL_PAGE_LOADER) return RESOLVED_PAGE_LOADER;
       if (id === VIRTUAL_API) return RESOLVED_API;
       if (id === VIRTUAL_ANALYTICS) return RESOLVED_ANALYTICS;
-      if (id === VIRTUAL_DOC_CONTEXT) return RESOLVED_DOC_CONTEXT;
       if (id === VIRTUAL_OVERRIDES) return RESOLVED_OVERRIDES;
       if (id.startsWith(VIRTUAL_PAGE_PREFIX)) return "\0" + id;
       return null;
@@ -731,29 +749,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
             return loader();
           }
         `;
-      }
-
-      // Doc context for AI RAG — exports full page content for the AI chat widget
-      if (id === RESOLVED_DOC_CONTEXT) {
-        const docs: { id: string; title: string; content: string }[] = [];
-        let totalChars = 0;
-        const MAX_CHARS = 50000;
-
-        for (const route of routes) {
-          if (route.frontmatter.hidden || route.frontmatter.draft || route.filePath === "__api-reference__") continue;
-          if (totalChars >= MAX_CHARS) break;
-          const mdx = route.isMdx ? readMdxText(route) : null;
-          const content = mdx?.markdown ?? matter(readFileSync(route.absolutePath, "utf-8")).content;
-          const trimmed = content.slice(0, MAX_CHARS - totalChars);
-          docs.push({
-            id: route.id,
-            title: mdx?.title || route.frontmatter.title || route.id,
-            content: trimmed,
-          });
-          totalChars += trimmed.length;
-        }
-
-        return `export default ${JSON.stringify(docs)};`;
       }
 
       // Serve component overrides as virtual module
@@ -842,20 +837,7 @@ export default { ${exportNames.join(", ")} };
 
       const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
-      const visibleRoutes = await Promise.all(routes
-        .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
-        .map(async route => {
-          if (route.isMdx) {
-            const page = readMdxText(route, config.ai?.enabled
-              ? tree => passages.set(route.absolutePath, collectPassages(tree))
-              : undefined);
-            return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
-          }
-          const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
-          const markdown = processed?.raw ?? "";
-          const headings = processed?.headings.map(h => h.text) ?? [];
-          return { ...route, page: { markdown, text: markdown.trim(), headings } };
-        }));
+      const visibleRoutes = await visiblePages();
 
       // Generate MCP manifest at build time (TOM-33)
       if (config.mcp?.enabled !== false) {

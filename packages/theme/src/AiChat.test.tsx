@@ -1,310 +1,183 @@
 import React from "react";
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
-import { AiChat } from "./AiChat.js";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ChatLauncher, useChat } from "./ChatLauncher.js";
 
-// ── jsdom matchMedia mock ─────────────────────────────────
-beforeAll(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
-});
-
-// ── Shared helpers ───────────────────────────────────────
-const defaultProps = {
-  provider: "openai" as const,
-  model: "gpt-6-luna",
-};
-
-function renderChat(overrides: Partial<React.ComponentProps<typeof AiChat>> = {}) {
-  return render(<AiChat {...defaultProps} {...overrides} />);
+const navigate = vi.fn();
+function Site({ enabled = true, mobile = false, version = "v2" }) {
+  const chat = useChat(enabled, "/docs/");
+  return chat.available ? <ChatLauncher chat={chat} mobile={mobile} version={version}
+    locale="ja" onSearch={vi.fn()} onNavigate={navigate} /> : null;
 }
 
-// ── Rendering ────────────────────────────────────────────
-
-describe("AiChat rendering", () => {
-  it("renders floating button when closed", () => {
-    renderChat();
-    expect(screen.getByTestId("ai-chat-button")).toBeInTheDocument();
-    expect(screen.queryByTestId("ai-chat-panel")).not.toBeInTheDocument();
+const fetchChat = vi.fn<typeof fetch>();
+let output: ReadableStreamDefaultController<Uint8Array>;
+beforeEach(() => {
+  sessionStorage.clear();
+  fetchChat.mockReset().mockImplementation(async (_, init) => {
+    if (!init?.method) return Response.json({ available: true });
+    return new Response(new ReadableStream({ start(controller) { output = controller; } }));
   });
+  vi.stubGlobal("fetch", fetchChat);
+  navigate.mockClear();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
-  it("opens chat panel on button click", () => {
-    renderChat();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.getByTestId("ai-chat-panel")).toBeInTheDocument();
-    expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
+const button = (name: string) => screen.getByRole("button", { name });
+const input = () => screen.getByRole("textbox", { name: "Ask a question" });
+const type = (value: string) => fireEvent.change(input(), { target: { value } });
+async function open(mobile = false) {
+  const view = render(<Site mobile={mobile} />);
+  fireEvent.click(await screen.findByTestId("ai-chat-button"));
+  await screen.findByRole("dialog", { name: "Ask AI" });
+  return view;
+}
+function ask(text = "Configure?") {
+  type(text);
+  fireEvent.keyDown(input(), { key: "Enter" });
+}
+async function events(...items: unknown[]) {
+  await act(async () => {
+    const bytes = new TextEncoder().encode(items.map(item => JSON.stringify(item) + "\n").join(""));
+    for (let i = 0; i < bytes.length; i += 3) output.enqueue(bytes.slice(i, i + 3));
   });
+}
+const text = (text: string) => ({ type: "text", text });
+const done = { type: "done" };
+const sources = { type: "sources", sources: [
+  { number: 1, title: "Home", heading: "Start", url: "/docs/#start" },
+  { number: 2, title: "Config", heading: "Install", url: "/docs/config#install" },
+  { number: 3, title: "Secret", heading: "", url: "javascript:alert(1)" },
+  { number: 4, title: "Unused", heading: "", url: "/docs/unused" },
+] };
 
-  it("shows input field when open", () => {
-    renderChat();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.getByTestId("ai-chat-input")).toBeInTheDocument();
-  });
+it.each([
+  new Response("", { status: 404 }), new Response("<html>fallback</html>", { headers: { "Content-Type": "text/html" } }),
+  Response.json({ available: false }), Response.json({ available: "true" }),
+  Response.json({ available: false, missingKey: "PRIVATE" }),
+])("hides chat when production returns %s", async response => {
+  vi.stubEnv("DEV", false);
+  fetchChat.mockResolvedValueOnce(response);
+  await act(async () => { render(<Site />); });
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button")).toBeNull();
+});
 
-  it("closes panel on close button click", () => {
-    renderChat();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.getByTestId("ai-chat-panel")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("ai-chat-close"));
-    expect(screen.queryByTestId("ai-chat-panel")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ai-chat-button")).toBeInTheDocument();
-  });
+it("checks only enabled sites and caches availability across mounts", async () => {
+  const view = render(<Site enabled={false} />);
+  expect(fetchChat).not.toHaveBeenCalled();
+  view.rerender(<Site />);
+  await screen.findByTestId("ai-chat-button");
+  view.unmount();
+  await open();
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  expect(fetchChat.mock.calls[0][0]).toBe("/docs/_tome/chat");
+});
 
-  it("shows 'Ask AI' branding in the header", () => {
-    renderChat();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.getByText("Ask AI")).toBeInTheDocument();
+it("explains missing dev keys without offering submission", async () => {
+  fetchChat.mockResolvedValueOnce(Response.json({ available: false, missingKey: "MY_KEY" }));
+  await open();
+  expect(screen.getByText("MY_KEY")).toBeVisible();
+  expect(screen.getByText("tome dev")).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("moves and restores focus, closes by Escape or button, and guards composition and empty input", async () => {
+  await open();
+  expect(input()).toHaveFocus();
+  expect(screen.getByText(/Ask a question about/)).toBeVisible();
+  expect(button("Send")).toBeDisabled();
+  ask("   ");
+  type("日本語");
+  fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input(), { key: "Enter", keyCode: 229 });
+  fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(input(), { key: "Escape" });
+  expect(button("Ask AI")).toHaveFocus();
+  fireEvent.click(button("Ask AI"));
+  expect(input()).toHaveValue("日本語");
+  fireEvent.click(button("Close chat"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("counts code points near the limit and blocks overlong messages", async () => {
+  await open();
+  type("short");
+  expect(screen.queryByText(/2,000/)).toBeNull();
+  ask("😀".repeat(2001));
+  expect(screen.getByText(/Question too long/)).toBeVisible();
+  expect(button("Send")).toBeDisabled();
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  type("😀".repeat(2000));
+  fireEvent.click(button("Send"));
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+});
+
+it("renders only safe formatting, joins split citations, lists cited sources in order and preserves history", async () => {
+  const view = await open(true);
+  ask();
+  expect(input()).toHaveValue("");
+  expect(screen.getByText("Configure?")).toBeVisible();
+  expect(screen.getByText(/Looking through/, { selector: "p" })).toBeVisible();
+  await events(sources, text("**日本語** ["));
+  expect(screen.getByText("日本語").tagName).toBe("STRONG");
+  await events(text("2] [8] [1] [2] [3] <img src=x> [evil](https://evil.test)\n- `[4]`\n\n```js\nalert(1)"));
+  expect(screen.getByText("alert(1)").closest("pre")).toBeTruthy();
+  await events(text("\n```"), done);
+  const article = screen.getByRole("article");
+  expect(article.querySelector("img")).toBeNull();
+  expect(article).toHaveTextContent("[8]");
+  expect(article).toHaveTextContent("<img src=x> [evil](https://evil.test)");
+  expect(within(article).getAllByRole("link").map(a => a.textContent)).toEqual([
+    "[2]", "[1]", "[2]", "[2] Config › Install", "[1] Home › Start",
+  ]);
+  fireEvent.click(within(article).getAllByText("[2]")[0]);
+  expect(navigate).toHaveBeenCalledWith("/docs/config#install");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(<Site version="v3" />);
+  fireEvent.click(button("Ask AI"));
+  expect(screen.getByText("Configure?")).toBeVisible();
+  ask("Next?");
+  await events(text("Latest"), done);
+  ask("More?");
+  expect(JSON.parse(String(fetchChat.mock.calls.at(-1)![1]!.body))).toEqual({
+    messages: [{ role: "user", content: "Next?" }, { role: "assistant", content: "Latest" }, { role: "user", content: "More?" }],
+    version: "v3", locale: "ja", page: location.pathname,
   });
 });
 
-// ── API Key ──────────────────────────────────────────────
-
-describe("AiChat API key handling", () => {
-  it("shows 'AI not configured' message when no key provided", () => {
-    renderChat({ apiKey: undefined });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.getByTestId("ai-chat-no-key")).toBeInTheDocument();
-    expect(screen.getByText("AI not configured")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-chat-no-key")).toHaveTextContent("tome dev");
-    expect(screen.getByTestId("ai-chat-no-key")).not.toHaveTextContent("tome build");
-  });
-
-  it("does not show 'Set API key' message when key is provided", () => {
-    renderChat({ apiKey: "test-key-123" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.queryByTestId("ai-chat-no-key")).not.toBeInTheDocument();
-  });
-
-  it("reads API key from window.__TOME_AI_API_KEY__ when prop is not set", () => {
-    (window as any).__TOME_AI_API_KEY__ = "window-key-456";
-    renderChat({ apiKey: undefined });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    expect(screen.queryByTestId("ai-chat-no-key")).not.toBeInTheDocument();
-    delete (window as any).__TOME_AI_API_KEY__;
-  });
-
-  it("disables input when no API key is available", () => {
-    renderChat({ apiKey: undefined });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    const input = screen.getByTestId("ai-chat-input") as HTMLInputElement;
-    expect(input.disabled).toBe(true);
-  });
+it("keeps a stopped answer, copies it, and starts over", async () => {
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await open();
+  ask();
+  await events(text("Partial"));
+  fireEvent.click(button("Stop"));
+  expect(fetchChat.mock.calls[1][1]!.signal!.aborted).toBe(true);
+  expect(screen.getByText("Stopped", { selector: "p" })).toBeVisible();
+  expect(screen.getByText("Partial")).toBeVisible();
+  fireEvent.click(button("Copy answer"));
+  await screen.findByText("Copied");
+  expect(writeText).toHaveBeenCalledWith("Partial");
+  fireEvent.click(button("New chat"));
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(input()).toHaveFocus();
 });
 
-// ── User input ───────────────────────────────────────────
-
-describe("AiChat user messages", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        choices: [{ message: { content: "AI response here" } }],
-      }),
-    }) as any;
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
-  it("renders user message when user submits text", async () => {
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Hello AI" } });
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-
-    expect(screen.getByText("Hello AI")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-chat-message-user")).toBeInTheDocument();
-  });
-
-  it("shows loading indicator while waiting for response", async () => {
-    // Use a promise that we can control to keep loading state active
-    let resolveResponse!: (value: any) => void;
-    global.fetch = vi.fn().mockReturnValue(
-      new Promise((resolve) => { resolveResponse = resolve; }),
-    ) as any;
-
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Hello AI" } });
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-
-    expect(screen.getByTestId("ai-chat-loading")).toBeInTheDocument();
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
-
-    // Clean up
-    await act(async () => {
-      resolveResponse({
-        ok: true,
-        json: () => Promise.resolve({ choices: [{ message: { content: "Done" } }] }),
-      });
-    });
-  });
-
-  it("renders assistant response after API call", async () => {
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Hello AI" } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("ai-chat-send"));
-    });
-
-    // Wait for the response to render
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    expect(screen.getByText("AI response here")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-chat-message-assistant")).toBeInTheDocument();
-  });
-
-  it("submits on Enter key press", async () => {
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Question" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-
-    expect(screen.getByText("Question")).toBeInTheDocument();
-  });
-
-  it("clears input after submission", async () => {
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "Hello" } });
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-
-    expect(input.value).toBe("");
-  });
-
-  it("does not submit empty messages", () => {
-    renderChat({ apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-    expect(screen.queryByTestId("ai-chat-message-user")).not.toBeInTheDocument();
-  });
-
-  it("shows error when API call fails", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 401,
-      text: () => Promise.resolve("Unauthorized"),
-    }) as any;
-
-    renderChat({ apiKey: "bad-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Test" } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("ai-chat-send"));
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    expect(screen.getByTestId("ai-chat-error")).toBeInTheDocument();
-  });
-});
-
-// ── Provider handling ────────────────────────────────────
-
-describe("AiChat provider handling", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
-  it("calls OpenAI API for openai provider", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        choices: [{ message: { content: "OpenAI response" } }],
-      }),
-    }) as any;
-
-    renderChat({ provider: "openai", apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Hello" } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("ai-chat-send"));
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    expect(global.fetch).toHaveBeenCalledWith(
-      "https://api.openai.com/v1/chat/completions",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({
-          "Authorization": "Bearer test-key",
-        }),
-      }),
-    );
-  });
-
-  it("calls Anthropic API for anthropic provider", async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        content: [{ type: "text", text: "Anthropic response" }],
-      }),
-    }) as any;
-
-    renderChat({ provider: "anthropic", apiKey: "test-key" });
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-
-    const input = screen.getByTestId("ai-chat-input");
-    fireEvent.change(input, { target: { value: "Hello" } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("ai-chat-send"));
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    expect(global.fetch).toHaveBeenCalledWith(
-      "https://api.anthropic.com/v1/messages",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({
-          "x-api-key": "test-key",
-          "anthropic-version": "2023-06-01",
-        }),
-      }),
-    );
-  });
+it("retries the failed turn and reports a truncated stream", async () => {
+  await open();
+  ask();
+  await events({ type: "error", message: "Busy" });
+  fireEvent.click(button("Try again"));
+  expect(fetchChat.mock.calls[1][1]?.body).toEqual(fetchChat.mock.calls[2][1]?.body);
+  output.close();
+  await screen.findByText("Try again");
+  fireEvent.click(button("Try again"));
+  await events(text("OK"), done);
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+  expect(screen.getByText("OK", { selector: "p" })).toBeVisible();
 });

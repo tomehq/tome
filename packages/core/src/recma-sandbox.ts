@@ -29,8 +29,6 @@ const BLOCKED_GLOBALS = new Set([
   "setTimeout", "setInterval",
   // Worker spawning
   "Worker", "SharedWorker",
-  // Tome-specific secret
-  "__TOME_AI_API_KEY__",
 ]);
 
 /** Identifiers that @mdx-js/mdx generates internally — always allowed */

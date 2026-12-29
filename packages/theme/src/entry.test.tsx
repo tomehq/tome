@@ -72,10 +72,6 @@ vi.mock("virtual:tome/page-loader", () => ({
   }),
 }));
 
-vi.mock("virtual:tome/doc-context", () => ({
-  default: "Test doc context",
-}));
-
 vi.mock("virtual:tome/overrides", () => ({
   default: { Footer: () => <div>Custom Footer</div> },
 }));
@@ -220,12 +216,7 @@ describe("entry.tsx — Shell prop wiring", () => {
     expect(typeof capturedShellProps.ApiReferenceComponent).toBe("function");
   });
 
-  // ── DOC CONTEXT & OVERRIDES ────────────────────────────
-
-  it("passes docContext from virtual:tome/doc-context", async () => {
-    await renderApp();
-    expect(capturedShellProps.docContext).toBe("Test doc context");
-  });
+  // ── OVERRIDES ────────────────────────────
 
   it("passes overrides from virtual:tome/overrides", async () => {
     await renderApp();

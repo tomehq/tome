@@ -1,12 +1,12 @@
 import { chatSectionSize, defaultChatBudget, searchChatIndex, type ChatIndex, type ChatSection } from "./chat.js";
-import { ProviderBusy, streamAnswer } from "./chat-provider.js";
+import { defaultChatModel, ProviderBusy, streamAnswer } from "./chat-provider.js";
 import { readBytes } from "./chat-stream.js";
 
 export interface ChatHandlerOptions {
   loadIndex: (signal: AbortSignal) => ChatIndex | Promise<ChatIndex>;
   provider: "anthropic" | "openai";
   apiKey: string;
-  model: string;
+  model?: string;
   siteName: string;
 }
 
@@ -110,7 +110,7 @@ function searchConversation(index: ChatIndex, { messages, page, version, locale 
 }
 
 async function answer(
-  options: ChatHandlerOptions, input: ChatInput, signal: AbortSignal, send: Send,
+  options: Required<ChatHandlerOptions>, input: ChatInput, signal: AbortSignal, send: Send,
 ) {
   let index: ChatIndex;
   try {
@@ -154,7 +154,8 @@ async function answer(
 const headers = { "Cache-Control": "no-store" };
 
 /** Create a server-only handler. Each NDJSON stream ends with done, no_answer or error. */
-export function createChatHandler(options: ChatHandlerOptions) {
+export function createChatHandler(settings: ChatHandlerOptions) {
+  const options = { ...settings, model: settings.model ?? defaultChatModel[settings.provider] };
   if (!options.model?.trim() || !options.apiKey?.trim() || !options.siteName?.trim()
     || !["anthropic", "openai"].includes(options.provider) || typeof options.loadIndex !== "function") {
     throw new Error("Invalid chat handler options");

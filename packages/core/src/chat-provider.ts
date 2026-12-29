@@ -1,8 +1,13 @@
 import type { ChatHandlerOptions } from "./chat-handler.js";
 import { readBytes } from "./chat-stream.js";
 
+export const defaultChatModel = {
+  anthropic: "claude-sonnet-5-6",
+  openai: "gpt-6-luna",
+};
+
 function requestAnswer(
-  { provider, apiKey, model }: ChatHandlerOptions,
+  { provider, apiKey, model }: Required<ChatHandlerOptions>,
   system: string,
   content: string,
   signal: AbortSignal,
@@ -14,7 +19,7 @@ function requestAnswer(
     headers.set("x-api-key", apiKey);
     headers.set("anthropic-version", "2023-06-01");
     // Sonnet 5.6 always thinks. Its output budget includes those tokens.
-    const sonnet = model.startsWith("claude-sonnet-5-6");
+    const sonnet = model.startsWith(defaultChatModel.anthropic);
     const haiku = model.startsWith("claude-haiku-5-5");
     return fetch("https://api.anthropic.com/v1/messages", {
       ...init,
@@ -33,7 +38,7 @@ function requestAnswer(
     body: JSON.stringify({
       model, stream: true, messages: [{ role: "system", content: system }, user],
       max_completion_tokens: 1024,
-      reasoning_effort: model.startsWith("gpt-6-luna") ? "none" : undefined,
+      reasoning_effort: model.startsWith(defaultChatModel.openai) ? "none" : undefined,
     }),
   });
 }
@@ -61,7 +66,7 @@ async function* eventData(response: Response, signal: AbortSignal) {
 export class ProviderBusy extends Error {}
 
 export async function* streamAnswer(
-  options: ChatHandlerOptions, system: string, content: string, signal: AbortSignal,
+  options: Required<ChatHandlerOptions>, system: string, content: string, signal: AbortSignal,
 ): AsyncGenerator<string> {
   let response: Response | undefined;
   try {
