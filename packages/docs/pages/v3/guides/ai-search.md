@@ -71,8 +71,7 @@ Otherwise, the server sends the provider your site name, the question, up to fiv
 You need a server or a host that runs functions. GitHub Pages and other static-only hosts can serve keyword search, but they can’t run chat.
 
 1. Use the [configuration above](#try-chat-locally). Set `ai.enabled` to `true`, choose `ai.provider` and optionally set `ai.model`. Keep the key out of your config, source files and browser environment variables.
-2. If your project doesn’t list `@tomehq/core` in `dependencies`, run `npm install @tomehq/core`. Use matching versions of core, the CLI and the theme.
-3. From your project root, run **one** of these commands. Follow the instructions for your host below.
+2. From your project root, run **one** of these commands.
 
 ```sh
 npx tome chat:setup vercel
@@ -80,6 +79,8 @@ npx tome chat:setup netlify
 npx tome chat:setup cloudflare
 npx tome chat:setup node
 ```
+
+If setup prints an install command, run it to add `@tomehq/core` at the CLI’s version. Keep the CLI, core and theme versions in sync. For Node and Docker, include core in `dependencies` so production installs keep it.
 
 Setup stops if a target file exists. To merge with an existing host config, back it up and move it aside, run setup, then copy your settings back. `--force` replaces the files in full. Run setup again if you change `basePath` or `ai.apiKeyEnv`. Changes to the provider or model only need a rebuild and redeploy.
 
@@ -104,7 +105,7 @@ Netlify limits [streaming functions](https://docs.netlify.com/build/functions/ap
 
 ### Cloudflare Workers
 
-1. Check the Worker name in `wrangler.jsonc`. Choose a new name to avoid updating another Worker. The generated [rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) allows about 10 provider calls per minute per IP at each Cloudflare location. Choose an unused numeric `namespace_id` if another Worker uses `1001`. Adjust `simple.limit` to change the rate.
+1. Check the Worker name in `wrangler.jsonc`. Choose a new name to avoid updating another Worker. The generated [rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) allows about 10 questions per minute per IP at each Cloudflare location. Choose an unused numeric `namespace_id` if another Worker uses `1001`. Adjust `simple.limit` to change the rate.
 2. Run `npx wrangler deploy` from the project root. Wrangler builds the site and publishes the Worker and static assets together.
 3. Run `npx wrangler secret put TOME_AI_KEY` and paste the key at the prompt. Chat stays hidden until you add the secret.
 
@@ -114,7 +115,7 @@ Keep the generated compatibility date and flags for disconnect handling and prov
 
 Run `npx tome build`, set `TOME_AI_KEY` in the server environment and start `node tome-server.mjs` from the project root. The server listens on `PORT` (default 3000). In Docker, include `out/`, `tome-server.mjs` and your production dependencies. Pass the secret at runtime. For example, with the key already exported in your shell, run `docker run -p 3000:3000 -e TOME_AI_KEY my-docs`.
 
-The server allows 10 provider calls per minute per socket IP per process. To change this, set `perMinute` in the generated file’s `createTomeServer` options. Restart the process after each build.
+The server allows 10 questions per minute per socket IP per process. To change this, set `perMinute` in the generated file’s `createTomeServer` options. Restart the process after each build.
 
 Behind an HTTPS proxy, set `TOME_ORIGIN` to your public origin, such as `https://docs.example.com`. Disable response buffering and forward client disconnects. The server ignores `X-Forwarded-For`, so readers behind the same proxy share a limit. Set an IP limit at the proxy before increasing the server limit. Use a shared limit if you run multiple replicas.
 
@@ -123,6 +124,10 @@ Behind an HTTPS proxy, set `TOME_ORIGIN` to your public origin, such as `https:/
 With `basePath: "/docs/"`, open `/docs/_tome/chat`. Without a base path, open `/_tome/chat`. Look for `{"available":true}`, then ask about a page to check the key and model. The browser remembers a definite answer for three minutes or until you reload the site. After that, or if the check fails, it checks again on the next page. If you get HTML, check redirects and SPA fallbacks. Keep the exact chat route ahead of catch-all rules. Deploy the project with its generated files. Uploading only `out/` won’t install the handler.
 
 The serverless build commands put the site under its base path inside `out/`. Use a clean build directory. Node mounts `out/` at the base path itself. Each build publishes `_tome/chat-config.json` with the site name, provider and model, and `_tome/chat-index.json` with public sections. The index excludes hidden pages and drafts.
+
+Node and Cloudflare count every chat POST, including questions with no matching section. Availability checks are free. When the limit applies, readers can retry after the wait time in the `Retry-After` header.
+
+Node and Cloudflare serve `index.html` for page addresses without a file so the browser can open hidden pages and API references. If the build includes `404.html`, they serve it with HTTP 404 for unknown pages instead. With a base path, the generated Vercel and Netlify build commands also copy that file to the publish root.
 
 Vercel and Netlify bundle both files with the function. Count them toward [Vercel’s 250 MB uncompressed limit](https://vercel.com/docs/functions/limits) and the underlying [Lambda package limits](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) on Netlify (250 MB uncompressed). Larger packages can slow startup. Each fresh instance reads the small settings file first, then parses and caches the index on the first valid question.
 

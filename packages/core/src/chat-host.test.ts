@@ -1,7 +1,11 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createChatWorker } from "./chat-host.js";
 
-it("loads only the settings for availability and checks the Worker binding before each paid request", async () => {
+const provider = vi.fn().mockRejectedValue(new Error("unexpected provider call"));
+beforeEach(() => { vi.stubGlobal("fetch", provider.mockClear()); });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("checks the Worker limit before processing POSTs and fails closed on binding errors", async () => {
   const worker = createChatWorker("/docs", "MY_KEY");
   const path = "https://example.org/docs/_tome/";
   const assets = vi.fn(async (url: string) => {
@@ -22,19 +26,44 @@ it("loads only the settings for availability and checks the Worker binding befor
   expect(assets.mock.calls.map(([url]) => url)).toEqual([path + "chat-config.json"]);
   expect(limit).not.toHaveBeenCalled();
 
-  const provider = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected provider call"));
-  try {
-    for (const ip of ["192.0.2.1", "192.0.2.2"]) {
-      const response = await worker.fetch(new Request(url, {
-        method: "POST", headers: { "CF-Connecting-IP": ip, "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ role: "user", content: "install" }] }),
-      }), env);
-      expect(JSON.parse(await response.text()).type).toBe("error");
-      expect(limit).toHaveBeenLastCalledWith({ key: ip });
-    }
-    expect(provider).not.toHaveBeenCalled();
-    expect(assets.mock.calls.map(([url]) => url)).toEqual([path + "chat-config.json", path + "chat-index.json"]);
-  } finally {
-    provider.mockRestore();
+  for (const ip of ["192.0.2.1", "192.0.2.2"]) {
+    const response = await worker.fetch(new Request(url, {
+      method: "POST", headers: { "CF-Connecting-IP": ip, "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "install" }] }),
+    }), env);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(limit).toHaveBeenLastCalledWith({ key: ip });
   }
+  limit.mockRejectedValueOnce(new Error("binding failed"));
+  const failure = await worker.fetch(new Request(url, { method: "POST" }), env);
+  expect(failure.status).toBe(503);
+  expect(provider).not.toHaveBeenCalled();
+  expect(assets.mock.calls.map(([url]) => url)).toEqual([path + "chat-config.json"]);
+
+  limit.mockResolvedValueOnce({ success: true });
+  const allowed = await worker.fetch(new Request(url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "aardvark" }] }),
+  }), env);
+  expect(await allowed.text()).toContain("no_answer");
+  expect(assets.mock.calls.map(([url]) => url)).toEqual([path + "chat-config.json", path + "chat-index.json"]);
+});
+
+it("keeps the Worker fallback inside the docs base and respects a static 404", async () => {
+  const worker = createChatWorker("/docs");
+  const get = (path: string) => worker.fetch(new Request("https://example.org" + path), env);
+  const assets = vi.fn(async (url: string) => url.endsWith("/docs/")
+    ? new Response("home") : new Response(null, { status: 404 }));
+  const env = { ASSETS: { fetch: assets }, CHAT_LIMIT: { limit: vi.fn() } };
+  expect((await get("/other")).status).toBe(404);
+  expect((await get("/docs/missing.css")).status).toBe(404);
+  expect(assets).not.toHaveBeenCalled();
+  expect(await (await get("/docs/hidden")).text()).toBe("home");
+  expect(assets.mock.calls.map(([url]) => url)).toEqual(["https://example.org/docs/404", "https://example.org/docs/"]);
+  assets.mockResolvedValueOnce(new Response("custom", { headers: { "Content-Type": "text/html" } }));
+  const missing = await get("/docs/unknown");
+  expect(missing.status).toBe(404);
+  expect(await missing.text()).toBe("custom");
+  expect(env.CHAT_LIMIT.limit).not.toHaveBeenCalled();
 });

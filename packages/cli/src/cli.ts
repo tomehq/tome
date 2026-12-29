@@ -112,9 +112,6 @@ export default {
             build: "tome build",
             deploy: "tome deploy",
           },
-          dependencies: {
-            "@tomehq/core": `^${VERSION}`,
-          },
           devDependencies: {
             "@tomehq/cli": `^${VERSION}`,
             "@tomehq/theme": `^${VERSION}`,
@@ -1265,7 +1262,7 @@ program
     try {
       const { loadConfig } = await import("@tomehq/core/config");
       const root = process.cwd();
-      console.log(setupChat(root, host, await loadConfig(root), !!opts.force));
+      console.log(setupChat(root, host, await loadConfig(root), !!opts.force, VERSION));
     } catch (error) {
       program.error(error instanceof Error ? error.message : String(error));
     }

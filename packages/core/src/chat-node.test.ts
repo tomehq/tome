@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createTomeServer } from "./chat-node.js";
 
-const origin = "http://127.0.0.1:8868";
-const endpoint = origin + "/docs/_tome/chat";
+let origin: string;
+let endpoint: string;
 const client = fetch;
 let server: Server;
 let root: string;
@@ -56,8 +56,12 @@ beforeEach(async () => {
     // Don't return pooled sockets to the client across separate server instances.
     server.maxRequestsPerSocket = 1;
     server.once("error", reject);
-    server.listen(8868, "127.0.0.1", resolve);
+    server.listen(0, "127.0.0.1", resolve);
   });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test server port");
+  origin = "http://127.0.0.1:" + address.port;
+  endpoint = origin + "/docs/_tome/chat";
 });
 
 afterEach(async () => {
@@ -66,6 +70,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("serves the built site and streams before the provider finishes", async () => {
@@ -94,13 +99,56 @@ it("serves the built site and streams before the provider finishes", async () =>
   expect(text).not.toContain("test-only");
 });
 
-it("aborts the provider on disconnect and limits the peer despite spoofed forwarding headers", async () => {
+it("uses the app for page routes until a custom 404 exists, never for missing assets", async () => {
+  for (const path of ["api-reference", "private/guide/"]) {
+    const page = await client(origin + "/docs/" + path);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-cache");
+    expect(await page.text()).toBe("home");
+  }
+  expect((await client(origin + "/docs/missing.js")).status).toBe(404);
+  expect((await client(origin + "/docs/_tome/unknown")).status).toBe(404);
+  writeFileSync(join(root, "404.html"), "custom");
+  const missing = await client(origin + "/docs/unknown");
+  expect(missing.status).toBe(404);
+  expect(await missing.text()).toBe("custom");
+  for (const path of ["/docs/missing.js", "/docs/missing.png", "/docs/a.css", "/elsewhere"]) {
+    const response = await client(origin + path);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+  }
+});
+
+it("caches hashed assets but revalidates HTML", async () => {
+  mkdirSync(join(root, "assets"));
+  for (const file of ["index-C99_v19t.js", "index.js"]) {
+    writeFileSync(join(root, "assets", file), "script");
+  }
+  const head = async (file: string) => (await client(origin + "/docs/" + file, { method: "HEAD" })).headers;
+  expect((await head("assets/index-C99_v19t.js")).get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect((await head("assets/index.js")).get("cache-control")).toBeNull();
+  expect((await head("")).get("cache-control")).toBe("no-cache");
+});
+
+it("counts unanswered POSTs and returns the remaining time until the window resets", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
   expect(await (await ask(undefined, "aardvark")).text()).toContain("no_answer");
+  now.mockReturnValue(Date.now() + 25_500);
+  const limited = await ask();
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get("retry-after")).toBe("35");
+  expect(await (await client(endpoint)).json()).toEqual({ available: true });
+  now.mockReturnValue(Date.now() + 34_500);
+  expect(await (await ask(undefined, "aardvark")).text()).toContain("no_answer");
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("aborts the provider on disconnect and limits the peer despite spoofed forwarding headers", async () => {
   const response = await ask();
   expect(upstream.aborted).toBe(false);
   await response.body!.cancel();
   await vi.waitFor(() => expect(upstream.aborted).toBe(true));
-  expect(await (await ask("192.0.2.2")).text()).toContain('"type":"error"');
+  expect((await ask("192.0.2.2")).status).toBe(429);
   expect(provider).toHaveBeenCalledTimes(1);
 });
 
@@ -111,9 +159,13 @@ it("hides chat and refuses questions without a key", async () => {
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("rejects other methods, oversized bodies and cross-origin submissions", async () => {
+it("rejects other methods and oversized bodies", async () => {
   expect((await client(endpoint, { method: "PUT" })).status).toBe(405);
   expect((await ask(undefined, "a".repeat(100_000))).status).toBe(413);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("rejects cross-origin submissions", async () => {
   expect((await client(endpoint, { method: "POST", headers: { origin: "https://example.org" } })).status).toBe(403);
   expect(provider).not.toHaveBeenCalled();
 });
