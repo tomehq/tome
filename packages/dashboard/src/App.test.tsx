@@ -41,7 +41,7 @@ const mockDeployments = [
 ];
 
 const mockProviders = [
-  { id: "github", name: "GitHub", authorizeUrl: "https://github.com/login/oauth/authorize?test=1" },
+  { id: "github", name: "GitHub", authorizeUrl: "https://github.com/login/oauth/authorize?test=1&state=github" },
   { id: "google", name: "Google", authorizeUrl: "https://accounts.google.com/o/oauth2/auth?test=1" },
 ];
 
@@ -94,6 +94,79 @@ beforeEach(() => {
 // ── Login Page ─────────────────────────────────────────────
 
 describe("Login", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  async function startSignIn(name: string) {
+    const page = render(<App />);
+    const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Continue with " + name });
+    link.addEventListener("click", event => event.preventDefault(), { once: true });
+    await userEvent.click(link);
+    const url = new URL(link.href);
+    page.unmount();
+    return url;
+  }
+
+  function returnFromProvider(query: string) {
+    window.history.replaceState(null, "", "/dashboard?code=code123" + query);
+    return render(<App />);
+  }
+
+  function callbackRequests() {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/api/auth/oauth/callback"));
+  }
+
+  it.each(mockProviders)("signs in with $name using fresh state and the stored provider", async (provider) => {
+    vi.stubGlobal("fetch", mockFetch());
+    const first = await startSignIn(provider.name);
+    const url = await startSignIn(provider.name);
+    const state = url.searchParams.get("state");
+    expect(state).toBeTruthy();
+    expect(state).not.toBe(provider.id);
+    expect(state).not.toBe(first.searchParams.get("state"));
+    expect(url.searchParams.getAll("state")).toHaveLength(1);
+    expect(url.searchParams.get("test")).toBe("1");
+    expect(sessionStorage.length).toBeGreaterThan(0);
+
+    returnFromProvider("&state=" + state);
+    await waitFor(() => expect(localStorage.getItem("tome_token")).toBe("tome_test123"));
+    expect(callbackRequests()).toHaveLength(1);
+    expect(JSON.parse(String(callbackRequests()[0][1]?.body))).toEqual({
+      provider: provider.id, code: "code123", redirectUri: window.location.origin + "/dashboard",
+    });
+  });
+
+  it.each(["", "&state=github"])("rejects missing or wrong state (%s) before exchanging the code", async (query) => {
+    vi.stubGlobal("fetch", mockFetch());
+    await startSignIn("GitHub");
+    returnFromProvider(query);
+    expect(callbackRequests()).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+    expect(window.location.search).toBe("");
+  });
+
+  it("rejects duplicate state parameters even if the first one matches", async () => {
+    vi.stubGlobal("fetch", mockFetch());
+    const url = await startSignIn("GitHub");
+    returnFromProvider("&state=" + url.searchParams.get("state") + "&state=github");
+    expect(callbackRequests()).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+  });
+
+  it("rejects a second callback with the same state", async () => {
+    vi.stubGlobal("fetch", mockFetch());
+    const url = await startSignIn("GitHub");
+    const query = "&state=" + url.searchParams.get("state");
+    const first = returnFromProvider(query);
+    await waitFor(() => expect(localStorage.getItem("tome_token")).toBe("tome_test123"));
+    first.unmount();
+    localStorage.clear();
+    returnFromProvider(query);
+    expect(callbackRequests()).toHaveLength(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+  });
+
   it("renders OAuth provider buttons when no token stored", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);

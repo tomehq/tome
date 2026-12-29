@@ -170,6 +170,7 @@ app.get("/health", (c) =>
 app.use("/api/auth/token", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
 app.use("/api/auth/oauth/callback", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
 app.use("/api/auth/providers", rateLimit({ maxRequests: 60, windowMs: 60_000 }));
+app.post("/api/sites/*", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
 app.use("/api/analytics/event", rateLimit({ maxRequests: 100, windowMs: 60_000 }));
 
 app.route("/api/webhooks", webhooks);

@@ -508,6 +508,42 @@ describe("deployment isolation with local D1 and R2", () => {
     expect(sso.headers.get("Location")).toBe("/api/sso/sites/docs/initiate");
   });
 
+  it("deletes all dependent rows and preserves the other project's data", async () => {
+    const db = env.TOME_DB;
+    async function addProject(slug: string) {
+      await db.batch([
+        db.prepare("INSERT INTO projects (id, user_id, slug, name) VALUES (?, 'a', ?, ?)")
+          .bind(slug, slug, slug),
+        db.prepare("INSERT INTO editor_pages (id, project_id, path) VALUES (?, ?, '/intro')")
+          .bind(slug + "-page", slug),
+        db.prepare("INSERT INTO editor_versions (id, page_id, content) VALUES (?, ?, 'intro')")
+          .bind(slug + "-version", slug + "-page"),
+        db.prepare("INSERT INTO project_roles (id, project_id, email, role) VALUES (?, ?, 'b@example.test', 'viewer')")
+          .bind(slug + "-role", slug),
+        db.prepare("INSERT INTO sso_configs (id, project_id, sso_type) VALUES (?, ?, 'oidc')")
+          .bind(slug + "-sso", slug),
+        db.prepare("UPDATE projects SET sso_config_id = ?, sso_enabled = 1 WHERE id = ?")
+          .bind(slug + "-sso", slug),
+        db.prepare("INSERT INTO domains (id, project_id, domain) VALUES (?, ?, ?)")
+          .bind(slug + "-domain", slug, slug + ".example.test"),
+        db.prepare("INSERT INTO deployments (id, project_id, user_id) VALUES (?, ?, 'a')")
+          .bind(slug + "-deploy", slug),
+      ]);
+    }
+
+    const tables = ["projects", "editor_pages", "editor_versions", "project_roles", "sso_configs", "domains", "deployments"];
+    const remainingRows = () => Promise.all(tables.map(async (table) => {
+      const { results } = await db.prepare(`SELECT * FROM ${table}`).all();
+      return results;
+    }));
+    await addProject("other");
+    const otherRows = await remainingRows();
+    await addProject("docs");
+    const response = await request("projects/docs", { method: "DELETE" });
+    expect(response.status).toBe(200);
+    expect(await remainingRows()).toEqual(otherRows);
+  });
+
   it("deletes project files from both prefixes and leaves other projects alone", async () => {
     await publish("live");
     const { deploymentId } = await publish("test", preview);

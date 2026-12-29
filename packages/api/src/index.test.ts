@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
 import { createLocalEnv } from "./test-support/local-env.js";
 import app from "./index.js";
+import { hashPassword } from "./password.js";
 import type { Env } from "./types.js";
 
 // ── Mock Environment ─────────────────────────────────────
@@ -131,6 +132,59 @@ describe("API server", () => {
         headers: API_HEADERS,
       }, env);
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe("password-protected sites", () => {
+    let env: Env;
+
+    beforeAll(async () => {
+      const local = await createLocalEnv();
+      env = local.env;
+      const db = env.TOME_DB;
+      await db.batch([
+        db.prepare("INSERT INTO users (id, email) VALUES ('u', 'u@example.test')"),
+        db.prepare(`INSERT INTO projects (id, user_id, slug, name, password_required, password_hash)
+                    VALUES ('p', 'u', 'private', 'Private', 1, ?)`).bind(await hashPassword("secret")),
+      ]);
+      return local.dispose;
+    });
+
+    it("limits password attempts to 20 per minute without limiting the form", async () => {
+      const headers = { Host: "private.tome.center", "CF-Connecting-IP": "192.0.2.7" };
+      const attempt = () => app.request("/api/sites/private/authenticate", {
+        method: "POST", headers, body: new URLSearchParams({ password: "wrong" }),
+      }, env);
+
+      for (let i = 0; i < 20; i++) {
+        expect((await attempt()).status).toBe(401);
+      }
+      const limited = await attempt();
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(Number(limited.headers.get("Retry-After"))).toBeLessThanOrEqual(60);
+      const form = await app.request("/api/sites/private/password", { headers }, env);
+      expect(form.status).toBe(200);
+      expect(form.headers.has("X-RateLimit-Limit")).toBe(false);
+    });
+
+    it.each([
+      ["/日本語", "/%E6%97%A5%E6%9C%AC%E8%AA%9E"],
+      ["/guide?tab=api#start", "/guide?tab=api#start"],
+      ["//evil.example", "/"],
+      ["/\\evil.example", "/"],
+      ["https://evil.example", "/"],
+      ["/\t/evil.example", "/"],
+      ["/guide\r\nbad", "/"],
+      ["/guide\u0000", "/"],
+    ])("redirects %j to %j after sign-in", async (redirect, expected) => {
+      const res = await app.request("/api/sites/private/authenticate", {
+        method: "POST",
+        headers: { Host: "private.tome.center" },
+        body: new URLSearchParams({ password: "secret", redirect }),
+      }, env);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(expected);
     });
   });
 

@@ -10,7 +10,6 @@ vi.mock("stripe", () => {
       return {
         prices: {
           search: vi.fn().mockResolvedValue({ data: [{ id: "price_test" }] }),
-          retrieve: vi.fn().mockResolvedValue({ id: "price_test", product: "prod_test" }),
           create: vi.fn().mockResolvedValue({ id: "price_new" }),
         },
         products: {
@@ -29,13 +28,6 @@ vi.mock("stripe", () => {
           sessions: {
             create: vi.fn().mockResolvedValue({ url: "https://billing.stripe.com/portal" }),
           },
-          configurations: {
-            create: vi.fn().mockResolvedValue({ id: "bpc_test" }),
-          },
-        },
-        webhookEndpoints: {
-          list: vi.fn().mockResolvedValue({ data: [] }),
-          create: vi.fn().mockResolvedValue({ id: "we_test", secret: "whsec_test" }),
         },
       };
     }),
@@ -171,20 +163,8 @@ describe("billing routes", () => {
     });
   });
 
-  describe("POST /setup", () => {
-    it("creates Stripe products, prices, webhook, and portal", async () => {
-      const app = makeApp(testUser);
-      const env = makeEnv();
-      const res = await app.request("/setup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      }, env);
-      expect(res.status).toBe(200);
-      const body = await res.json() as any;
-      expect(body.products).toBeTruthy();
-      expect(body.webhook).toBeTruthy();
-      expect(body.portalConfigured).toBe(true);
-    });
+  it("does not expose POST /setup to signed-in users", async () => {
+    const res = await makeApp(testUser).request("/setup", { method: "POST" }, makeEnv());
+    expect(res.status).toBe(404);
   });
 });

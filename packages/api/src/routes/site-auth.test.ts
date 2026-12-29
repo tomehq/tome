@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { siteAuth } from "./site-auth.js";
 import type { Env } from "../types.js";
 import { hashPassword } from "../password.js";
+import { passwordPageHtml } from "../templates/password-page.js";
 
 // ── Helpers ──────────────────────────────────────────────
 
@@ -93,5 +94,16 @@ describe("site-auth routes", () => {
     const setCookie = res.headers.get("Set-Cookie");
     expect(setCookie).toContain("tome_site_session=");
     expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("Secure");
+  });
+
+  it("escapes the slug in the form action and the error in the page", async () => {
+    const slug = '"><script>alert(1)</script>';
+    const res = await makeApp(mockDb()).request("/api/sites/" + encodeURIComponent(slug) + "/password");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(passwordPageHtml("docs", "<script>")).toContain("&lt;script&gt;");
   });
 });

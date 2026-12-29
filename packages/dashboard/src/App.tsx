@@ -523,11 +523,41 @@ function navigate(to: string) {
 
 // ── Login Page ─────────────────────────────────────────────
 
+const OAUTH_SESSION_KEY = "tome_oauth";
+
+function consumeOAuthProvider(state: string | null): string | null {
+  try {
+    const stored = sessionStorage.getItem(OAUTH_SESSION_KEY);
+    sessionStorage.removeItem(OAUTH_SESSION_KEY);
+    if (!stored || !state) return null;
+
+    const pending = JSON.parse(stored);
+    if (pending?.state !== state) return null;
+    return pending.provider === "github" || pending.provider === "google" ? pending.provider : null;
+  } catch {
+    // Block the exchange if storage is unavailable or the saved request is corrupt.
+    return null;
+  }
+}
+
 function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }) {
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [providers, setProviders] = useState<OAuthProvider[]>([]);
   const [providersLoaded, setProvidersLoaded] = useState(false);
+
+  function startSignIn(event: React.MouseEvent<HTMLAnchorElement>, provider: OAuthProvider) {
+    try {
+      const url = new URL(provider.authorizeUrl);
+      const state = crypto.randomUUID();
+      url.searchParams.set("state", state);
+      sessionStorage.setItem(OAUTH_SESSION_KEY, JSON.stringify({ state, provider: provider.id }));
+      event.currentTarget.href = url.href;
+    } catch {
+      event.preventDefault();
+      setError("Could not start sign-in. Check your browser settings and try again.");
+    }
+  }
 
   // Fetch available OAuth providers
   useEffect(() => {
@@ -540,19 +570,22 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
-    const state = params.get("state"); // "github" or "google"
+    if (code) {
+      window.history.replaceState({}, "", window.location.pathname);
+      const states = params.getAll("state");
+      const provider = consumeOAuthProvider(states.length === 1 ? states[0] : null);
+      if (!provider) {
+        setError("We couldn't verify this sign-in request. Please sign in again.");
+        return;
+      }
 
-    if (code && state) {
       setOauthLoading(true);
       setError(null);
-
-      // Clean URL
-      window.history.replaceState({}, "", window.location.pathname);
 
       const redirectUri = `${window.location.origin}/dashboard`;
       api<{ token: string; userId: string; email: string }>("/api/auth/oauth/callback", {
         method: "POST",
-        body: { provider: state, code, redirectUri },
+        body: { provider, code, redirectUri },
       })
         .then(async (data) => {
           const user = await api<User>("/api/auth/me", { token: data.token });
@@ -596,7 +629,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
           </p>
 
           {error && (
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginBottom: 16 }}>{error}</p>
+            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginBottom: 16 }}>{error}</p>
           )}
 
           {/* OAuth Providers */}
@@ -608,7 +641,12 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {providers.map((p) => (
                 <LiquidRing key={p.id} block radius={6} bg="var(--sf)">
-                  <a href={p.authorizeUrl} className="btn-oauth" style={{ borderRadius: 6, width: "100%" }}>
+                  <a
+                    href={p.authorizeUrl}
+                    onClick={(event) => startSignIn(event, p)}
+                    className="btn-oauth"
+                    style={{ borderRadius: 6, width: "100%" }}
+                  >
                     {p.id === "github" && <GitHubIcon />}
                     {p.id === "google" && <GoogleIcon />}
                     Continue with {p.name}

@@ -491,6 +491,14 @@ deploy.delete("/projects/:slug", async (c) => {
 
   // 3. Delete DB records (order matters — no CASCADE)
   await c.env.TOME_DB.batch([
+    c.env.TOME_DB.prepare(
+      "DELETE FROM editor_versions WHERE page_id IN (SELECT id FROM editor_pages WHERE project_id = ?)"
+    ).bind(project.id),
+    c.env.TOME_DB.prepare("DELETE FROM editor_pages WHERE project_id = ?").bind(project.id),
+    c.env.TOME_DB.prepare("DELETE FROM project_roles WHERE project_id = ?").bind(project.id),
+    // Projects and SSO configs reference each other.
+    c.env.TOME_DB.prepare("UPDATE projects SET sso_config_id = NULL WHERE id = ?").bind(project.id),
+    c.env.TOME_DB.prepare("DELETE FROM sso_configs WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM domains WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM deployments WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id),
