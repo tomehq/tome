@@ -37,7 +37,7 @@ Anyone who can access the dev server can read the key. Keep the server private.
 | Provider | `provider` value | Models |
 |----------|-----------------|--------|
 | Anthropic | `"anthropic"` | `claude-sonnet-5-6` (default) |
-| OpenAI | `"openai"` | `gpt-4o-mini` (default) |
+| OpenAI | `"openai"` | `gpt-6-luna` (default) |
 
 ## What the provider receives
 

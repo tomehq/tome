@@ -19,7 +19,7 @@ beforeAll(() => {
 // ── Shared helpers ───────────────────────────────────────
 const defaultProps = {
   provider: "openai" as const,
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna",
 };
 
 function renderChat(overrides: Partial<React.ComponentProps<typeof AiChat>> = {}) {

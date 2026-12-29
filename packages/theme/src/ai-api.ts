@@ -5,6 +5,8 @@
 
 export type AiProvider = "openai" | "anthropic" | "custom";
 
+const GPT_6_LUNA = "gpt-6-luna";
+
 // An empty string means dev without a key. Builds omit the define entirely.
 export function getAiApiKey(): string | undefined {
   if (typeof window !== "undefined" && window.__TOME_AI_API_KEY__) {
@@ -47,7 +49,7 @@ export async function callOpenAI(
     body: JSON.stringify({
       model,
       messages: [
-        { role: "system", content: systemPrompt },
+        { role: model === GPT_6_LUNA ? "developer" : "system", content: systemPrompt },
         ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
     }),
@@ -96,7 +98,7 @@ export async function callAnthropic(
  * Get the default model for a provider.
  */
 export function getDefaultModel(provider: AiProvider): string {
-  if (provider === "openai") return "gpt-4o-mini";
+  if (provider === "openai") return GPT_6_LUNA;
   return "claude-sonnet-5-6";
 }
 

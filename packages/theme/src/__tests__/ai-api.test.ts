@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { buildSystemPrompt, callAnthropic, getAiApiKey, getDefaultModel } from "../ai-api.js";
+import { buildSystemPrompt, callAnthropic, callOpenAI, getAiApiKey, getDefaultModel } from "../ai-api.js";
 
 describe("getAiApiKey", () => {
   beforeEach(() => {
@@ -56,8 +56,8 @@ describe("buildSystemPrompt", () => {
 });
 
 describe("getDefaultModel", () => {
-  it("returns gpt-4o-mini for openai", () => {
-    expect(getDefaultModel("openai")).toBe("gpt-4o-mini");
+  it("returns gpt-6-luna for openai", () => {
+    expect(getDefaultModel("openai")).toBe("gpt-6-luna");
   });
 
   it("returns claude model for anthropic", () => {
@@ -66,6 +66,32 @@ describe("getDefaultModel", () => {
 
   it("returns claude model for custom provider", () => {
     expect(getDefaultModel("custom")).toContain("claude");
+  });
+});
+
+describe("callOpenAI", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["gpt-6-luna", "developer"],
+    ["custom-model", "system"],
+  ])("sends instructions to %s with the %s role", async (model, role) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({
+      choices: [{ message: { content: "First answer" } }],
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    const answer = await callOpenAI(
+      [{ role: "user", content: "How?" }], "test-key", model, "Answer briefly",
+    );
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      model,
+      messages: [
+        { role, content: "Answer briefly" },
+        { role: "user", content: "How?" },
+      ],
+    });
+    expect(answer).toBe("First answer");
   });
 });
 
