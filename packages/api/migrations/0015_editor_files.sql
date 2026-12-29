@@ -17,3 +17,8 @@ UPDATE editor_pages SET
   branch = (SELECT github_branch FROM projects WHERE id = project_id),
   status = 'draft';
 ALTER TABLE editor_versions ADD COLUMN full_source INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE editor_pages ADD COLUMN edit_session TEXT;
+ALTER TABLE editor_versions ADD COLUMN session_start INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE editor_versions ADD COLUMN published INTEGER NOT NULL DEFAULT 0;
+-- Autosaves keep this timestamp even as their content and display time change.
+ALTER TABLE editor_versions ADD COLUMN window_start INTEGER;

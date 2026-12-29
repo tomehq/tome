@@ -1,6 +1,6 @@
 import { isMap, isScalar } from "yaml";
 import { header } from "./frontmatter.js";
-import { visualRoundTrip } from "./visual.js";
+import { inspectBody } from "./visual.js";
 
 type Field = "title" | "description";
 
@@ -10,7 +10,9 @@ export function splitSource(source: string, ending?: string) {
   const { prefix, yaml, doc } = header(source);
   const rest = source.slice(prefix.length);
   const suffix = ending ?? (rest.endsWith(eol) ? eol : "");
-  const body = rest.slice(0, rest.length - suffix.length).replace(/\r\n/g, "\n");
+  const rawBody = rest.slice(0, rest.length - suffix.length);
+  const joinRaw = (text: string) => prefix + text + suffix;
+  const body = rawBody.replace(/\r\n/g, "\n");
   const join = (markdown: string) => prefix + markdown.replace(/\n/g, eol) + suffix;
   const start = prefix.indexOf("\n") + 1;
   let supported = (!source.startsWith("---") || !!prefix) && !doc.errors.length && !doc.warnings.length &&
@@ -34,14 +36,15 @@ export function splitSource(source: string, ending?: string) {
     }
     return source.slice(0, start) + key + ": " + encoded + eol + source.slice(start);
   }
-  return { supported, fields, body, join, change, suffix };
+  return { supported, fields, body, join, change, suffix, rawBody, joinRaw, eol };
 }
 
 export function canEditVisually(source: string) {
   try {
-    const { supported, body, join } = splitSource(source);
-    if (!supported || /\r(?!\n)|^\uFEFF/.test(source) || /[<{}]|^(?:import|export)\s/m.test(body)) return false;
-    return join(visualRoundTrip(body)) === source;
+    const { supported, rawBody, joinRaw } = splitSource(source);
+    if (!supported || /\r(?!\n)|^\uFEFF/.test(source)) return false;
+    const { total, editable, markdown } = inspectBody(rawBody);
+    return (total === 0 || editable > 0) && joinRaw(markdown) === source;
   } catch {
     return false;
   }

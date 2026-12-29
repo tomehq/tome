@@ -82,13 +82,28 @@ export default function EditorPage({ slug, token }: Props) {
   const [pr, setPr] = useState("");
   const [session, setSession] = useState(0);
   const revision = useRef(0);
+  const editingSession = useRef("");
+  const blocked = useRef(false);
+  const [invalid, setInvalid] = useState(false);
+
   const pending = useRef<Page | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const running = useRef<Promise<boolean> | undefined>(undefined);
+
   const project = `/dashboard/project/${slug}`;
+
+  function validationChanged(value: boolean) {
+    blocked.current = value;
+    setInvalid(value);
+    if (value) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    } else if (pending.current && !timer.current) timer.current = setTimeout(() => flush(false), 2000);
+  }
 
   function select(next?: Page) {
     revision.current = next?.revision ?? 0;
+    editingSession.current = crypto.randomUUID();
     setPage(next);
     setStatus("");
     setPr("");
@@ -106,7 +121,7 @@ export default function EditorPage({ slug, token }: Props) {
   async function save(draft: Page) {
     setStatus("Saving…");
     try {
-      const result = await api<{ revision: number }>(`${endpoint}/${draft.id}`, {
+      const result = await api<{ revision: number }>(`${endpoint}/${draft.id}?session=${editingSession.current}`, {
         method: "PUT", token, body: { source: draft.source, revision: revision.current },
       });
       revision.current = result.revision;
@@ -124,6 +139,7 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   async function flush(force = true) {
+    if (blocked.current) return false;
     while (pending.current) {
       clearTimeout(timer.current);
       timer.current = undefined;
@@ -147,7 +163,7 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   async function action(work: () => Promise<void>) {
-    if (busy) return;
+    if (busy || blocked.current) return;
     setBusy(true);
     setError("");
     try {
@@ -184,10 +200,10 @@ export default function EditorPage({ slug, token }: Props) {
     load(undefined, () => cancelled).catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
     function warn(event: BeforeUnloadEvent) {
-      if (pending.current) { event.preventDefault(); event.returnValue = ""; }
+      if (pending.current || blocked.current) { event.preventDefault(); event.returnValue = ""; }
     }
     function back(event: PopStateEvent) {
-      if (!pending.current) return;
+      if (!pending.current && !blocked.current) return;
       event.stopImmediatePropagation();
       const target = location.href;
       history.pushState(null, "", project + "/editor");
@@ -248,15 +264,15 @@ export default function EditorPage({ slug, token }: Props) {
   const leave = () => action(async () => location.assign(project));
   return <div className="page-editor">
     <div className="editor-actions">
-      <button className="btn-ghost" onClick={leave} disabled={busy}>‹ Back to {slug}</button>
+      <button className="btn-ghost" onClick={leave} disabled={busy || invalid}>‹ Back to {slug}</button>
       <h1>Editor</h1>
-      <span role="status">{busy ? "Working…" : status}</span>
-      {status === "Unsaved changes" && <button className="btn-ghost" onClick={() => action(async () => {})}>Save now</button>}
+      <span role="status">{invalid ? "Unsaved changes" : busy ? "Working…" : status}</span>
+      {!invalid && status === "Unsaved changes" && <button className="btn-ghost" onClick={() => action(async () => {})}>Save now</button>}
       {pr && <a href={pr} target="_blank" rel="noreferrer">View pull request</a>}
     </div>
     {error && <div role="alert">{error}</div>}
     <div className="editor-layout" inert={busy}>
-      <aside>
+      <aside inert={invalid}>
         <div className="editor-actions">
           <strong>Pages</strong>
           <button className="btn-ghost" onClick={() => action(async () => setCreating(true))}>+ New</button>
@@ -273,42 +289,44 @@ export default function EditorPage({ slug, token }: Props) {
         {!busy && !listing.branch && !error && <p>Publishing requires GitHub. <button className="btn-ghost" onClick={leave}>Connect GitHub in project settings</button> or download your file.</p>}
         {page && <>
           <strong>{page.path}</strong>
-          <div className="editor-actions">
-            {listing.branch && !conflict && <>
-              <button className="btn-primary" disabled={busy || page.status === "published"} onClick={() => publish(false)}>Publish</button>
-              to {listing.branch}
-              <button className="btn-ghost" disabled={busy || page.status === "published"} onClick={() => publish(true)}>Open pull request</button>
+          <div inert={invalid}>
+            <div className="editor-actions">
+              {listing.branch && !conflict && <>
+                <button className="btn-primary" disabled={busy || page.status === "published"} onClick={() => publish(false)}>Publish</button>
+                to {listing.branch}
+                <button className="btn-ghost" disabled={busy || page.status === "published"} onClick={() => publish(true)}>Open pull request</button>
+              </>}
+              <button className="btn-ghost" onClick={() => download(page)}>Download</button>
+              <button className="btn-ghost" onClick={() => action(async () => {
+                setSnapshot(undefined);
+                setVersions(versions ? undefined : await api<Version[]>(`${endpoint}/${page.id}/versions`, { token }));
+              })}>{versions ? "Close history" : "History"}</button>
+              {page.status === "draft" && !conflict && <button className="btn-ghost" onClick={discard}>Discard draft</button>}
+            </div>
+            {versions && <>
+              <div className="editor-actions">
+                {!versions.length && "No saved versions yet."}
+                {versions.map(v => <button key={v.id} className="btn-ghost" onClick={() => action(async () => {
+                  const data = await api<{ source: string }>(`${endpoint}/${page.id}/versions/${v.id}`, { token });
+                  setSnapshot(data.source);
+                })}>{v.created_at} UTC</button>)}
+              </div>
+              {snapshot !== undefined && <>
+                <pre>{snapshot}</pre>
+                <button className="btn-ghost" onClick={() => {
+                  edit(snapshot); setSession(n => n + 1); setVersions(undefined); setSnapshot(undefined);
+                }}>Restore as draft</button>
+              </>}
             </>}
-            <button className="btn-ghost" onClick={() => download(page)}>Download</button>
-            <button className="btn-ghost" onClick={() => action(async () => {
-              setSnapshot(undefined);
-              setVersions(versions ? undefined : await api<Version[]>(`${endpoint}/${page.id}/versions`, { token }));
-            })}>{versions ? "Close history" : "History"}</button>
-            {page.status === "draft" && !conflict && <button className="btn-ghost" onClick={discard}>Discard draft</button>}
+            {conflict && <>
+              <Difference mine={page.source} theirs={conflict.file?.source ?? null} />
+              <div className="editor-actions">
+                <button className="btn-primary" onClick={() => publish(true)}>Keep mine as a pull request</button>
+                <button className="btn-ghost" onClick={discard}>{conflict.file ? "Load theirs" : "Discard draft"}</button>
+              </div>
+            </>}
           </div>
-          {versions && <>
-            <div className="editor-actions">
-              {!versions.length && "No saved versions yet."}
-              {versions.map(v => <button key={v.id} className="btn-ghost" onClick={() => action(async () => {
-                const data = await api<{ source: string }>(`${endpoint}/${page.id}/versions/${v.id}`, { token });
-                setSnapshot(data.source);
-              })}>{v.created_at} UTC</button>)}
-            </div>
-            {snapshot !== undefined && <>
-              <pre>{snapshot}</pre>
-              <button className="btn-ghost" onClick={() => {
-                edit(snapshot); setSession(n => n + 1); setVersions(undefined); setSnapshot(undefined);
-              }}>Restore as draft</button>
-            </>}
-          </>}
-          {conflict && <>
-            <Difference mine={page.source} theirs={conflict.file?.source ?? null} />
-            <div className="editor-actions">
-              <button className="btn-primary" onClick={() => publish(true)}>Keep mine as a pull request</button>
-              <button className="btn-ghost" onClick={discard}>{conflict.file ? "Load theirs" : "Discard draft"}</button>
-            </div>
-          </>}
-          <PageDocument key={session} source={page.source} onChange={edit} />
+          <PageDocument key={session} source={page.source} onChange={edit} invalid={invalid} onInvalidChange={validationChanged} />
         </>}
       </section>
     </div>

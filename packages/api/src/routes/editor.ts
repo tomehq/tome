@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { stringify } from "yaml";
 import type { Env, User } from "../types.js";
 import { checkRepoAccess } from "../github-app.js";
-import { EditorError, EditorRepository, pagePath, validPath } from "./editor-github.js";
+import { checkPageSize, EditorError, EditorRepository, pagePath, validPath } from "./editor-github.js";
 
 interface Project {
   project_id: string;
@@ -114,6 +114,7 @@ editor.post("/pages", async (c) => {
   if (!open && current) return c.json({ error: "This file already exists. Open it from the list." }, 409);
   const id = crypto.randomUUID();
   const source = current?.source ?? `---\n${stringify({ title: title || "Untitled" })}---\n\n`;
+  checkPageSize(new TextEncoder().encode(source).length);
   const row = await db.prepare(
     `INSERT INTO editor_pages (id, project_id, path, source, status, github_blob_sha, repository, branch, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -136,16 +137,36 @@ editor.put("/pages/:id", async (c) => {
   const page = c.get("page");
   const { source, revision } = await c.req.json();
   if (typeof source !== "string" || source.includes("\0") || /[\uD800-\uDFFF]/u.test(source)) return c.json({ error: "Expected text." }, 400);
+  checkPageSize(new TextEncoder().encode(source).length);
   if (revision !== page.revision) return c.json({ error: stale }, 409);
   if (source === page.source) return c.json({ ok: true, revision });
+  const session = c.req.query("session") ?? "";
+  if (session.length > 64) return c.json({ error: "Invalid editing session." }, 400);
   const db = c.env.TOME_DB;
-  const [result] = await db.batch([
+  const user = c.get("user").id;
+  const [, result] = await db.batch([
+    // Until the first edit, the page itself holds the published or opening text.
+    // Check the same revision as the update so a stale writer cannot add history.
+    db.prepare(`INSERT INTO editor_versions (id, page_id, content, created_by, full_source, session_start, published)
+      SELECT ?, id, ?, ?, 1, edit_session IS NOT ?, status = 'published'
+      FROM editor_pages WHERE id = ? AND revision = ? AND (edit_session IS NOT ? OR status = 'published')`)
+      .bind(crypto.randomUUID(), documentOf(page).source, user, session, page.id, revision, session),
     db.prepare(`UPDATE editor_pages SET source = ?, status = 'draft', revision = revision + 1,
-      updated_at = datetime('now') WHERE id = ? AND revision = ?`).bind(source, page.id, revision),
-    db.prepare(`INSERT INTO editor_versions (id, page_id, content, created_by, full_source)
-      SELECT ?, ?, ?, ?, 1 WHERE changes() = 1`).bind(crypto.randomUUID(), page.id, source, c.get("user").id),
-    db.prepare(`DELETE FROM editor_versions WHERE page_id = ? AND rowid NOT IN
-      (SELECT rowid FROM editor_versions WHERE page_id = ? ORDER BY rowid DESC LIMIT 30)`).bind(page.id, page.id),
+      edit_session = ?, updated_at = datetime('now') WHERE id = ? AND revision = ?`)
+      .bind(source, session, page.id, revision),
+    // Replace the autosave in this window, keeping its start fixed even during continuous typing.
+    db.prepare(`INSERT OR REPLACE INTO editor_versions (id, page_id, content, created_by, full_source, window_start)
+      SELECT coalesce(previous.id, ?), ?, ?, ?, 1, coalesce(previous.window_start, unixepoch())
+      FROM (SELECT 1) LEFT JOIN (
+        SELECT id, window_start FROM editor_versions WHERE page_id = ? AND window_start > unixepoch() - 600
+        ORDER BY rowid DESC LIMIT 1
+      ) AS previous ON true WHERE changes() = 1`)
+      .bind(crypto.randomUUID(), page.id, source, user, page.id),
+    db.prepare(`DELETE FROM editor_versions WHERE page_id = ? AND rowid NOT IN (
+      SELECT rowid FROM editor_versions WHERE page_id = ?
+      ORDER BY (rowid IS (SELECT max(rowid) FROM editor_versions WHERE page_id = ? AND session_start)
+             OR rowid IS (SELECT max(rowid) FROM editor_versions WHERE page_id = ? AND published)) DESC,
+             rowid DESC LIMIT 30)`).bind(page.id, page.id, page.id, page.id),
   ]);
   if (!result.meta.changes) return c.json({ error: stale }, 409);
   return c.json({ ok: true, revision: revision + 1 });

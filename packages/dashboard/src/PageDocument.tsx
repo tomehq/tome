@@ -37,8 +37,13 @@ function SourceEditor({ source, onChange }: { source: string; onChange: (value: 
   </>;
 }
 
-interface Props { source: string; onChange: (value: string) => void }
-export function PageDocument({ source, onChange }: Props) {
+interface Props {
+  source: string;
+  onChange: (value: string) => void;
+  invalid: boolean;
+  onInvalidChange: (invalid: boolean) => void;
+}
+export function PageDocument({ source, onChange, invalid, onInvalidChange }: Props) {
   const [ending, setEnding] = useState(() => canEditVisually(source) ? splitSource(source).suffix : undefined);
   const visual = ending !== undefined;
   const [supported, setSupported] = useState(visual);
@@ -52,7 +57,7 @@ export function PageDocument({ source, onChange }: Props) {
         setSupported(allowed);
         if (allowed) setEnding(splitSource(source).suffix);
       }}>Visual</button>
-      <button className="btn-ghost" aria-pressed={!visual} onClick={() => setEnding(undefined)}>Source</button>
+      <button className="btn-ghost" aria-pressed={!visual} disabled={invalid} onClick={() => setEnding(undefined)}>Source</button>
       {!supported && <span>Source mode preserves syntax or formatting the visual editor could change.</span>}
     </div>
     {doc ? <>
@@ -60,7 +65,8 @@ export function PageDocument({ source, onChange }: Props) {
         onChange={e => onChange(doc.change("title", e.target.value))} />
       <textarea className="input-field" aria-label="Page description" placeholder="Page description (optional)"
         value={doc.fields.description} onChange={e => onChange(doc.change("description", e.target.value))} />
-      <TomeEditor content={doc.body} onChange={markdown => onChange(doc.join(markdown))} />
+      <TomeEditor content={doc.rawBody} eol={doc.eol} onInvalidChange={onInvalidChange}
+        onChange={markdown => onChange(doc.joinRaw(markdown))} />
     </> : <SourceEditor source={source} onChange={onChange} />}
   </>;
 }

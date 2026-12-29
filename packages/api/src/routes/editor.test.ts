@@ -569,15 +569,54 @@ describe("editor pages with local D1 and R2", () => {
       expect(await res.json()).toMatchObject({ error: expect.stringContaining("Contents") });
     });
 
+    it("checks UTF-8 bytes on open and save, including the exact limit", async () => {
+      const github = repository();
+      const limit = "é".repeat(512 * 1024);
+      github.state.text = limit + "x";
+      expect((await open()).status).toBe(413);
+      github.state.text = "Small";
+      const { id } = await (await open()).json() as { id: string };
+      const put = (source: string) => editorRequest("PUT", "/pages/" + id, { source, revision: 0 });
+      const rejected = await put(limit + "x");
+      expect(rejected.status).toBe(413);
+      expect(await rejected.json()).toMatchObject({ error: expect.stringContaining("1 MiB") });
+      expect((await put(limit)).status).toBe(200);
+    });
+
+    it("replaces frequent autosaves and keeps the starting draft and publication", async () => {
+      const github = repository();
+      const { id } = await (await open()).json() as { id: string };
+      const path = "/pages/" + id;
+      const save = async (revision: number, session: string) => {
+        expect((await editorRequest("PUT", path + "?session=" + session, { revision, source: "Edit " + revision })).status).toBe(200);
+      };
+      const history = async () => (await env.TOME_DB.prepare(
+        "SELECT content FROM editor_versions WHERE page_id = ? ORDER BY rowid",
+      ).bind(id).all()).results.map(row => row.content);
+      await save(0, "a");
+      await save(1, "a");
+      expect(await history()).toEqual([github.state.text, "Edit 1"]);
+      await save(2, "b");
+      await save(3, "b");
+      expect(await history()).toEqual([github.state.text, "Edit 1", "Edit 3"]);
+      expect((await editorRequest("POST", path + "/publish", { revision: 4 })).status).toBe(200);
+      await save(5, "b");
+      await save(6, "b");
+      expect(await history()).toEqual([github.state.text, "Edit 1", "Edit 3", "Edit 6"]);
+    });
+
     it("bounds autosave history and serves only the selected page’s snapshots", async () => {
       repository();
       const { id } = await (await open()).json() as { id: string };
       const path = "/pages/" + id;
       for (let revision = 0; revision < 32; revision++) {
+        await env.TOME_DB.prepare("UPDATE editor_versions SET window_start = window_start - 600 WHERE page_id = ?")
+          .bind(id).run();
         expect((await editorRequest("PUT", path, { source: "Text " + revision, revision })).status).toBe(200);
       }
       const versions = await (await editorRequest("GET", path + "/versions")).json() as { id: string }[];
       expect(versions).toHaveLength(30);
+      expect(await (await editorRequest("GET", path + "/versions/" + versions[29].id)).json()).toEqual({ source: original });
       expect(await (await editorRequest("GET", path + "/versions/" + versions[0].id)).json()).toEqual({ source: "Text 31" });
       expect((await editorRequest("GET", "/pages/pg1/versions/" + versions[0].id)).status).toBe(404);
     });

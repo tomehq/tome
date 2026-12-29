@@ -1,9 +1,13 @@
 import { githubRequest, type RepoGrant } from "../github-app.js";
 
 export class EditorError extends Error {
-  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 500 = 500) {
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 413 | 500 = 500) {
     super(message);
   }
+}
+
+export function checkPageSize(bytes: number) {
+  if (bytes > 1024 * 1024) throw new EditorError("Pages can be at most 1 MiB of UTF-8 text.", 413);
 }
 
 export function validPath(path: string) {
@@ -15,7 +19,7 @@ export function pagePath(path: string) {
   return validPath(path) && /[^/]\.mdx?$/i.test(path) && path.split("/").slice(0, -1).includes("pages");
 }
 
-interface Entry { path: string; type: string; mode: string; sha: string }
+interface Entry { path: string; type: string; mode: string; sha: string; size?: number }
 interface Tree { tree: Entry[]; truncated: boolean }
 interface File { sha: string; source: string }
 
@@ -100,15 +104,20 @@ export class EditorRepository {
         throw new EditorError("This path in GitHub is not a regular file. Use another path.", 409);
       }
       if (!entry.sha) throw new EditorError("GitHub returned no object SHA.");
+      if (entry.size != null && index === parts.length - 1) checkPageSize(entry.size);
       sha = entry.sha;
     }
     const blob = await this.request<{ encoding: string; content: string }>(`/git/blobs/${encodeURIComponent(sha)}`);
     if (blob.encoding !== "base64" || typeof blob.content !== "string") throw new EditorError("Cannot read this file.");
     try {
       const bytes = Uint8Array.from(atob(blob.content), ch => ch.charCodeAt(0));
+      checkPageSize(bytes.byteLength);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       if (!source.includes("\0")) return { source, sha };
-    } catch { /* Never replace invalid bytes with a replacement character. */ }
+    } catch (error) {
+      if (error instanceof EditorError) throw error;
+      // Never replace invalid bytes with a replacement character.
+    }
     throw new EditorError("The editor needs a UTF-8 text file.", 400);
   }
 

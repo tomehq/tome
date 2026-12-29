@@ -27,17 +27,21 @@ Choose **New** to create a page. If the repository has several pages folders, se
 
 ## Choose how to edit
 
-**Source** shows the whole file, including the YAML frontmatter. Type `/` at the start of a line and choose a Markdown block or an MDX component template. The editor inserts text. It does not run MDX code.
+**Source** shows the whole file, including the YAML frontmatter. Slash commands work in Source only. Type `/` at the start of a line and choose a Markdown block or an MDX component template. The editor inserts text. It does not run MDX code.
 
-**Visual** opens only when the editor can load and save the page without changing its text. Pages with MDX expressions, components, HTML or unsupported formatting open in Source. You can switch back to Source at any time.
+**Visual** checks each block separately. You can edit a paragraph next to a table or an MDX component. Tome keeps the original source of untouched blocks, including the space between them. It may reformat a block you edit.
+
+Locked blocks show their source in place. These include HTML, MDX, code fences with extra settings and any block that could lose content. Switch to **Source** to edit, move or delete them. If Tome can’t read the page safely or every block is locked, it opens in Source.
+
+If Tome can’t save an edit as Markdown, it pauses saving and keeps the text in Visual. Copy the text you want to keep, undo the edit and make the change in Source.
 
 In Visual, edit the title and description above the body. Use **Code** to insert a fenced block and specify a language, **Image** to insert an HTTP or HTTPS image address, or **Table** to insert a table.
 
 ## Save and restore drafts
 
-Tome saves two seconds after you stop typing and before you switch pages. If saving fails, keep the page open and choose **Save now** to retry. You can also download the current text.
+Pages can contain up to 1 MiB of UTF-8 text, including frontmatter. Tome saves two seconds after you stop typing and before you switch pages. If a save request fails, keep the page open and choose **Save now** to retry. You can also download the current text.
 
-Open **History** and choose a timestamp to view a saved version. **Restore as draft** copies that text into the editor. Tome keeps up to 30 recent saves per page.
+Open **History** and choose a timestamp to view a saved version. **Restore as draft** copies that text into the editor. Tome keeps up to 30 versions per page. Autosaves within ten minutes of the first save update the same version. Tome keeps the text you started with and the last published version separately.
 
 **Discard draft** removes your editor copy and its history after confirmation. The file on GitHub stays unchanged.
 
