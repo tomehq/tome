@@ -1,4 +1,5 @@
 import { unified } from "unified";
+import type { Root } from "hast";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
@@ -478,11 +479,50 @@ export interface MarkdownMathOptions {
   math?: boolean;
 }
 
+async function withMath(options: MarkdownPluginOptions = {}): Promise<MarkdownPluginOptions> {
+  const remarkPlugins = [...(options.remarkPlugins ?? [])];
+  const rehypePlugins = [...(options.rehypePlugins ?? [])];
+  try {
+    // @ts-ignore — optional peer dependency
+    remarkPlugins.push([(await import("remark-math")).default]);
+  } catch {
+    console.warn("[tome] remark-math not installed — math blocks will not be processed. Install with: pnpm add remark-math rehype-katex katex");
+  }
+  try {
+    // @ts-ignore — optional peer dependency
+    rehypePlugins.unshift([(await import("rehype-katex")).default]);
+  } catch {
+    // Math can still be parsed without the optional renderer.
+  }
+  return { remarkPlugins, rehypePlugins };
+}
+
+export function createRemarkParser() {
+  return unified()
+    .use(remarkParse)
+    .use(remarkFrontmatter, ["yaml"])
+    .use(remarkGfm);
+}
+
+export function createMarkdownProcessor(options: MarkdownPluginOptions = {}) {
+  return createRemarkParser()
+    .use(options.remarkPlugins ?? [])
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeSlug)
+    .use(rehypeAutolinkHeadings, {
+      behavior: "prepend",
+      properties: { className: ["heading-anchor"], ariaHidden: "true", tabIndex: -1 },
+    })
+    .use(options.rehypePlugins ?? [])
+    .use(rehypeStringify, { allowDangerousHtml: true });
+}
+
 export async function processMarkdown(
   source: string,
   filePath?: string,
   pluginOptions?: MarkdownPluginOptions,
-  mathOptions?: MarkdownMathOptions
+  mathOptions?: MarkdownMathOptions,
+  onTree?: (tree: Root, lineOffset: number) => void,
 ): Promise<ProcessedPage> {
   // Extract frontmatter
   const { data, content } = matter(source);
@@ -514,57 +554,12 @@ export async function processMarkdown(
     badge: validated.badge,
   };
 
-  // Process Markdown → HTML
-  // eslint-disable-next-line -- unified processor generics are complex; pipeline is type-safe at each step
-  let processor: any = unified()
-    .use(remarkParse)
-    .use(remarkFrontmatter, ["yaml"])
-    .use(remarkGfm);
-
-  // TOM-57: Apply custom remark plugins (after built-in remark plugins)
-  if (pluginOptions?.remarkPlugins) {
-    for (const plugin of pluginOptions.remarkPlugins) {
-      const [fn, ...args] = plugin;
-      processor = processor.use(fn, ...args);
-    }
+  const plugins = mathOptions?.math ? await withMath(pluginOptions) : pluginOptions;
+  const processor = createMarkdownProcessor(plugins);
+  if (onTree) {
+    const offset = source.slice(0, source.length - content.length).split("\n").length - 1;
+    processor.use(() => (tree: Root) => { onTree(tree, offset); });
   }
-
-  // Math support: add remark-math before remarkRehype
-  if (mathOptions?.math) {
-    try {
-      // @ts-ignore — optional peer dependency
-      const remarkMath = (await import("remark-math")).default;
-      processor = processor.use(remarkMath);
-    } catch {
-      console.warn("[tome] remark-math not installed — math blocks will not be processed. Install with: pnpm add remark-math rehype-katex katex");
-    }
-  }
-
-  processor = processor
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(rehypeSlug)
-    .use(rehypeAutolinkHeadings, { behavior: "prepend", properties: { className: ["heading-anchor"], ariaHidden: true, tabIndex: -1 } });
-
-  // Math support: add rehype-katex after rehypeAutolinkHeadings
-  if (mathOptions?.math) {
-    try {
-      // @ts-ignore — optional peer dependency
-      const rehypeKatex = (await import("rehype-katex")).default;
-      processor = processor.use(rehypeKatex);
-    } catch {
-      // Already warned above
-    }
-  }
-
-  // TOM-57: Apply custom rehype plugins (after built-in rehype plugins)
-  if (pluginOptions?.rehypePlugins) {
-    for (const plugin of pluginOptions.rehypePlugins) {
-      const [fn, ...args] = plugin;
-      processor = processor.use(fn, ...args);
-    }
-  }
-
-  processor = processor.use(rehypeStringify, { allowDangerousHtml: true });
 
   const result = await processor.process(content);
   let html = String(result);

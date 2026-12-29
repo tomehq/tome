@@ -6,6 +6,7 @@ import { resolve, join } from "path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { runPagefind } from "./pagefind.js";
+import type { LinkCheckData, PageRoute, TomeConfig } from "@tomehq/core";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -1025,14 +1026,23 @@ program
         );
       }
 
+      let site: { config: TomeConfig; routes: PageRoute[] } | undefined;
+      const linkCheck: LinkCheckData = { pages: new Map(), draftIds: new Set() };
+      const outDir = resolve(root, opts.outDir);
       await build({
         root,
         build: {
-          outDir: resolve(root, opts.outDir),
+          outDir,
           emptyOutDir: true,
         },
         plugins: [
-          tomePlugin({ root }),
+          tomePlugin({
+            root,
+            linkCheck,
+            onSiteResolved(config, routes) {
+              site = { config, routes };
+            },
+          }),
           react(),
         ],
         optimizeDeps: {
@@ -1045,14 +1055,15 @@ program
         },
       });
 
+      if (!site) throw new Error("Tome could not resolve the site configuration and routes.");
+      const { config, routes } = site;
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
       console.log(`\n  ${pc.green("✓")} Built in ${pc.bold(elapsed + "s")}`);
-      console.log(`  ${pc.dim("Output:")} ${pc.cyan(resolve(root, opts.outDir))}\n`);
+      console.log(`  ${pc.dim("Output:")} ${pc.cyan(outDir)}\n`);
 
       // Run Pagefind to build search index (suppress noisy output, show summary only)
       try {
-        const outDirAbs = resolve(root, opts.outDir);
-        const pagefindOut = runPagefind(outDirAbs, root);
+        const pagefindOut = runPagefind(outDir, root);
         // Check if indexing was meaningful
         if (pagefindOut && pagefindOut.includes("Indexed 0 pages")) {
           console.log(pc.yellow("  ⚠ Search index skipped (no indexable pages found)\n"));
@@ -1067,37 +1078,34 @@ program
 
       // TOM-50: Generate OG images
       try {
-        const { loadConfig: loadOgConfig, discoverPages: discoverOgPages, generateOgImages } = await import("@tomehq/core");
-        const ogConfig = await loadOgConfig(root);
-        const ogPagesDir = resolve(root, "pages");
-        const ogRoutes = await discoverOgPages(ogPagesDir, ogConfig.versioning ?? undefined, ogConfig.i18n ?? undefined);
-        const ogResult = await generateOgImages(ogRoutes, ogConfig, resolve(root, opts.outDir));
+        const { generateOgImages } = await import("@tomehq/core");
+        const ogResult = await generateOgImages(routes, config, outDir);
         console.log(`  ${pc.green("✓")} ${ogResult.generated} OG image${ogResult.generated === 1 ? "" : "s"} generated${ogResult.skipped > 0 ? ` (${ogResult.skipped} custom)` : ""}\n`);
-      } catch {
+      } catch (err) {
         console.log(pc.yellow("  ⚠ OG image generation skipped\n"));
+        console.log(pc.dim(`    Reason: ${err instanceof Error ? err.message : String(err)}\n`));
       }
 
       // TOM-51: Run broken link checker
       try {
-        const { loadConfig, discoverPages, checkLinks, formatLinkCheckResults } = await import("@tomehq/core");
-        const cfg = await loadConfig(root);
-        const pagesDir = resolve(root, "pages");
-        const discoveredRoutes = await discoverPages(pagesDir, cfg.versioning ?? undefined, cfg.i18n ?? undefined);
-        const result = checkLinks(discoveredRoutes, cfg);
+        const { checkLinks, formatLinkCheckResults } = await import("@tomehq/core");
+        const result = checkLinks(routes, config, outDir, linkCheck);
 
         if (result.ok) {
           console.log(`  ${pc.green("✓")} ${result.totalLinks} internal links checked — all valid\n`);
         } else {
           const output = formatLinkCheckResults(result);
-          if (cfg.strictLinks) {
+          if (config.strictLinks) {
             console.error(pc.red(`\n  ${output}`));
             process.exit(1);
           } else {
             console.log(pc.yellow(`\n  ⚠ ${output}`));
           }
         }
-      } catch {
-        // Link checking is non-critical, don't fail build
+      } catch (err) {
+        const message = `Link check could not run: ${err instanceof Error ? err.message : String(err)}`;
+        if (config.strictLinks) throw new Error(message, { cause: err });
+        console.warn(pc.yellow(`  ⚠ ${message}\n`));
       }
 
     } catch (err) {

@@ -6,7 +6,10 @@ import type { Plugin } from "vite";
 const _require = createRequire(import.meta.url);
 import { loadConfig, type TomeConfig, type TomePlugin } from "./config.js";
 import { getSiteAddress } from "./site-address.js";
-import { discoverPages, buildNavigation, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
+import { discoverPages, buildNavigation, versionPrefixFor, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
+import { collectPageLinks, type LinkCheckData } from "./link-checker.js";
+import type { Root } from "hast";
+import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
 import { processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
@@ -113,9 +116,14 @@ export interface TomePluginOptions {
   root?: string;
   /** Pages directory relative to root (default: "pages") */
   pagesDir?: string;
+  /** Collect links during rendering for the CLI's post-build check. */
+  linkCheck?: LinkCheckData;
+  /** The resolved site, including remote pages and the generated API reference. */
+  onSiteResolved?: (config: TomeConfig, routes: PageRoute[]) => void;
 }
 
 export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
+  const { linkCheck } = options;
   const root = options.root || process.cwd();
   const pagesDir = resolve(root, options.pagesDir || "pages");
 
@@ -132,6 +140,10 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   const gitDates = new Map<string, string>();
   // TOM-57: Resolved markdown plugins
   let resolvedPlugins: MarkdownPluginOptions | undefined;
+
+  function siteRoutes() {
+    return isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
+  }
 
   async function loadAll() {
     config = await loadConfig(root);
@@ -276,9 +288,15 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     routes = runPluginHook(tomePlugins, 'routesResolved', routes);
 
     // In production, filter out draft pages from routes used for navigation and outputs
-    const navRoutes = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-    navigation = buildNavigation(navRoutes, config);
+    navigation = buildNavigation(siteRoutes(), config);
     pageCache.clear();
+    if (linkCheck) {
+      linkCheck.pages.clear();
+      linkCheck.draftIds.clear();
+      for (const route of routes) {
+        if (route.frontmatter.draft) linkCheck.draftIds.add(route.id);
+      }
+    }
 
     // TOM-19: Parse OpenAPI spec if configured
     apiManifest = null;
@@ -338,7 +356,13 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
-    const processed = await processMarkdown(source, route.absolutePath, resolvedPlugins, mathOpts);
+    // MDX also passes through here for raw downloads. Its JSX is rendered by Rollup.
+    const collect = linkCheck && !route.isMdx
+      ? (tree: Root, offset: number) => {
+          linkCheck.pages.set(route.absolutePath, collectPageLinks(tree, offset));
+        }
+      : undefined;
+    const processed = await processMarkdown(source, route.absolutePath, resolvedPlugins, mathOpts, collect);
 
     // Resolve relative `./pageId` links to bare page IDs.
     // Vite's import analysis scans module source for "./" and "/" patterns and rewrites
@@ -347,7 +371,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     // link interceptor resolves them to the correct URL at runtime.
     // For versioned pages, prefix with the version directory so the Shell can resolve
     // cross-version links correctly (e.g. "v2/quickstart").
-    const versionPrefix = route.version && route.version !== (config.versioning?.current || "") ? `${route.version}/` : "";
+    const versionPrefix = versionPrefixFor(route, config);
     processed.html = processed.html.replace(
       /href="\.\/([^"]+)"/g,
       (_match, relPath) => `href="${versionPrefix}${relPath}"`
@@ -434,6 +458,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     async configResolved(resolvedConfig: any) {
       isDevMode = resolvedConfig?.command === "serve";
       await loadAll();
+      options.onSiteResolved?.(config, siteRoutes());
     },
 
     // Sandbox CSP: inject Content-Security-Policy meta tag when sandbox is enabled
@@ -623,8 +648,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
       // Serve route manifest as virtual module
       if (id === RESOLVED_ROUTES) {
-        const routesSrc = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-        const routeData = routesSrc.map((r) => ({
+        const routeData = siteRoutes().map((r) => ({
           id: r.id,
           filePath: r.filePath,
           urlPath: r.urlPath,
@@ -669,8 +693,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
       // Page loader — enumerates all pages with explicit imports so Vite can bundle them
       if (id === RESOLVED_PAGE_LOADER) {
-        const loaderRoutes = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-        const entries = loaderRoutes.map((r) => {
+        const entries = siteRoutes().map((r) => {
           // Validate route ID contains only safe path characters to prevent code injection
           if (!/^[\w.\/\-]+$/.test(r.id)) {
             throw new Error(`Invalid route id: ${r.id}`);
@@ -1294,7 +1317,12 @@ export default { ${exportNames.join(", ")} };
 
     // Build remark/rehype plugin arrays
     const remarkPlugins: any[] = [remarkGfm, [remarkFrontmatter, ["yaml"]], remarkMermaid, remarkMathToJsx];
-    const rehypePlugins: any[] = [];
+    const rehypePlugins: any[] = [rehypeSlug];
+    if (linkCheck) {
+      rehypePlugins.push(() => (tree: Root, file: { path: string }) => {
+        linkCheck.pages.set(file.path, collectPageLinks(tree));
+      });
+    }
 
     mdxPlugin = createMdxPlugin({
       remarkPlugins,

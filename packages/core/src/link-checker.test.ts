@@ -1,11 +1,30 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { extractInternalLinks, checkLinks, formatLinkCheckResults } from "./link-checker.js";
 import type { PageRoute } from "./routes.js";
-import type { TomeConfig } from "./config.js";
+import { TomeConfigSchema, type TomeConfig } from "./config.js";
+
+vi.mock("fs", async (importOriginal) => ({
+  ...await importOriginal<typeof import("fs")>(),
+  readFileSync: vi.fn(),
+}));
 
 // ── extractInternalLinks ────────────────────────────────
 
 describe("extractInternalLinks", () => {
+  it("ignores examples and frontmatter and keeps source lines and link destinations", () => {
+    const links = extractInternalLinks([
+      "---", "title: '[sample](/ignored)'", "---",
+      "```html", '<a href="/example">Example</a>', "```",
+      "~~~", "[example](/example)", "~~~",
+      "`[inline](/example)` and [real](/guide_(one) \"Read this\")",
+      "", '<LinkCard href="/guide" />',
+    ].join("\n"));
+    expect(links).toEqual([
+      { href: "/guide_(one)", line: 10 },
+      { href: "/guide", line: 12 },
+    ]);
+  });
+
   it("extracts markdown links", () => {
     const source = "Check the [quickstart](quickstart) guide.";
     const links = extractInternalLinks(source);
@@ -110,14 +129,14 @@ describe("extractInternalLinks", () => {
 // ── checkLinks ──────────────────────────────────────────
 
 describe("checkLinks", () => {
-  const mockConfig: TomeConfig = {
+  const mockConfig = TomeConfigSchema.parse({
     name: "Test Docs",
     theme: { preset: "amber", mode: "auto" },
     navigation: [],
     search: { provider: "local" },
     toc: { enabled: true, depth: 3 },
     strictLinks: false,
-  } as TomeConfig;
+  });
 
   function makeRoute(id: string, filePath: string, content: string): PageRoute {
     return {
@@ -130,17 +149,6 @@ describe("checkLinks", () => {
     };
   }
 
-  beforeEach(() => {
-    // Mock readFileSync to return controlled content
-    vi.mock("fs", async () => {
-      const actual = await vi.importActual("fs");
-      return {
-        ...actual,
-        readFileSync: vi.fn(),
-      };
-    });
-  });
-
   it("reports no broken links when all links are valid", async () => {
     const { readFileSync } = await import("fs");
     const routes: PageRoute[] = [
@@ -149,15 +157,25 @@ describe("checkLinks", () => {
     ];
 
     // index.md links to quickstart
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [quickstart](quickstart)")  // index headings
-      .mockReturnValueOnce("---\ntitle: QS\n---\n## Installation\nContent")           // quickstart headings
-      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [quickstart](quickstart)")  // index links
-      .mockReturnValueOnce("---\ntitle: QS\n---\n## Installation\nContent");          // quickstart links
+    vi.mocked(readFileSync)
+      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [quickstart](quickstart)")
+      .mockReturnValueOnce("---\ntitle: QS\n---\n## Installation\nContent");
 
     const result = checkLinks(routes, mockConfig);
     expect(result.ok).toBe(true);
     expect(result.broken).toHaveLength(0);
+  });
+
+  it("parses standalone MDX and checks only literal attributes and nested Markdown", async () => {
+    const { readFileSync } = await import("fs");
+    vi.mocked(readFileSync).mockReturnValueOnce([
+      "<Card>", "", "## Example", "", "[valid](/guide#example)", "",
+      '<a href={url}>computed</a>', '{/* [ignored](/comment) */}',
+      '<LinkCard href={\'/absent\'} />', "</Card>",
+    ].join("\n"));
+    const result = checkLinks([makeRoute("guide", "guide.mdx", "")], mockConfig);
+    expect(result.totalLinks).toBe(2);
+    expect(result.broken).toEqual([expect.objectContaining({ href: "/absent", line: 9 })]);
   });
 
   it("detects broken page reference", async () => {
@@ -166,14 +184,14 @@ describe("checkLinks", () => {
       makeRoute("index", "index.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\n## Heading\nContent")  // headings pass
-      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [missing](nonexistent)");  // links pass
+    vi.mocked(readFileSync)
+      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [missing](nonexistent)");
 
     const result = checkLinks(routes, mockConfig);
     expect(result.ok).toBe(false);
     expect(result.broken).toHaveLength(1);
     expect(result.broken[0].href).toBe("nonexistent");
+    expect(result.broken[0].line).toBe(4);
     expect(result.broken[0].reason).toContain("does not exist");
   });
 
@@ -184,11 +202,9 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\n## Overview\nContent")   // index headings
-      .mockReturnValueOnce("---\ntitle: QS\n---\n## Setup\nContent")          // quickstart headings
-      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [qs](quickstart#bad-anchor)")  // index links
-      .mockReturnValueOnce("---\ntitle: QS\n---\n## Setup\nContent");          // quickstart links
+    vi.mocked(readFileSync)
+      .mockReturnValueOnce("---\ntitle: Index\n---\n## Overview\nSee [qs](quickstart#bad-anchor)")
+      .mockReturnValueOnce("---\ntitle: QS\n---\n## Setup\nContent");
 
     const result = checkLinks(routes, mockConfig);
     expect(result.ok).toBe(false);
@@ -203,10 +219,8 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\n## Overview\nContent")
-      .mockReturnValueOnce("---\ntitle: QS\n---\n## Setup\nContent")
-      .mockReturnValueOnce("---\ntitle: Index\n---\nSee [qs](quickstart#setup)")
+    vi.mocked(readFileSync)
+      .mockReturnValueOnce("---\ntitle: Index\n---\n## Overview\nSee [qs](quickstart#setup)")
       .mockReturnValueOnce("---\ntitle: QS\n---\n## Setup\nContent");
 
     const result = checkLinks(routes, mockConfig);
@@ -226,8 +240,7 @@ describe("checkLinks", () => {
       ],
     } as TomeConfig;
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nNo links")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\nNo links");
 
     const result = checkLinks(routes, configWithNav);
@@ -243,9 +256,7 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nContent")
-      .mockReturnValueOnce("---\ntitle: QS\n---\nContent")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\nSee [qs](/quickstart)")
       .mockReturnValueOnce("---\ntitle: QS\n---\nContent");
 
@@ -260,9 +271,7 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nContent")
-      .mockReturnValueOnce("---\ntitle: QS\n---\nContent")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\nSee [qs](quickstart.md)")
       .mockReturnValueOnce("---\ntitle: QS\n---\nContent");
 
@@ -277,9 +286,7 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nContent")
-      .mockReturnValueOnce("---\ntitle: QS\n---\nContent")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\nSee [qs](./quickstart)")
       .mockReturnValueOnce("---\ntitle: QS\n---\nContent");
 
@@ -299,15 +306,45 @@ describe("checkLinks", () => {
       basePath: "/docs/",
     } as TomeConfig;
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nContent")
-      .mockReturnValueOnce("---\ntitle: Config\n---\nContent")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\nSee [config](/docs/reference/config)")
       .mockReturnValueOnce("---\ntitle: Config\n---\nContent");
 
     const result = checkLinks(routes, configWithBase);
     expect(result.ok).toBe(true);
     expect(result.broken).toHaveLength(0);
+  });
+
+  it("checks version, locale and generated API URLs against the matching route", async () => {
+    const { readFileSync } = await import("fs");
+    const routes = [
+      makeRoute("index", "index.md", ""),
+      { ...makeRoute("v1/index", "v1/index.md", ""), urlPath: "/v1" },
+      { ...makeRoute("fr/index", "fr/index.md", ""), urlPath: "/fr/" },
+      { ...makeRoute("api-reference", "__api-reference__", ""), urlPath: "/events" },
+    ];
+    vi.mocked(readFileSync)
+      .mockReturnValueOnce([
+        '[old](/docs/v1/?tab=1#setup-1 "Old guide")',
+        "[French](/docs/%66r/index.html#caf%C3%A9)",
+        "[API](/docs/events#operation)",
+        "[bad](/docs/v1?tab=1#missing)",
+      ].join("\n"))
+      .mockReturnValueOnce("## Setup\n\n## Setup")
+      .mockReturnValueOnce("# Café");
+    const result = checkLinks(routes, { ...mockConfig, basePath: "/docs/" });
+    expect(result.totalLinks).toBe(4);
+    expect(result.broken).toEqual([
+      expect.objectContaining({ line: 4, reason: expect.stringContaining("#missing") }),
+    ]);
+  });
+
+  it("does not treat static downloads as pages without an output directory", async () => {
+    const { readFileSync } = await import("fs");
+    vi.mocked(readFileSync).mockReturnValueOnce("[map](/x.png) [file](/manual.pdf?dl=1)");
+    const result = checkLinks([makeRoute("index", "index.md", "")], mockConfig);
+    expect(result.ok).toBe(true);
+    expect(result.totalLinks).toBe(2);
   });
 
   it("counts total links checked", async () => {
@@ -317,9 +354,7 @@ describe("checkLinks", () => {
       makeRoute("quickstart", "quickstart.md", ""),
     ];
 
-    (readFileSync as any)
-      .mockReturnValueOnce("---\ntitle: Index\n---\nContent")
-      .mockReturnValueOnce("---\ntitle: QS\n---\nContent")
+    vi.mocked(readFileSync)
       .mockReturnValueOnce("---\ntitle: Index\n---\n[a](quickstart) and [b](quickstart)")
       .mockReturnValueOnce("---\ntitle: QS\n---\n[c](index)");
 
