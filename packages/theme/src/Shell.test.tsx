@@ -402,6 +402,14 @@ describe("Shell search", () => {
     { id: "config", title: "Configuration", description: "Configure your site" },
   ];
 
+  // Pagefind loads with a real import, which the fake clock can't advance.
+  async function searchSettled() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+      await vi.dynamicImportSettled();
+    });
+  }
+
   // Helper to get the search modal overlay (position: fixed with z-index 1000)
   function getSearchModal(container: HTMLElement) {
     return container.querySelector('[style*="position: fixed"]') as HTMLElement;
@@ -432,7 +440,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Quick" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Quick Start")).toBeInTheDocument();
   });
@@ -442,7 +450,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "quick" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Quick Start")).toBeInTheDocument();
   });
@@ -452,7 +460,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Complete API" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("API Reference")).toBeInTheDocument();
   });
@@ -462,7 +470,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     expect(screen.queryByText("No results found")).not.toBeInTheDocument();
   });
 
@@ -471,7 +479,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "zzzznonexistent" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     expect(screen.getByText("No results found")).toBeInTheDocument();
   });
 
@@ -480,7 +488,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "a" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "ArrowDown" });
   });
@@ -491,7 +499,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "API Ref" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onNavigate).toHaveBeenCalledWith("api");
   });
@@ -502,7 +510,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "API" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     fireEvent.click(within(modal).getByText("API Reference"));
     expect(onNavigate).toHaveBeenCalledWith("api");
@@ -513,7 +521,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Configure" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Configuration")).toBeInTheDocument();
   });
