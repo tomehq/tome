@@ -110,10 +110,11 @@ Published sites show **Ask AI** only when `<basePath>/_tome/chat` reports that c
 
 ## McpConfig
 
+[Connect an MCP client](/guides/mcp) to search and read public docs on Tome Cloud or your own server.
+
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `enabled` | `boolean` | `true` | Generate `mcp.json` manifest at build time |
-| `server` | `boolean` | `false` | Enable MCP stdio server |
 | `includeContent` | `boolean` | `true` | Include page content in the manifest |
 | `excludePages` | `string[]` | `[]` | Page IDs to exclude |
 

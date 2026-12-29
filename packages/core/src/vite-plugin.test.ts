@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
 import { resolve } from "path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { build, resolveConfig } from "vite";
+import { callTool } from "./mcp-tools.js";
 import tomePlugin from "./vite-plugin.js";
 import { collectBuildFiles } from "./deploy.js";
 
@@ -465,6 +466,56 @@ describe("vite-plugin generateBundle", () => {
     }
     expect(emittedFiles.map(f => f.fileName)).not.toContain("hidden/index.html");
     expect(emittedFiles.map(f => f.fileName)).not.toContain("draft/index.html");
+  });
+
+  it("searches public MDX by language and version without an AI index", async () => {
+    const plugin = await createPlugin({
+      "pages/en/v2/install.mdx": "# Start\n\n## Install\n\n<Card title=\"Package manager\">Run setup.</Card>",
+      "pages/en/v1/install.md": "Old setup.",
+      "pages/fr/v2/install.md": "Installation du logiciel.",
+      "pages/en/v2/excluded.md": "Sensitive",
+      "pages/en/v2/hidden.md": "---\nhidden: true\n---\nSensitive",
+      "pages/en/v2/draft.md": "---\ndraft: true\n---\nSensitive",
+    }, `export default { name: "Test", baseUrl: "https://docs.example.com",
+      versioning: { current: "v2", versions: ["v2", "v1"] },
+      i18n: { locales: ["en", "fr"], fallback: true }, mcp: { excludePages: ["v2/excluded"] } };`);
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    expect(emittedFiles.some(f => f.fileName === "_tome/chat-index.json")).toBe(false);
+    const source = emittedFiles.find(f => f.fileName === "mcp.json")!.source;
+    expect(source).not.toMatch(/Sensitive|excluded|draft|hidden/);
+    const search = (query: string, scope = {}) =>
+      JSON.parse(callTool(JSON.parse(source), "search_docs", { query, ...scope }).content[0].text);
+    expect(search("How do I run setup?")).toEqual([expect.objectContaining({
+      url: "https://docs.example.com/v2/install#install", heading: "Install", text: expect.stringContaining("Package manager"),
+    })]);
+    expect(search("setup", { version: "v1" })[0].url).toBe("https://docs.example.com/v1/install");
+    expect(search("setup", { version: "v1", locale: "fr" })).toEqual([]);
+    expect(search("logiciel", { locale: "fr" })[0].url).toBe("https://docs.example.com/fr/v2/install");
+    expect(search("logiciel")).toEqual([]);
+  });
+
+  it("does not advertise disabled MCP or expose omitted content through search", async () => {
+    for (const enabled of [true, false]) {
+      const plugin = await createPlugin({
+        "pages/manual.md": "## Installation\n\nSensitive",
+      }, `export default { name: "Test", mcp: { enabled: ${enabled}, includeContent: false } };`);
+      const { ctx, emittedFiles } = makeMockContext();
+      await (plugin.generateBundle as Function).call(ctx, {}, {});
+      const manifest = emittedFiles.find(f => f.fileName === "mcp.json");
+      if (enabled) {
+        expect(manifest!.source).not.toContain("Sensitive");
+        const site = JSON.parse(manifest!.source);
+        expect(callTool(site, "search_docs", { query: "Sensitive" }).content[0].text).toBe("[]");
+        expect(callTool(site, "search_docs", { query: "Installation" }).content[0].text).toContain("/manual");
+        expect(callTool(site, "get_page", { url: "/manual" }).content[0].text).not.toContain("Sensitive");
+      } else {
+        expect(manifest).toBeUndefined();
+        for (const name of ["skill.md", "llms.txt", "robots.txt"]) {
+          expect(emittedFiles.find(f => f.fileName === name)!.source).not.toContain("mcp.json");
+        }
+      }
+    }
   });
 
   it("uses each version's MDX source and respects MCP exclusions", async () => {

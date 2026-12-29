@@ -29,6 +29,11 @@ name = "CHAT_RATE_LIMIT"
 namespace_id = "1210"
 simple = { limit = 10, period = 60 }
 
+[[ratelimits]]
+name = "MCP_RATE_LIMIT"
+namespace_id = "1211"
+simple = { limit = 60, period = 60 }
+
 [vars]
 CHAT_PROVIDER = "openai"
 CHAT_MODEL = "gpt-6-luna"

@@ -54,6 +54,7 @@ export default {
         {
           group: "Integrations",
           pages: [
+            "guides/mcp",
             "guides/api-reference",
             "guides/plugins",
             "guides/content-sources",

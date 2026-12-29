@@ -10,6 +10,7 @@ import { discoverPages, buildNavigation, versionPrefixFor, type PageRoute, type 
 import { collectPageLinks, type LinkCheckData } from "./link-checker.js";
 import type { Root } from "hast";
 import { visit } from "unist-util-visit";
+import remarkRehype from "remark-rehype";
 import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
 import { createRemarkParser, processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
@@ -20,9 +21,21 @@ import { providerScript } from "./analytics-client.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
-import { buildChatIndex, collectPassages } from "./chat-index.js";
+import { buildChatIndex, collectPassages, pageScope } from "./chat-index.js";
 import { serveChat } from "./chat-dev.js";
 import { extractMdxText } from "./mdx-text.js";
+
+// Offsets refer to the published Markdown, which can differ from the MDX source.
+// Keep only boundaries and anchors, so the manifest stores the text just once.
+const mcpParser = createRemarkParser().use(remarkRehype).use(rehypeSlug);
+function headingOffsets(markdown: string) {
+  const tree = mcpParser.runSync(mcpParser.parse(markdown));
+  return tree.children.flatMap(node =>
+    node.type === "element" && /^h[1-6]$/.test(node.tagName) && node.position
+      ? [[node.position.start.offset, node.position.end.offset, node.properties.id]]
+      : []
+  );
+}
 
 function escapeHtml(text: string) {
   return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -884,29 +897,35 @@ export default { ${exportNames.join(", ")} };
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
       const visibleRoutes = await visiblePages();
 
-      // Generate MCP manifest at build time (TOM-33)
-      if (config.mcp?.enabled !== false) {
+      const mcpEnabled = config.mcp?.enabled !== false;
+      if (mcpEnabled) {
+        const excluded = new Set(config.mcp?.excludePages);
+        const excludedFiles = new Set(visibleRoutes.filter(r => excluded.has(r.id)).map(r => r.absolutePath));
         const manifest = {
           name: config.name,
           version: "1.0.0",
           searchEndpoint,
+          ...(hasBaseUrl && { origin: new URL(siteUrl).origin }),
+          currentVersion: config.versioning?.current,
+          defaultLocale: config.i18n?.defaultLocale,
           pages: visibleRoutes
             .filter((r) => r.filePath !== "__api-reference__")
-            .filter((r) => !config.mcp?.excludePages?.includes(r.id))
+            .filter((r) => !excludedFiles.has(r.absolutePath))
             .map((r) => ({
+              ...pageScope(r, config),
               url: bp + r.urlPath,
               title: r.frontmatter.title,
               description: r.frontmatter.description || "",
               headings: r.page.headings,
               tags: r.frontmatter.tags || [],
-              ...(config.mcp?.includeContent !== false ? { content: r.page.markdown } : {}),
+              ...(config.mcp?.includeContent !== false ? { content: r.page.markdown, offsets: headingOffsets(r.page.markdown) } : {}),
             })),
         };
 
         this.emitFile({
           type: "asset",
           fileName: "mcp.json",
-          source: JSON.stringify(manifest, null, 2),
+          source: JSON.stringify(manifest),
         });
       }
 
@@ -1132,7 +1151,7 @@ export default { ${exportNames.join(", ")} };
         "|----------|------|-------------|",
         `| llms.txt | ${bp}/llms.txt | Lightweight page index with titles, descriptions, and URLs |`,
         `| llms-full.txt | ${bp}/llms-full.txt | Full raw markdown content of all pages |`,
-        `| MCP manifest | ${bp}/mcp.json | Machine-readable page metadata with headings and tags |`,
+        ...(mcpEnabled ? [`| MCP manifest | ${bp}/mcp.json | Machine-readable page metadata with headings and tags |`] : []),
         `| skill.md | ${bp}/skill.md | This file — agent capabilities and site structure |`,
         `| robots.txt | ${bp}/robots.txt | Crawler directives with AI agent permissions |`,
         `| Search API | ${bp}/search.json | Pagefind search index metadata for programmatic search |`,
@@ -1153,8 +1172,8 @@ export default { ${exportNames.join(", ")} };
         "",
         `1. **Quick overview**: Read \`${bp}/llms.txt\` for a page index with titles and URLs`,
         `2. **Full content**: Read \`${bp}/llms-full.txt\` for complete raw markdown of all pages`,
-        `3. **Structured data**: Parse \`${bp}/mcp.json\` for machine-readable metadata including headings, tags, and content`,
-        `4. **Search**: Use Pagefind search at \`${searchEndpoint}\` or check \`${bp}/search.json\` for index metadata`,
+        ...(mcpEnabled ? [`3. **Structured data**: Parse \`${bp}/mcp.json\` for machine-readable metadata including headings, tags, and content`] : []),
+        `${mcpEnabled ? 4 : 3}. **Search**: Use Pagefind search at \`${searchEndpoint}\` or check \`${bp}/search.json\` for index metadata`,
         "",
         "### Capabilities",
         "",
@@ -1215,7 +1234,7 @@ export default { ${exportNames.join(", ")} };
         `# llms.txt: ${siteUrl}/llms.txt`,
         `# llms-full.txt: ${siteUrl}/llms-full.txt`,
         `# skill.md: ${siteUrl}/skill.md`,
-        `# MCP manifest: ${siteUrl}/mcp.json`,
+        ...(mcpEnabled ? [`# MCP manifest: ${siteUrl}/mcp.json`] : []),
         "",
       ];
 

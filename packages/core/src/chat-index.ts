@@ -43,6 +43,18 @@ function* splitPassage({ text, rows }: Passage, limit: number) {
   if (part !== undefined) yield header + part;
 }
 
+export function pageScope(route: PageRoute, config: TomeConfig) {
+  const [sourceLocale] = route.filePath.split("/");
+  const defaultLocale = config.i18n?.defaultLocale;
+  // A locale fallback aliases the original file. Don't tag its text as a translation.
+  const fallback = !!route.locale && sourceLocale === defaultLocale && route.locale !== sourceLocale;
+  return {
+    version: route.version ?? config.versioning?.current,
+    locale: route.locale ?? defaultLocale,
+    fallback,
+  };
+}
+
 export function buildChatIndex(
   config: TomeConfig,
   siteUrl: string,
@@ -55,9 +67,8 @@ export function buildChatIndex(
     sections: [],
   };
   for (const route of routes) {
-    // A locale fallback aliases the original file. Don't tag its text as a translation.
-    const [sourceLocale] = route.filePath.split("/");
-    if (route.locale && sourceLocale === index.defaultLocale && route.locale !== sourceLocale) continue;
+    const { version, locale, fallback } = pageScope(route, config);
+    if (fallback) continue;
     for (const passage of passages.get(route.absolutePath) ?? []) {
       const { heading, anchor } = passage;
       const section = {
@@ -65,8 +76,8 @@ export function buildChatIndex(
         heading,
         url: siteUrl + route.urlPath + (anchor ? "#" + anchor : ""),
         text: "",
-        version: route.version ?? index.currentVersion,
-        locale: route.locale ?? index.defaultLocale,
+        version,
+        locale,
       };
       const limit = defaultChatBudget - chatSectionSize(section);
       for (const text of splitPassage(passage, limit)) index.sections.push({ ...section, text });

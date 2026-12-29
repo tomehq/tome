@@ -64,7 +64,6 @@ export const AiSchema = z.object({
 
 export const McpSchema = z.object({
   enabled: z.boolean().default(true),
-  server: z.boolean().default(false),
   includeContent: z.boolean().default(true),
   excludePages: z.array(z.string()).default([]),
 }).optional();

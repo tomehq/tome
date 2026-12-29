@@ -248,4 +248,4 @@ Parses exported functions, interfaces, and type aliases using the TypeScript com
 
 ### `tome mcp`
 
-Start the MCP (Model Context Protocol) stdio server for AI tool integration. Exposes documentation content as MCP resources and tools.
+Run `tome build` first. Then run `tome mcp` from the same directory to serve `out/mcp.json` over stdio. For remote access, see [Connect an MCP client](/guides/mcp).
