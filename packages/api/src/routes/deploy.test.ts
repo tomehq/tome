@@ -43,7 +43,7 @@ function mockDb(overrides: {
     prepare: vi.fn().mockImplementation((sql: string) => ({
       bind: vi.fn().mockReturnValue({
         first: vi.fn().mockImplementation(() => {
-          if (sql.includes("COUNT(*)") && sql.includes("deployments")) {
+          if (sql.includes("published AS count FROM deployment_usage")) {
             return Promise.resolve({ count: deployCount });
           }
           if (sql.includes("SUM") && sql.includes("total_size")) {
@@ -63,6 +63,13 @@ function mockDb(overrides: {
     })),
     batch: vi.fn().mockResolvedValue([]),
   } as unknown as D1Database;
+}
+
+async function deploymentEnv() {
+  const local = await createLocalEnv();
+  onTestFinished(local.dispose);
+  await local.env.TOME_DB.prepare("INSERT INTO users(id,email) VALUES ('u1','test@example.com')").run();
+  return local.env;
 }
 
 function makeApp(user: User) {
@@ -96,9 +103,8 @@ describe("deploy routes", () => {
     });
 
     it("creates a deployment for first-time deploy", async () => {
-      const db = mockDb({ project: null });
       const app = makeApp(communityUser);
-      const env = makeEnv(db);
+      const env = await deploymentEnv();
       const res = await app.request("/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -135,9 +141,11 @@ describe("deploy routes", () => {
     });
 
     it("allows cloud plan unlimited deployments", async () => {
-      const db = mockDb({ deployCount: 100, project: null });
       const app = makeApp(cloudUser);
-      const env = makeEnv(db);
+      const env = await deploymentEnv();
+      await env.TOME_DB.prepare("INSERT INTO projects(id,slug,user_id,name) VALUES ('p','docs','u1','docs')").run();
+      await env.TOME_DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+        INSERT INTO deployments(id,project_id,user_id) SELECT i,'p','u1' FROM n`).run();
       const res = await app.request("/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

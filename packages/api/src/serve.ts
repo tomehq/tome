@@ -85,6 +85,9 @@ const CONTENT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   xml: "application/xml",
   txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  wasm: "application/wasm",
+  avif: "image/avif",
   map: "application/json",
   webmanifest: "application/manifest+json",
 };
@@ -96,42 +99,91 @@ function guessContentType(path: string): string {
 
 export const PRIVATE_CACHE_CONTROL = "private, no-store";
 
+export function candidates(path: string, fallbacks = ["404.html", "index.html"]) {
+  const clean = path.replace(/^\/+|\/+$/g, "") || "index.html";
+  return [...new Set([clean, clean + "/index.html", clean + ".html", ...fallbacks])];
+}
+
+export interface Snapshot {
+  deployment_id: string | null;
+  snapshot: number;
+  files: string;
+  redirects: string | null;
+}
+
+function normalizePath(path: string) {
+  return path.replace(/\/+$/, "") || "/";
+}
+
+// Tome also emits a meta-refresh sibling for each rule. Block that sibling
+// too when a rule is unsafe, or the browser could still follow it.
+function redirect(rules: string, path: string, origin: string, search: string, headers: Headers) {
+  const destinations = new Map<string, { target: string; status: number }>();
+  for (const line of rules.split("\n")) {
+    const [from, target, status = "301", condition] = line.trim().split(/\s+/);
+    if (!from.startsWith("/") || !target || condition || !/^(301|302|303|307|308)$/.test(status)) continue;
+    if (from.includes("*") || target.includes("*") || /\/:\w/.test(from) || /[\/=]:\w/.test(target)) continue;
+    const source = normalizePath(from);
+    if (target.startsWith("/") && !target.startsWith("//") && normalizePath(target) === source) continue;
+    for (const path of [source, source === "/" ? "/index.html" : source + ".html"]) {
+      // The first matching rule wins, as on other hosts.
+      if (!destinations.has(path)) destinations.set(path, { target, status: Number(status) });
+    }
+  }
+  const seen = new Set<string>();
+  let current = path;
+  const blocked = () => new Response("Invalid redirect", { status: 404, headers });
+  while (destinations.has(current)) {
+    if (seen.has(current)) return blocked();
+    seen.add(current);
+    const to = destinations.get(current)!.target;
+    if (!/^(?:\/(?!\/)|https?:\/\/)/i.test(to) || /[\\\x00-\x1f]/.test(to)) return blocked();
+    let url: URL;
+    try { url = new URL(to, origin); } catch { return blocked(); }
+    if (url.pathname.startsWith("//")) return blocked();
+    if (url.origin !== origin) break;
+    current = normalizePath(url.pathname);
+  }
+  if (!seen.size) return null;
+  const { target, status } = destinations.get(path)!;
+  const url = new URL(target, origin);
+  if (!url.search) url.search = search;
+  headers.set("Location", target.startsWith("/") ? url.pathname + url.search + url.hash : url.href);
+  return new Response(null, { status, headers });
+}
+
 export async function serveFromR2(
   prefix: string,
   path: string,
   bucket: R2Bucket,
   isPrivate = false,
+  deployment?: Snapshot,
+  origin = "https://localhost",
+  search = "",
 ): Promise<Response> {
   const headers = new Headers();
   if (isPrivate) headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
-
-  const clean = path.replace(/^\/+/, "") || "index.html";
-  if (clean.includes("..")) {
-    return new Response("Bad request", { status: 400, headers });
+  if (path.includes("..")) return new Response("Bad request", { status: 400, headers });
+  const files = deployment?.snapshot ? JSON.parse(deployment.files) : null;
+  const rules = files && deployment?.redirects;
+  if (!isPrivate) headers.set("Cache-Control", "public, max-age=60, s-maxage=600");
+  if (rules) {
+    const result = redirect(rules, "/" + path.replace(/^\/+|\/+$/g, ""), origin, search, headers);
+    if (result) return result;
   }
-
-  async function serveFile(file: string, status = 200) {
-    const object = await bucket.get(`${prefix}/${file}`);
-    if (!object) return null;
-
-    headers.set("Content-Type", object.httpMetadata?.contentType ?? guessContentType(file));
+  // Sites on the old layout keep opening unknown paths in the app.
+  const paths = files ? candidates(path) : candidates(path, ["index.html", "404.html"]);
+  for (const file of paths) {
+    if (files && !Object.hasOwn(files, file)) continue;
+    const object = await bucket.get(files ? files[file] : prefix + "/" + file);
+    if (!object) continue;
+    const fallback = file !== paths[0] && file === "404.html";
+    const metadata = object.httpMetadata?.contentType;
+    headers.set("Content-Type", metadata && metadata !== "application/octet-stream" ? metadata : guessContentType(file));
     headers.set("ETag", object.etag);
-    if (!isPrivate) headers.set("Cache-Control", "public, max-age=60, s-maxage=600");
-    return new Response(object.body, { status, headers });
+    return new Response(object.body, { status: fallback ? 404 : 200, headers });
   }
-
-  const exact = await serveFile(clean);
-  if (exact) return exact;
-
-  if (!clean.includes(".")) {
-    const directory = await serveFile(`${clean}/index.html`);
-    if (directory) return directory;
-  }
-
-  if (clean !== "index.html") {
-    const root = await serveFile("index.html");
-    if (root) return root;
-  }
-
-  return await serveFile("404.html", 404) ?? new Response("Not found", { status: 404, headers });
+  // A site without files can get its first deployment at any moment.
+  if (!isPrivate) headers.delete("Cache-Control");
+  return new Response("Not found", { status: 404, headers });
 }

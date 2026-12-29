@@ -123,7 +123,7 @@ Authenticate with Tome Cloud.
 tome login
 ```
 
-Prompts for email and sends a magic link. Stores the API token locally.
+Asks for the API token from [Settings](https://tome.center/dashboard/settings) in the Tome dashboard and stores it in `~/.tome/config`.
 
 ---
 

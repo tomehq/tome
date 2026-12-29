@@ -124,7 +124,7 @@ describe("serveFromR2", () => {
     expect(await res.text()).toBe("<h1>Hi</h1>");
   });
 
-  it("serves root index.html for unknown paths (SPA fallback)", async () => {
+  it("serves root index.html for unknown paths with HTTP 200 when there is no 404.html", async () => {
     const bucket = mockBucket({
       "sites/my-docs/index.html": { body: "<html>root</html>" },
     });

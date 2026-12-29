@@ -4,7 +4,7 @@
  */
 
 import type { DeployConfig, DeployResult } from "./deploy.js";
-import { collectBuildFiles, computeFileHashes } from "./deploy.js";
+import { collectBuildFiles, computeFileHashes, uploadFiles } from "./deploy.js";
 
 // ── TYPES ────────────────────────────────────────────────
 
@@ -235,31 +235,7 @@ export async function deployPreview(config: PreviewConfig, outDir: string): Prom
     console.log(`  Skipping ${skipped} unchanged files`);
   }
 
-  // Step 2: Upload each needed file
-  if (needed.length > 0) {
-    console.log(`  Uploading ${needed.length} files...`);
-    for (const filePath of needed) {
-      const content = files.get(filePath);
-      if (!content) continue;
-
-      const uploadRes = await fetch(`${config.apiUrl}/api/deploy/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${config.token}`,
-          "X-Deployment-Id": deploymentId,
-          "X-File-Path": filePath,
-          "X-File-Hash": manifest[filePath],
-          "Content-Type": "application/octet-stream",
-        },
-        body: content,
-      });
-
-      if (!uploadRes.ok) {
-        const err = await uploadRes.json().catch(() => ({ error: uploadRes.statusText }));
-        throw new Error(`Upload failed for ${filePath}: ${(err as { error: string }).error}`);
-      }
-    }
-  }
+  await uploadFiles(config, deploymentId, files, manifest, needed);
 
   // Step 3: Finalize preview deployment
   console.log("  Finalizing preview...");

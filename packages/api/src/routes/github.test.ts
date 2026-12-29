@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import { Hono } from "hono";
+import app from "../index.js";
 import { github } from "./github.js";
 import { auth } from "../middleware/auth.js";
 import { createLocalEnv } from "../test-support/local-env.js";
@@ -33,6 +34,7 @@ beforeEach(async () => {
   // GitHub failures are logged on purpose. Keep them out of the test output.
   vi.spyOn(console, "error").mockImplementation(() => {});
   await env.TOME_DB.batch([
+    env.TOME_DB.prepare("DELETE FROM deployments"),
     env.TOME_DB.prepare("DELETE FROM projects"),
     env.TOME_DB.prepare("DELETE FROM users"),
   ]);
@@ -94,7 +96,7 @@ function stubGitHub({
       return Response.json({ permission, role_name: permission, user: { id: memberId, login: `user-${memberId}` } });
     }
     if (path.endsWith("/dispatches")) return dispatch();
-    if (path.endsWith("/comments")) return comment();
+    if (path.endsWith("/comments") || path.endsWith("/comments/1")) return comment();
     return Response.json({ message: "Not Found", status: "404" }, { status: 404 });
   });
 
@@ -382,7 +384,55 @@ describe("builds started by a webhook", () => {
     expect(github.dispatches()).toHaveLength(1);
     expect.soft(body).toMatchObject({ ok: false, builds: [{ slug: "acme-docs", dispatched: false }] });
     expect.soft(body.builds?.[0].reason).toContain(`${status}: ${message}`);
-    expect(github.comments()).toEqual([]);
+    if (send === openPullRequest) {
+      expect(github.comments()).toHaveLength(1);
+      expect(github.comments()[0].body).toContain("Preview failed");
+    } else expect(github.comments()).toEqual([]);
+  });
+
+  it("updates one comment through failure, reopen, publish and close", async () => {
+    await insertConnectedProject("p2", OWNER.id, "acme-docs");
+    const git = stubGitHub({ permissions: { [OWNER.githubId]: "write" } });
+    const pr = (action: string, sha: string) => sendWebhook("pull_request", {
+      action, number: 7, repository, pull_request: {
+        head: { ref: "guide", sha, repo: repository }, base: { ref: "main", repo: repository },
+      },
+    });
+    const failure = (sha: string) => sendWebhook("workflow_run", {
+      action: "completed", repository, workflow_run: { event: "workflow_dispatch", conclusion: "failure",
+        path: ".github/workflows/tome-deploy.yml", display_title: "Tome preview acme-docs #7",
+        head_branch: "guide", head_sha: sha },
+    });
+    await pr("opened", "abc");
+    await pr("synchronize", "def");
+    await failure("abc");
+    const edits = () => git.requests.filter(r => r.method === "PATCH");
+    expect(edits()).toHaveLength(1);
+    await failure("def");
+    expect(edits().at(-1)?.body).toContain("Preview failed");
+    await pr("closed", "def");
+    await pr("reopened", "def");
+    expect(git.dispatches()).toHaveLength(3);
+    const post = (route: string, body: string, headers = {}) => app.request("/api/deploy/" + route, {
+      method: "POST", body, headers: { Host: "localhost", Authorization: "Bearer " + OWNER.token, ...headers },
+    }, env);
+    const stale = await post("start", JSON.stringify({ slug: "acme-docs", preview: true,
+      branch: "guide", commitSha: "abc", files: { "index.html": "index" } }));
+    expect(stale.status).toBe(409);
+    const started = await post("start", JSON.stringify({ slug: "acme-docs", preview: true,
+      branch: "guide", commitSha: "def", files: { "index.html": "index" } }));
+    const { deploymentId } = await started.json() as { deploymentId: string };
+    expect((await post("upload", "docs", { "X-File-Path": "index.html",
+      "X-File-Hash": "index", "X-Deployment-Id": deploymentId })).status).toBe(200);
+    expect((await post("finalize", JSON.stringify({ deploymentId }))).status).toBe(200);
+    await failure("def");
+    expect(edits().at(-1)?.body).toContain("Preview ready at https://acme-docs--guide.tome.center");
+    expect(edits().at(-1)?.body).toContain("def");
+    await pr("closed", "def");
+    expect(git.comments()).toHaveLength(1);
+    expect(edits().every(r => r.path === "/repos/acme/docs/issues/comments/1")).toBe(true);
+    expect((await env.TOME_BUCKET.list()).objects).toHaveLength(0);
+    expect(await env.TOME_DB.prepare("SELECT status FROM deployments").first("status")).toBe("expired");
   });
 });
 

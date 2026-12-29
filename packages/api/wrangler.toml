@@ -10,7 +10,7 @@ routes = [
 ]
 
 [triggers]
-crons = ["0 0 * * *"]
+crons = ["0 0 * * *", "*/15 * * * *"]
 
 [observability]
 enabled = true

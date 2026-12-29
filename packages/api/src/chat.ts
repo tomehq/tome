@@ -1,7 +1,7 @@
 import { createChatHandler, type ChatResult } from "@tomehq/core/chat-handler";
 import type { ChatIndex } from "@tomehq/core/chat";
 import { PLAN_LIMITS } from "./plan-limits.js";
-import { sitePrefix } from "./site-address.js";
+import { activeFile } from "./active-file.js";
 import type { Env } from "./types.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -140,13 +140,13 @@ export async function hostedChat(
   }
   const apiKey = env.CHAT_API_KEY?.trim();
   const enabled = !!apiKey && !!project.has_chat && project.used < project.limit;
-  const key = `${sitePrefix(slug)}/_tome/chat-index.json`;
+  const options = { deploymentId: project.deployment_id };
   const indexError = () => {
     console.error("Chat index lookup failed", slug);
     return undefined;
   };
   if (request.method === "GET") {
-    const file = enabled && await env.TOME_BUCKET.head(key).catch(indexError);
+    const file = enabled && await activeFile(env, slug, "_tome/chat-index.json", { ...options, head: true }).catch(indexError);
     if (file === undefined) return Response.json({ available: false }, { status: 503, headers });
     return Response.json(file && !indexTooLarge(slug, file.size)
       ? { available: true, saved: true } : { available: false }, { headers });
@@ -167,7 +167,7 @@ export async function hostedChat(
     return new Response(null, { status: 503, headers });
   }
 
-  const file = await env.TOME_BUCKET.get(key).catch(indexError);
+  const file = await activeFile(env, slug, "_tome/chat-index.json", options).catch(indexError);
   if (!file) return chatUnavailable();
   if (indexTooLarge(slug, file.size)) {
     await file.body.cancel().catch(indexError);

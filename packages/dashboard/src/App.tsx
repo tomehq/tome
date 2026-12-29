@@ -1,3 +1,4 @@
+import { DeploymentHistory, type Deployment } from "./DeploymentHistory";
 import React, { useState, useEffect, useCallback } from "react";
 import EditorPage from "./EditorPage";
 import ChatPage from "./ChatPage";
@@ -24,16 +25,6 @@ interface Project {
   totalSize: number;
   url: string | null;
   createdAt: string;
-}
-
-interface Deployment {
-  id: string;
-  status: string;
-  fileCount: number;
-  totalSize: number;
-  createdAt: string;
-  finalizedAt: string | null;
-  url: string | null;
 }
 
 interface DomainStatus {
@@ -305,9 +296,14 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 }
 .action-link-white:hover{transform:scale(1.04);letter-spacing:0.2px}
 
-.status-live{color:var(--green)}
-.status-uploading{color:var(--yellow)}
-.status-failed{color:var(--red)}
+.deploy-status{
+  font:600 11px Inter,sans-serif;text-transform:uppercase;letter-spacing:.5px;
+  padding:3px 10px;border-radius:4px;justify-self:start;
+  background:var(--coralD);color:var(--txM)
+}
+.deploy-status.status-live{background:rgba(21,128,61,.1);color:var(--green)}
+.deploy-status.status-failed{background:rgba(185,28,28,.1);color:var(--red)}
+.deploy-status a{color:inherit}
 
 .card{
   background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:24px;
@@ -1090,13 +1086,7 @@ function ProjectsPage({ token }: { token: string }) {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                   <span style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 22, color: "var(--tx)" }}>{p.slug}</span>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{
-                      fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
-                      textTransform: "uppercase", letterSpacing: "0.5px",
-                      padding: "3px 10px", borderRadius: 4,
-                      background: p.deployStatus === "live" ? "rgba(21,128,61,0.1)" : p.deployStatus === "failed" ? "rgba(185,28,28,0.1)" : "var(--coralD)",
-                      color: p.deployStatus === "live" ? "var(--green)" : p.deployStatus === "failed" ? "var(--red)" : "var(--txM)",
-                    }}>
+                    <span className={"deploy-status status-" + p.deployStatus}>
                       {p.deployStatus ?? "No deploys"}
                     </span>
                     <button
@@ -1255,14 +1245,10 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
     }
   };
 
-  const deleteDeployment = async (deploymentId: string) => {
-    if (!window.confirm("Delete this deployment? This cannot be undone.")) return;
-    try {
-      await api(`/api/deploy/projects/${slug}/deployments/${deploymentId}`, { method: "DELETE", token });
-      loadData();
-    } catch {
-      // silently fail
-    }
+  const changeDeployment = async (id: string, restore: boolean) => {
+    const path = `/api/deploy/projects/${slug}/deployments/${id}`;
+    await api(restore ? path + "/restore" : path, { method: restore ? "POST" : "DELETE", token });
+    await loadData();
   };
 
   const deleteProject = async () => {
@@ -1379,9 +1365,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
     return <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>;
   }
 
-  const gridCols = "2fr 1fr 1fr 1fr 1.5fr auto";
   const activeDeployment = deployments.find((d) => d.status === "live");
-  const latestDeployment = deployments[0];
 
   return (
     <div className="rv">
@@ -1416,9 +1400,9 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
             Editor
           </button>
-          {latestDeployment?.url && (
+          {activeDeployment?.url && (
               <a
-                href={latestDeployment.url}
+                href={activeDeployment.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn-primary"
@@ -1447,7 +1431,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Total Assets</div>
             <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 24, fontWeight: 400, color: "var(--tx)" }}>
-              {(latestDeployment?.fileCount ?? 0).toLocaleString()} <span style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>Files</span>
+              {(activeDeployment?.fileCount ?? 0).toLocaleString()} <span style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>Files</span>
             </div>
           </div>
         </LiquidRing>
@@ -1455,7 +1439,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Total Size</div>
             <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 24, fontWeight: 400, color: "var(--tx)" }}>
-              {formatBytes(latestDeployment?.totalSize ?? 0)}
+              {formatBytes(activeDeployment?.totalSize ?? 0)}
             </div>
           </div>
         </LiquidRing>
@@ -1588,44 +1572,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)" }}>Deployments</h3>
         </div>
-        {deployments.length === 0 ? (
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>No deployments yet.</p>
-        ) : (
-          <div className="deploy-table-wrap">
-            <div className="table-header" style={{ gridTemplateColumns: gridCols }}>
-              <span>Deployment ID</span><span>Status</span><span>Files</span><span>Size</span><span>Created</span><span>Action</span>
-            </div>
-            {deployments.map((d) => (
-              <div key={d.id} className="table-row" style={{ gridTemplateColumns: gridCols }}>
-                <span style={{ fontFamily: '"Fira Code", monospace', fontSize: 12, color: d.status === "live" ? "var(--coral)" : "var(--tx2)" }}>{d.id.slice(0, 12)}</span>
-                <span>
-                  <span style={{
-                    fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
-                    textTransform: "uppercase", letterSpacing: "0.3px",
-                    padding: "3px 10px", borderRadius: 4,
-                    background: d.status === "live" ? "rgba(21,128,61,0.1)" : d.status === "failed" ? "rgba(185,28,28,0.1)" : "var(--coralD)",
-                    color: d.status === "live" ? "var(--green)" : d.status === "failed" ? "var(--red)" : "var(--txM)",
-                  }}>
-                    {d.status === "live" ? "LIVE" : d.status === "failed" ? "FAILED" : "SUPERSEDED"}
-                  </span>
-                </span>
-                <span>{d.fileCount.toLocaleString()}</span>
-                <span>{formatBytes(d.totalSize)}</span>
-                <span>{timeAgo(d.createdAt)}</span>
-                <span>
-                  <button
-                    className="btn-ghost btn-sm"
-                    style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 0, borderRadius: 4 }}
-                    onClick={() => deleteDeployment(d.id)}
-                    title={d.id === activeDeployment?.id ? "Delete active deployment (site will go offline)" : "Delete deployment"}
-                  >
-                    Delete
-                  </button>
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        <DeploymentHistory deployments={deployments} onChange={changeDeployment} formatBytes={formatBytes} />
       </div>
 
       {/* Custom Domains */}

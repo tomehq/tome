@@ -1,3 +1,5 @@
+import { previewResult } from "../preview-builds.js";
+import { deletePrefix, drainRetired, publishSnapshot, saveFile, startSnapshot, storageSql } from "../snapshots.js";
 import { Hono } from "hono";
 import type { Env, User } from "../types.js";
 import { isProjectSlug, previewBranchSlug, sitePrefix, siteUrl } from "../site-address.js";
@@ -11,6 +13,9 @@ interface Deployment {
   project_id: string;
   branch_slug: string | null;
   status: string;
+  display_status: string;
+  pr_number: number | null;
+  commit_sha: string | null;
   file_count: number;
   total_size: number;
   created_at: string;
@@ -19,7 +24,11 @@ interface Deployment {
 
 function ownedDeployment(db: D1Database, id: string, userId: string) {
   return db.prepare(
-    `SELECT d.*, p.slug FROM deployments d JOIN projects p ON d.project_id = p.id
+    `SELECT d.*, p.slug, CASE
+       WHEN d.status = 'live' AND d.branch_slug IS NULL AND p.active_deployment_id IS NOT d.id THEN 'archived'
+       WHEN d.status = 'live' AND d.expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now') THEN 'expired'
+       WHEN d.status = 'uploading' AND datetime(d.created_at) <= datetime('now','-1 hour') THEN 'failed'
+       ELSE d.status END AS display_status FROM deployments d JOIN projects p ON d.project_id = p.id
      WHERE d.id = ? AND d.user_id = ? AND p.user_id = ?`
   ).bind(id, userId, userId).first<Deployment>();
 }
@@ -47,8 +56,17 @@ deploy.post("/start", async (c) => {
     files: Record<string, string>; // { relativePath: sha256Hash }
   }>();
 
-  if (!body.files) {
+  if (!body.files || typeof body.files !== "object" || Array.isArray(body.files)
+    || !Object.keys(body.files).length || Object.values(body.files).some(value => typeof value !== "string" || value.length > 128)) {
     return c.json({ error: "Missing files manifest" }, 400);
+  }
+
+  const paths = Object.keys(body.files);
+  for (const path of paths) {
+    if (!path || /[\\\x00-\x1f]/.test(path) || path.split("/").some(p => !p || p === "." || p === "..")
+      || new TextEncoder().encode(path).length > 850) {
+      return c.json({ error: `Invalid file path "${path}". Update the Tome CLI and use relative paths with forward slashes.` }, 400);
+    }
   }
 
   if (!isProjectSlug(body.slug)) {
@@ -84,16 +102,9 @@ deploy.post("/start", async (c) => {
 
   // Check monthly deployment limit
   if (planLimits.deployments > 0) {
-    const monthStart = new Date();
-    monthStart.setDate(1);
-    monthStart.setHours(0, 0, 0, 0);
-
     const deployCount = await c.env.TOME_DB.prepare(
-      `SELECT COUNT(*) as count FROM deployments
-       WHERE user_id = ? AND created_at >= ?`
-    )
-      .bind(user.id, monthStart.toISOString())
-      .first<{ count: number }>();
+      "SELECT published AS count FROM deployment_usage WHERE user_id = ? AND month = date('now','start of month')"
+    ).bind(user.id).first<{ count: number }>();
 
     if ((deployCount?.count ?? 0) >= planLimits.deployments) {
       return c.json(
@@ -111,13 +122,8 @@ deploy.post("/start", async (c) => {
 
   // Check storage limit
   if (planLimits.storage > 0) {
-    const storageUsed = await c.env.TOME_DB.prepare(
-      `SELECT COALESCE(SUM(d.total_size), 0) as total FROM deployments d
-       JOIN projects p ON d.project_id = p.id
-       WHERE p.user_id = ? AND d.status = 'live'
-         AND (d.expires_at IS NULL OR d.expires_at > ?)`
-    )
-      .bind(user.id, new Date().toISOString())
+    const storageUsed = await c.env.TOME_DB.prepare(storageSql)
+      .bind(user.id, new Date().toISOString(), body.slug, branchSlug)
       .first<{ total: number }>();
 
     const limitBytes = planLimits.storage * 1024 * 1024;
@@ -137,72 +143,44 @@ deploy.post("/start", async (c) => {
     }
   }
 
-  // Find or create project
-  let project = await c.env.TOME_DB.prepare(
-    "SELECT * FROM projects WHERE slug = ? AND user_id = ?"
-  )
-    .bind(body.slug, user.id)
-    .first();
+  const db = c.env.TOME_DB;
+  await db.prepare(`INSERT INTO projects (id, user_id, slug, name)
+    VALUES (?, ?, ?, ?) ON CONFLICT(slug) DO NOTHING`)
+    .bind(crypto.randomUUID(), user.id, body.slug, body.slug).run();
+  const project = await db.prepare("SELECT id FROM projects WHERE slug = ? AND user_id = ?")
+    .bind(body.slug, user.id).first<{ id: string }>();
+  if (!project) return c.json({ error: "Project slug already taken" }, 409);
 
-  if (!project) {
-    // Check if slug is taken by another user
-    const existing = await c.env.TOME_DB.prepare(
-      "SELECT id FROM projects WHERE slug = ?"
-    )
-      .bind(body.slug)
-      .first();
-
-    if (existing) {
-      return c.json({ error: `Slug "${body.slug}" is already taken. Please choose a different project name.` }, 409);
-    }
-
-    const projectId = crypto.randomUUID();
-    await c.env.TOME_DB.prepare(
-      "INSERT INTO projects (id, user_id, slug, name) VALUES (?, ?, ?, ?)"
-    )
-      .bind(projectId, user.id, body.slug, body.slug)
-      .run();
-    project = { id: projectId, slug: body.slug, active_deployment_id: null };
-  }
-
-  // Determine which files need uploading (diff against current deployment)
-  const needed: string[] = [];
-  const activeDeploymentId = project.active_deployment_id as string | null;
-
-  if (activeDeploymentId && !branchSlug) {
-    // Check existing files in R2
-    for (const [filePath, hash] of Object.entries(body.files)) {
-      const key = `${sitePrefix(body.slug)}/${filePath}`;
-      const existing = await c.env.TOME_BUCKET.head(key);
-
-      if (!existing || existing.customMetadata?.hash !== hash) {
-        needed.push(filePath);
+  // A workflow_dispatch run has GITHUB_SHA and GITHUB_REF_NAME but no
+  // pull_request payload. Older CLIs therefore omit the PR number.
+  if (branchSlug && body.prNumber == null && body.commitSha) {
+    const builds = await db.prepare(`SELECT b.pr_number, b.sha FROM preview_builds b
+      JOIN projects p ON b.project_id = p.id AND b.repository = p.github_repo
+      WHERE b.project_id = ? AND b.branch = ? AND (b.sha = ? OR b.state != 'closed')
+      ORDER BY b.sha = ? DESC LIMIT 2`)
+      .bind(project.id, body.branch, body.commitSha, body.commitSha).all<{ pr_number: number; sha: string }>();
+    // A delayed workflow may be starting after a newer push. Do not let it
+    // publish as an unrelated manual preview and overwrite the newer commit.
+    if (builds.results.length) {
+      const [first, second] = builds.results;
+      if (first.sha !== body.commitSha || second?.sha === first.sha) {
+        return c.json({ error: "This preview commit is stale or matches multiple pull requests" }, 409);
       }
+      body.prNumber = first.pr_number;
     }
-  } else {
-    // First deploys and previews need a complete file set.
-    needed.push(...Object.keys(body.files));
   }
-
-  // Create deployment record
-  const deploymentId = crypto.randomUUID();
-  await c.env.TOME_DB.prepare(
-    `INSERT INTO deployments (id, project_id, user_id, status, file_count,
-       branch_slug, branch, expires_at, pr_number, commit_sha, has_chat)
-     VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(deploymentId, project.id, user.id, Object.keys(body.files).length,
-      branchSlug, branchSlug ? body.branch : null, expiresAt,
-      branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null,
-      Object.hasOwn(body.files, "_tome/chat-index.json") ? 1 : 0)
-    .run();
+  const snapshot = await startSnapshot(db, body, {
+    userId: user.id, projectId: project.id, monthlyLimit: planLimits.deployments, branchSlug, expiresAt,
+  });
+  if (!snapshot) return c.json({ error: "Monthly deployment or upload attempt limit reached" }, 403);
+  const { deploymentId, needed } = snapshot;
 
   return c.json({
     deploymentId,
     ...(branchSlug && { previewUrl: siteUrl(body.slug, branchSlug) }),
     needed, // files the client should upload
-    total: Object.keys(body.files).length,
-    skipped: Object.keys(body.files).length - needed.length,
+    total: paths.length,
+    skipped: paths.length - needed.length,
   });
 });
 
@@ -222,28 +200,26 @@ deploy.post("/upload", async (c) => {
   if (!deployment || !isProjectSlug(deployment.slug)) {
     return c.json({ error: "Deployment not found" }, 404);
   }
-  if (deployment.status !== "uploading") {
-    return c.json({ error: "Invalid or finalized deployment" }, 400);
+  if (!["uploading", "live", "previous"].includes(deployment.display_status)) {
+    return c.json({ error: "Deployment no longer available" }, 400);
   }
 
   const body = await c.req.arrayBuffer();
-  const prefix = sitePrefix(deployment.slug, deployment.branch_slug ? deployment.id : undefined);
-  const key = `${prefix}/${filePath}`;
-
-  await c.env.TOME_BUCKET.put(key, body, {
-    customMetadata: { hash: fileHash, deploymentId },
-    httpMetadata: {
-      contentType: guessContentType(filePath),
-    },
-  });
-
-  // Track total size
-  await c.env.TOME_DB.prepare(
-    "UPDATE deployments SET total_size = total_size + ? WHERE id = ?"
-  )
-    .bind(body.byteLength, deploymentId)
-    .run();
-
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", body)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  if (/^[0-9a-f]{64}$/i.test(fileHash) && fileHash.toLowerCase() !== digest) {
+    return c.json({ error: "Content does not match file hash" }, 400);
+  }
+  if (filePath === "_redirects" && body.byteLength > 256 * 1024) {
+    return c.json({ error: "Redirects exceed 256 KB" }, 413);
+  }
+  const user = c.get("user");
+  const limit = (PLAN_LIMITS[user.plan] ?? PLAN_LIMITS.community).storage * 1024 * 1024;
+  const result = await saveFile(c.env, deployment, user.id, filePath, body, digest, limit);
+  if (result === "mismatch") return c.json({ error: "Content does not match deployment manifest" }, 400);
+  if (result === "unavailable") return c.json({ error: "File upload interrupted. Retry this file." }, 503);
+  if (result === "full") return c.json({ error: "Storage limit reached" }, 403);
+  if (result === "conflict") return c.json({ error: "Unexpected file or different content" }, 409);
   return c.json({ ok: true, path: filePath, size: body.byteLength });
 });
 
@@ -263,44 +239,28 @@ deploy.post("/finalize", async (c) => {
 
   if (!isProjectSlug(deployment.slug)) return c.json({ error: "Invalid project slug" }, 400);
 
-  if (deployment.status !== "uploading") {
+  if (deployment.display_status !== "uploading") {
     return c.json({ error: "Deployment already finalized" }, 400);
   }
 
   const { slug, branch_slug, project_id } = deployment;
   const url = siteUrl(slug, branch_slug);
-  const db = c.env.TOME_DB;
-  // Only supersede the live preview if this upload is still pending inside the batch.
-  // Otherwise a concurrent retry could delete the files it just published.
-  const activate = branch_slug
-    ? db.prepare(
-        `UPDATE deployments SET status = 'superseded'
-         WHERE project_id = ? AND branch_slug = ? AND status = 'live'
-           AND EXISTS (SELECT 1 FROM deployments WHERE id = ? AND status = 'uploading')
-         RETURNING id`
-      ).bind(project_id, branch_slug, deployment.id)
-    : db.prepare(
-        "UPDATE projects SET active_deployment_id = ?, updated_at = datetime('now') WHERE id = ?"
-      ).bind(deployment.id, project_id);
-
-  const [previous, published] = await db.batch<{ id: string }>([
-    activate,
-    db.prepare(
-      `UPDATE deployments SET status = 'live', finalized_at = datetime('now'), url = ?
-       WHERE id = ? AND status = 'uploading'`
-    ).bind(url, deployment.id),
-  ]);
-  if (!published.meta.changes) {
-    return c.json({ error: "Deployment already finalized" }, 400);
+  const user = c.get("user");
+  const limits = PLAN_LIMITS[user.plan] ?? PLAN_LIMITS.community;
+  if (!await publishSnapshot(c.env, deployment, url, user.id, limits.deployments, limits.storage * 1024 * 1024)) {
+    return c.json({ error: "Deployment incomplete, expired or already finalized" }, 400);
   }
-
-  const replaced = previous.results[0];
-  if (branch_slug && replaced) {
+  if (branch_slug && deployment.pr_number && deployment.commit_sha) {
     try {
-      await deletePrefix(c.env.TOME_BUCKET, sitePrefix(slug, replaced.id));
+      await previewResult(c.env, project_id, deployment.pr_number, deployment.commit_sha, "ready");
     } catch (error) {
-      console.error("Failed to delete replaced preview", replaced.id, error);
+      console.error("Could not report preview", error);
     }
+  }
+  try {
+    await drainRetired(c.env);
+  } catch (error) {
+    console.error("Could not clean up old deployment files", error);
   }
 
   return c.json({
@@ -323,10 +283,10 @@ deploy.get("/status/:id", async (c) => {
 
   return c.json({
     deploymentId: deployment.id,
-    status: deployment.status,
+    status: deployment.display_status,
     fileCount: deployment.file_count,
     totalSize: deployment.total_size,
-    url: deployment.status === "live" ? siteUrl(deployment.slug, deployment.branch_slug) : null,
+    url: deployment.display_status === "live" ? siteUrl(deployment.slug, deployment.branch_slug) : null,
     createdAt: deployment.created_at,
     finalizedAt: deployment.finalized_at,
   });
@@ -370,12 +330,16 @@ deploy.get("/projects/:slug/deployments", async (c) => {
   const slug = c.req.param("slug");
 
   const { results } = await c.env.TOME_DB.prepare(
-    `SELECT d.id, d.status, d.branch_slug, d.file_count, d.total_size, d.created_at, d.finalized_at
+    `SELECT d.id, CASE
+       WHEN d.status = 'live' AND d.branch_slug IS NOT NULL THEN
+         CASE WHEN d.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') THEN 'preview' ELSE 'expired' END
+       WHEN d.status = 'live' AND d.id IS NOT p.active_deployment_id THEN 'archived'
+       WHEN d.status = 'uploading' AND datetime(d.created_at) <= datetime('now','-1 hour') THEN 'failed'
+       ELSE d.status END AS status, d.branch_slug, d.file_count, d.total_size, d.created_at, d.finalized_at
      FROM deployments d
      JOIN projects p ON d.project_id = p.id
      WHERE p.slug = ? AND p.user_id = ?
-     ORDER BY d.created_at DESC
-     LIMIT 20`
+     ORDER BY d.created_at DESC, d.rowid DESC`
   )
     .bind(slug, user.id)
     .all();
@@ -388,9 +352,30 @@ deploy.get("/projects/:slug/deployments", async (c) => {
       totalSize: d.total_size,
       createdAt: d.created_at,
       finalizedAt: d.finalized_at,
-      url: d.status === "live" ? siteUrl(slug, d.branch_slug as string | null) : null,
+      url: d.status === "live" || d.status === "preview" ? siteUrl(slug, d.branch_slug as string | null) : null,
     }))
   );
+});
+
+deploy.post("/projects/:slug/deployments/:id/restore", async (c) => {
+  const { id, slug } = c.req.param();
+  const db = c.env.TOME_DB;
+  const target = await ownedDeployment(db, id, c.get("user").id);
+  if (!target || target.slug !== slug) return c.json({ error: "Deployment not found" }, 404);
+  // Don't check storage here. Going back to a working version must always be possible.
+  const [claimed] = await db.batch([
+    db.prepare(`UPDATE deployments SET status = 'restoring'
+      WHERE id = ? AND status = 'previous' AND snapshot = 1 AND branch_slug IS NULL`).bind(id),
+    db.prepare(`UPDATE deployments SET status = 'previous'
+      WHERE project_id = ? AND branch_slug IS NULL AND status = 'live'
+      AND EXISTS (SELECT 1 FROM deployments WHERE id = ? AND status = 'restoring')`).bind(target.project_id, id),
+    db.prepare(`UPDATE projects SET active_deployment_id = ?, updated_at = datetime('now')
+      WHERE id = ? AND EXISTS (SELECT 1 FROM deployments WHERE id = ? AND status = 'restoring')`)
+      .bind(id, target.project_id, id),
+    db.prepare("UPDATE deployments SET status = 'live' WHERE id = ? AND status = 'restoring'").bind(id),
+  ]);
+  if (!claimed.meta.changes) return c.json({ error: "Only a previous production deployment can be restored" }, 409);
+  return c.json({ deploymentId: id, url: siteUrl(slug), status: "live" });
 });
 
 // ── DELETE /projects/:slug/deployments/:id — delete a single deployment ──
@@ -425,20 +410,12 @@ deploy.delete("/projects/:slug/deployments/:id", async (c) => {
     return c.json({ error: "Invalid project slug" }, 400);
   }
 
-  // If this is the active deployment, clear the reference
-  const statements = [
-    c.env.TOME_DB.prepare("DELETE FROM deployments WHERE id = ?").bind(id),
-  ];
-
-  if (project.active_deployment_id === id) {
-    statements.push(
-      c.env.TOME_DB.prepare(
-        "UPDATE projects SET active_deployment_id = NULL, updated_at = datetime('now') WHERE id = ?"
-      ).bind(project.id),
-    );
+  const removed = await c.env.TOME_DB.prepare(`DELETE FROM deployments WHERE id = ? AND project_id = ?
+    AND NOT EXISTS (SELECT 1 FROM projects WHERE active_deployment_id = ?)`).bind(id, project.id, id).run();
+  if (!removed.meta.changes) {
+    return c.json({ error: "Restore or publish another deployment before deleting the live one." }, 409);
   }
-
-  await c.env.TOME_DB.batch(statements);
+  await drainRetired(c.env);
   if (deployment.branch_slug) {
     await deletePrefix(c.env.TOME_BUCKET, sitePrefix(slug, deployment.id));
   }
@@ -504,47 +481,10 @@ deploy.delete("/projects/:slug", async (c) => {
     c.env.TOME_DB.prepare("DELETE FROM deployments WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id),
   ]);
+  await drainRetired(c.env);
 
   return c.json({ removed: true });
 });
-
-// ── Helpers ────────────────────────────────────────────────────────
-async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
-  let cursor: string | undefined;
-  do {
-    const listed = await bucket.list({ prefix: prefix + "/", cursor, limit: 1000 });
-    if (listed.objects.length) {
-      await bucket.delete(listed.objects.map((obj) => obj.key));
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
-}
-
-function guessContentType(path: string): string {
-  const ext = path.split(".").pop()?.toLowerCase();
-  const types: Record<string, string> = {
-    html: "text/html",
-    css: "text/css",
-    js: "application/javascript",
-    mjs: "application/javascript",
-    json: "application/json",
-    svg: "image/svg+xml",
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    gif: "image/gif",
-    webp: "image/webp",
-    ico: "image/x-icon",
-    woff: "font/woff",
-    woff2: "font/woff2",
-    ttf: "font/ttf",
-    eot: "application/vnd.ms-fontobject",
-    xml: "application/xml",
-    txt: "text/plain",
-    map: "application/json",
-  };
-  return types[ext ?? ""] ?? "application/octet-stream";
-}
 
 // ── POST /protect — set password protection on a project ──
 deploy.post("/protect", async (c) => {
