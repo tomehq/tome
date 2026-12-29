@@ -19,7 +19,7 @@ Log in to your Tome Cloud account:
 npx @tomehq/cli login
 ```
 
-Enter your email address. You'll receive a magic link — click it to authenticate. Your API token is stored locally for future deployments.
+Follow the sign-in instructions in your terminal. Your API token is stored locally for future deployments.
 
 ## 2. Build and deploy
 
@@ -32,7 +32,7 @@ npx @tomehq/cli build
 npx @tomehq/cli deploy
 ```
 
-`tome build` writes the site to `out/`. `tome deploy` uploads the last build and skips unchanged files in production.
+`tome build` writes the site to `out/`. `tome deploy` uploads the last build. The first deployment after the hosting upgrade uploads a full copy. Later production deployments upload only new or changed files. The current version stays online until all files are ready. A page missing from the new build returns HTTP 404 unless you redirect it.
 
 After deployment, your site is live at:
 
@@ -97,7 +97,53 @@ Projects created with `tome init` include a GitHub Actions workflow (`.github/wo
 2. In your GitHub repository, go to **Settings → Secrets and variables → Actions**
 3. Create a secret named `TOME_TOKEN` with your deploy token
 
-That's it — every push to `main` triggers a production deploy, and every PR gets a preview URL.
+GitHub Actions withholds repository secrets from pull requests from forks. Those pull requests cannot publish previews. Keep the token private.
+
+### Get preview updates on the pull request
+
+The workflow from `tome init` runs on its own. For updates in a single comment per project and automatic removal on close, install the Tome Deploy GitHub App and connect the repository and target branch in your project dashboard. The app starts builds through `.github/workflows/tome-deploy.yml`. Use this workflow in place of the starter workflow to avoid duplicate deployments. Commit it to the default branch and include it on your preview branches.
+
+For a single npm project with a committed lockfile, use the following workflow. Keep the run name so Tome can match a failed build to the right project and pull request.
+
+```yaml
+name: Tome deploy
+run-name: "${{ inputs.preview && format('Tome preview {0} #{1}', inputs.project_slug, inputs.pr_number) || 'Tome production' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      project_slug:
+        required: true
+        type: string
+      preview:
+        type: boolean
+        default: false
+      pr_number:
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - if: inputs.preview
+        run: npx tome deploy --preview
+        env:
+          TOME_TOKEN: ${{ secrets.TOME_TOKEN }}
+      - if: ${{ !inputs.preview }}
+        run: npx tome deploy
+        env:
+          TOME_TOKEN: ${{ secrets.TOME_TOKEN }}
+```
+
+The app builds same-repository pull requests when they open, reopen or receive commits. The comment shows the build status, then the preview address and commit or a failure message. The app needs access to Actions and pull requests to report results. Missing permission to comment does not stop a deployment. A missing workflow run event can leave a failed build marked as building. Check the Actions log for details.
+
+Preview URLs follow branch names. By default, previews expire after seven days. Use `--expires` to change the number of days. Expired previews stop serving immediately. Tome schedules file cleanup every 15 minutes.
 
 ### GitLab CI
 
@@ -139,14 +185,18 @@ Add `TOME_TOKEN` in **Repository settings → Pipelines → Variables**.
 
 ## Deployment details
 
-Each deploy creates an immutable snapshot. You can view deployment history and analytics in the Tome Dashboard.
+Open **Deployments** in the dashboard. Choose **Restore** beside a previous production version and confirm. The site switches to that version, including its chat setting and search index. You can switch back the same way. Restoring uses no monthly deployments. Publish or restore another version before deleting the live one.
+
+Tome keeps the latest ten successful production snapshots, including the live version. You cannot restore versions from before the hosting upgrade. Shared files count once toward storage. New uploads and previews also use storage. An unfinished upload counts as failed after one hour.
+
+Browsers can cache public pages for one minute and shared caches for ten minutes. You may see a cached page during that time after a deploy or restore.
 
 | Detail | Value |
 |--------|-------|
 | CDN | Cloudflare R2 (global edge) |
 | SSL | Automatic via Cloudflare |
 | Deduplication | Content-hash based |
-| Rollback | Deploy any previous snapshot |
+| Rollback | Restore a retained production snapshot |
 
 ## Next steps
 

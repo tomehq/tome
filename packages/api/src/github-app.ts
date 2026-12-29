@@ -210,12 +210,15 @@ export async function postPrComment(
   { token, owner, repo }: RepoGrant,
   prNumber: number,
   body: string,
-): Promise<void> {
-  const res = await githubRequest(token, `/repos/${owner}/${repo}/issues/${prNumber}/comments`, {
-    method: "POST",
+  commentId?: number | null,
+): Promise<number> {
+  const path = commentId ? `comments/${commentId}` : `${prNumber}/comments`;
+  const res = await githubRequest(token, `/repos/${owner}/${repo}/issues/${path}`, {
+    method: commentId ? "PATCH" : "POST",
     body: { body },
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} to the pull request comment`);
+  return (await res.json() as { id: number }).id;
 }
 
 /**

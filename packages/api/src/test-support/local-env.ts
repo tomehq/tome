@@ -3,7 +3,9 @@ import { fileURLToPath, URL } from "node:url";
 import { getPlatformProxy, unstable_splitSqlQuery as splitSqlQuery } from "wrangler";
 import type { Env } from "../types.js";
 
-export async function createLocalEnv(): Promise<{ env: Env; dispose: () => Promise<void> }> {
+export async function createLocalEnv(
+  beforeMigration?: (file: string, env: Env) => Promise<void>,
+): Promise<{ env: Env; dispose: () => Promise<void> }> {
   const { env: bindings, dispose } = await getPlatformProxy<Env>({
     configPath: fileURLToPath(new URL("../../wrangler.toml", import.meta.url)),
     persist: false,
@@ -35,6 +37,7 @@ export async function createLocalEnv(): Promise<{ env: Env; dispose: () => Promi
     const migrations = new URL("../../migrations/", import.meta.url);
     for (const file of (await readdir(migrations)).sort()) {
       if (!file.endsWith(".sql")) continue;
+      await beforeMigration?.(file, env);
       const sql = await readFile(new URL(file, migrations), "utf8");
       const statements = splitSqlQuery(sql);
       await env.TOME_DB.batch(statements.map((s) => env.TOME_DB.prepare(s)));

@@ -43,6 +43,14 @@ async function deploy(files: Record<string, string>, preview = false) {
   const start = await api("deploy/start", "POST", { slug: "manual", files, preview, branch: "test" });
   expect(start.status).toBe(200);
   const { deploymentId } = await start.json() as { deploymentId: string };
+  for (const path of Object.keys(files)) {
+    const uploaded = await app.request("/api/deploy/upload", {
+      method: "POST", headers: { Host: "localhost", Authorization: "Bearer owner",
+        "X-Deployment-Id": deploymentId, "X-File-Path": path, "X-File-Hash": files[path] },
+      body: path === index ? JSON.stringify({ sections }) : "home",
+    }, env, ctx);
+    expect(uploaded.status).toBe(200);
+  }
   const response = await api("deploy/finalize", "POST", { deploymentId });
   expect(response.status).toBe(200);
 }
@@ -156,7 +164,8 @@ it("checks availability without fetching the body and ignores the old index afte
 
 it("accepts a chat index of exactly 10 MB", async () => {
   const body = JSON.stringify({ sections }).padEnd(10 * 1024 * 1024);
-  await env.TOME_BUCKET.put("sites/manual/" + index, body);
+  const key = await db.prepare("SELECT object_key FROM deployment_files WHERE path = ?").bind(index).first<string>("object_key");
+  await env.TOME_BUCKET.put(key!, body);
   expect(await availability()).toEqual({ available: true, saved: true });
   expect(await read(await request("POST"))).toContain('"type":"done"');
   expect(provider).toHaveBeenCalledOnce();
@@ -310,10 +319,10 @@ it("starts a new UTC month and rotates visitor hashes and removes old counters d
   expect(JSON.stringify(old)).not.toContain(ip);
   vi.setSystemTime(new Date("2027-01-01T00:00:01Z"));
   expect(await log()).toMatchObject({ used: 0, resetsAt: "2027-02-01T00:00:00.000Z" });
-  await app.scheduled({} as ScheduledController, env, ctx);
+  await app.scheduled({ cron: "0 0 * * *" } as ScheduledController, env, ctx);
   expect((await visitors()).results).toHaveLength(0);
   await read(await request("POST"));
-  await app.scheduled({} as ScheduledController, env, ctx);
+  await app.scheduled({ cron: "0 0 * * *" } as ScheduledController, env, ctx);
   const rows = (await visitors()).results;
   expect(rows).toHaveLength(1);
   expect(rows[0].visitor_hash).not.toBe(old.visitor_hash);
@@ -421,7 +430,7 @@ it("paginates equal times, filters outcomes, hides expired questions and cleans 
   expect(new Set(rows.map(row => row.id)).size).toBe(52);
   expect(rows.every(row => row.outcome === "no_answer" && row.createdAt === now)).toBe(true);
   expect((await log("manual?outcome=failed")).questions).toHaveLength(1);
-  await app.scheduled({} as ScheduledController, env, ctx);
+  await app.scheduled({ cron: "0 0 * * *" } as ScheduledController, env, ctx);
   expect((await log("manual?outcome=failed")).questions).toHaveLength(1);
   expect(await db.prepare("SELECT * FROM chat_questions WHERE created_at = ?").bind(expired).first()).toBeNull();
 });

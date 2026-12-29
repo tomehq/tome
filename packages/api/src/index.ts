@@ -13,7 +13,8 @@ import { chat } from "./routes/chat.js";
 import { cleanUpChat, hostedChat } from "./chat.js";
 import { authRoutes } from "./routes/auth.js";
 import { parseSiteLabel, sitePrefix } from "./site-address.js";
-import { isApiHost, PRIVATE_CACHE_CONTROL, resolveHostname, serveFromR2 } from "./serve.js";
+import { cleanupHosting } from "./snapshots.js";
+import { candidates, type Snapshot, isApiHost, PRIVATE_CACHE_CONTROL, resolveHostname, serveFromR2 } from "./serve.js";
 import { siteAuth } from "./routes/site-auth.js";
 import { github } from "./routes/github.js";
 import { sso } from "./routes/sso.js";
@@ -50,25 +51,23 @@ app.use("*", async (c, next) => {
 
   // Single query for all access control fields (SSO, password, project ID)
   const row = await c.env.TOME_DB.prepare(
-    `SELECT p.id, p.password_required, p.sso_enabled, s.id AS oidc_config_id
+    `SELECT d.snapshot, d.redirects, d.id AS deployment_id,
+       (SELECT json_group_object(path, object_key) FROM deployment_files
+        WHERE deployment_id = d.id AND path IN (SELECT value FROM json_each(?))) AS files,
+       p.id, p.password_required, p.sso_enabled, s.id AS oidc_config_id
      FROM projects p LEFT JOIN sso_configs s ON s.id = p.sso_config_id AND s.sso_type = 'oidc'
+     LEFT JOIN deployments d ON d.project_id = p.id AND d.status = 'live'
+       AND ${branchSlug ? "d.branch_slug = ? AND d.expires_at > ?" : "d.id = p.active_deployment_id AND d.branch_slug IS NULL"}
      WHERE p.slug = ? LIMIT 1`
-  ).bind(slug).first<{ id: string; password_required: number; sso_enabled: number; oidc_config_id: string | null }>();
+  ).bind(JSON.stringify(candidates(c.req.path)), ...(branchSlug ? [branchSlug, new Date().toISOString()] : []), slug)
+    .first<Snapshot & { id: string; password_required: number; sso_enabled: number; oidc_config_id: string | null }>();
 
   if (!row) return c.text("Site not found", 404);
 
   const isPrivate = !!branchSlug || row.password_required === 1 || row.sso_enabled === 1;
   if (isPrivate) c.header("Cache-Control", PRIVATE_CACHE_CONTROL);
 
-  let previewId: string | undefined;
-  if (branchSlug) {
-    const live = await c.env.TOME_DB.prepare(
-      `SELECT id FROM deployments
-       WHERE project_id = ? AND branch_slug = ? AND status = 'live' AND expires_at > ?`
-    ).bind(row.id, branchSlug, new Date().toISOString()).first<{ id: string }>();
-    if (!live) return c.text("Site not found", 404);
-    previewId = live.id;
-  }
+  if (branchSlug && !row.deployment_id) return c.text("Site not found", 404);
 
   // Allow SSO/auth endpoints through
   if (c.req.path.startsWith("/api/")) {
@@ -77,7 +76,7 @@ app.use("*", async (c, next) => {
     return;
   }
 
-  const prefix = sitePrefix(slug, previewId);
+  const prefix = sitePrefix(slug, branchSlug ? row.deployment_id! : undefined);
 
   // SSO check (takes priority over password protection)
   if (row.sso_enabled === 1) {
@@ -104,7 +103,7 @@ app.use("*", async (c, next) => {
           }
         }
 
-        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate);
+        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare);
       }
     }
 
@@ -126,7 +125,7 @@ app.use("*", async (c, next) => {
     }
   }
 
-  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate);
+  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare);
 });
 
 // ── Analytics CORS (permissive — public endpoint, any site can send events) ──
@@ -231,9 +230,9 @@ app.notFound((c) =>
 );
 
 export default Object.assign(app, {
-  async scheduled(_event: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    await Promise.all([
-      cleanUpChat(env.TOME_DB),
-    ]);
+  // Cloudflare runs each cron in wrangler.toml separately, so a failed job can't stop another.
+  async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext) {
+    if (event.cron === "0 0 * * *") await cleanUpChat(env.TOME_DB);
+    else await cleanupHosting(env);
   },
 });

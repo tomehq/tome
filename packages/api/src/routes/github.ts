@@ -15,11 +15,10 @@ import {
   verifyWebhookSignature,
   checkRepoAccess,
   dispatchWorkflow,
-  postPrComment,
   parseRepoUrl,
 } from "../github-app.js";
-import type { DispatchResult, RepoGrant } from "../github-app.js";
-import { previewBranchSlug, siteUrl } from "../site-address.js";
+import type { DispatchResult } from "../github-app.js";
+import { closePreview, syncComment, trackBuild, workflowCompleted, type WorkflowEvent } from "../preview-builds.js";
 
 // ── Types ───────────────────────────────────────────────
 
@@ -53,9 +52,11 @@ interface BuildRequest {
   ref: string;
   /** Set for a pull request, which gets a preview build. */
   prNumber?: number;
+  sha?: string;
 }
 
 interface ConnectedProject {
+  id: string;
   slug: string;
   github_user_id: number | null;
 }
@@ -100,6 +101,11 @@ github.post("/webhook", async (c) => {
 
   if (event === "pull_request") {
     return handlePullRequest(c, payload as PullRequestEvent);
+  }
+
+  if (event === "workflow_run") {
+    await workflowCompleted(c.env, payload as WorkflowEvent);
+    return c.json({ ok: true });
   }
 
   // Ignore other events (installation, ping, etc.)
@@ -223,8 +229,14 @@ function handlePush(c: Context<GitHubRouteEnv>, payload: PushEvent) {
   });
 }
 
-function handlePullRequest(c: Context<GitHubRouteEnv>, payload: PullRequestEvent) {
-  if (payload.action !== "opened" && payload.action !== "synchronize") {
+async function handlePullRequest(c: Context<GitHubRouteEnv>, payload: PullRequestEvent) {
+  if (payload.action === "closed") {
+    const { head, base } = payload.pull_request;
+    if (head.repo && head.repo.id !== base.repo.id) return c.json({ ok: true });
+    await closePreview(c.env, payload.repository.full_name, payload.number, head.ref, head.sha);
+    return c.json({ ok: true });
+  }
+  if (!["opened", "synchronize", "reopened"].includes(payload.action)) {
     return c.json({ ok: true, message: `Ignored PR action: ${payload.action}` });
   }
 
@@ -238,13 +250,14 @@ function handlePullRequest(c: Context<GitHubRouteEnv>, payload: PullRequestEvent
     connectedBranch: base.ref,
     ref: head.ref,
     prNumber: payload.number,
+    sha: head.sha,
   });
 }
 
 /** Start a build for each connected project whose owner may use the repository. */
 async function startBuilds(c: Context<GitHubRouteEnv>, request: BuildRequest) {
   const { results: projects } = await c.env.TOME_DB.prepare(
-    `SELECT p.slug, u.github_user_id FROM projects p JOIN users u ON p.user_id = u.id
+    `SELECT p.id, p.slug, u.github_user_id FROM projects p JOIN users u ON p.user_id = u.id
      WHERE p.github_repo = ? COLLATE NOCASE AND p.github_branch = ?`,
   ).bind(request.repository, request.connectedBranch).all<ConnectedProject>();
 
@@ -276,34 +289,19 @@ async function startBuild(env: Env, project: ConnectedProject, request: BuildReq
     return { slug, ...await dispatchWorkflow(access.grant, ref, { project_slug: slug }) };
   }
 
+  await trackBuild(env, project.id, request.repository, prNumber, ref, request.sha!, "building");
   const preview = await dispatchWorkflow(access.grant, ref, {
     project_slug: slug,
     preview: "true",
     pr_number: String(prNumber),
   });
-  if (preview.dispatched) {
-    await commentPreviewUrl(access.grant, prNumber, ref, slug);
+  if (!preview.dispatched) {
+    await env.TOME_DB.prepare(`UPDATE preview_builds SET state = 'failed' WHERE project_id = ? AND repository = ?
+      AND pr_number = ? AND sha = ? AND state = 'building'`)
+      .bind(project.id, request.repository, prNumber, request.sha!).run();
   }
+  await syncComment(env, project.id, prNumber, access.grant);
   return { slug, ...preview };
-}
-
-/** The build is already running, so a failed comment is logged and does not fail the build. */
-async function commentPreviewUrl(grant: RepoGrant, prNumber: number, prBranch: string, slug: string) {
-  try {
-    const branchSlug = await previewBranchSlug(slug, prBranch);
-    if (!branchSlug) {
-      console.error(`Cannot build a preview URL for ${slug} on pull request ${prNumber} (${prBranch})`);
-      return;
-    }
-    const previewUrl = siteUrl(slug, branchSlug);
-    await postPrComment(
-      grant,
-      prNumber,
-      `## Tome Preview\n\nA preview deployment is building for this PR.\n\n**Preview URL:** ${previewUrl}\n\n---\n*Deployed by [Tome](https://tome.center)*`,
-    );
-  } catch (err) {
-    console.error(`Failed to post the preview URL on pull request ${prNumber}:`, err);
-  }
 }
 
 export { github };
