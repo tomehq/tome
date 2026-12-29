@@ -68,6 +68,12 @@ describe("Shell rendering", () => {
     expect(screen.getByRole("heading", { name: "Introduction" })).toBeInTheDocument();
   });
 
+  it("preserves the Markdown heading target on the page title", () => {
+    renderShell({ pageTitle: "Intro", pageHtml: '<h1 id="café">Café</h1><p>Start here</p>' });
+    expect(screen.getByRole("heading", { level: 1, name: "Intro" })).toHaveAttribute("id", "café");
+    expect(document.querySelectorAll("#café")).toHaveLength(1);
+  });
+
   it("renders pageHtml content", () => {
     renderShell({ pageHtml: "<p>Test content</p>" });
     expect(screen.getByText("Test content")).toBeInTheDocument();
@@ -402,6 +408,14 @@ describe("Shell search", () => {
     { id: "config", title: "Configuration", description: "Configure your site" },
   ];
 
+  // Pagefind loads with a real import, which the fake clock can't advance.
+  async function searchSettled() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+      await vi.dynamicImportSettled();
+    });
+  }
+
   // Helper to get the search modal overlay (position: fixed with z-index 1000)
   function getSearchModal(container: HTMLElement) {
     return container.querySelector('[style*="position: fixed"]') as HTMLElement;
@@ -432,7 +446,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Quick" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Quick Start")).toBeInTheDocument();
   });
@@ -442,7 +456,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "quick" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Quick Start")).toBeInTheDocument();
   });
@@ -452,7 +466,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Complete API" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("API Reference")).toBeInTheDocument();
   });
@@ -462,7 +476,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     expect(screen.queryByText("No results found")).not.toBeInTheDocument();
   });
 
@@ -471,7 +485,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "zzzznonexistent" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     expect(screen.getByText("No results found")).toBeInTheDocument();
   });
 
@@ -480,7 +494,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "a" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "ArrowDown" });
   });
@@ -491,7 +505,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "API Ref" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onNavigate).toHaveBeenCalledWith("api");
   });
@@ -502,7 +516,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "API" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     fireEvent.click(within(modal).getByText("API Reference"));
     expect(onNavigate).toHaveBeenCalledWith("api");
@@ -513,7 +527,7 @@ describe("Shell search", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input = screen.getByPlaceholderText("Search documentation...");
     fireEvent.change(input, { target: { value: "Configure" } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    await searchSettled();
     const modal = getSearchModal(container);
     expect(within(modal).getByText("Configuration")).toBeInTheDocument();
   });
@@ -565,6 +579,22 @@ describe("Shell version switcher", () => {
     expect(screen.getByTestId("old-version-banner")).toBeInTheDocument();
     expect(screen.getByText(/You're viewing docs for v1/)).toBeInTheDocument();
     expect(screen.getByText("Switch to latest.")).toBeInTheDocument();
+  });
+
+  it("uses published locale routes for the banner and version switcher", () => {
+    const onNavigate = vi.fn();
+    const routes = [
+      { id: "v2", urlPath: "/v2", locale: "en", version: "v2" },
+      { id: "fr/v1/start", urlPath: "/fr/v1/start", locale: "fr", version: "v1" },
+      { id: "fr/v2/start", urlPath: "/fr/v2/start", locale: "fr", version: "v2" },
+    ];
+    renderShell({ routes, versioning: versioningInfo, currentVersion: "v1", currentPageId: "fr/v1/start",
+      currentLocale: "fr", i18n: { defaultLocale: "en", locales: ["en", "fr"] }, onNavigate });
+    fireEvent.click(screen.getByText("Switch to latest."));
+    expect(onNavigate).toHaveBeenCalledWith("fr/v2/start");
+    fireEvent.click(screen.getByTestId("version-switcher"));
+    fireEvent.click(within(screen.getByTestId("version-dropdown")).getByText("v2 (latest)"));
+    expect(onNavigate).toHaveBeenNthCalledWith(2, "fr/v2/start");
   });
 
   it("does not show old version banner for the current version", () => {
@@ -790,10 +820,13 @@ describe("Shell changelog rendering", () => {
 // ── AI Chat (TOM-32) ─────────────────────────────────────
 
 describe("Shell AI chat integration", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 
-  it("hides AI chat on a built site with AI enabled and no key", () => {
-    renderShell({ config: { ...baseConfig, ai: { enabled: true } } });
+  it("hides AI chat on a static site even with AI enabled", async () => {
+    const fetch = vi.fn(async () => new Response("<html></html>"));
+    vi.stubGlobal("fetch", fetch);
+    await act(async () => { renderShell({ config: { ...baseConfig, ai: { enabled: true } } }); });
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
   });
 
@@ -809,12 +842,12 @@ describe("Shell AI chat integration", () => {
     expect(screen.queryByTestId("ai-chat-button")).not.toBeInTheDocument();
   });
 
-  it("renders AI chat floating button in dev when ai.enabled is true without a key", () => {
-    vi.stubGlobal("__TOME_AI_API_KEY__", "");
+  it("renders AI chat floating button in dev when ai.enabled is true without a key", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ available: false, missingKey: "TOME_AI_KEY" }));
     renderShell({
       config: { ...baseConfig, ai: { enabled: true, provider: "openai" } },
     });
-    expect(screen.getByTestId("ai-chat-button")).toBeInTheDocument();
+    expect(await screen.findByTestId("ai-chat-button")).toBeInTheDocument();
   });
 });
 

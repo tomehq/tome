@@ -22,8 +22,6 @@ import { routes, navigation, versions, i18n } from "virtual:tome/routes";
 // @ts-ignore — resolved by vite-plugin-tome
 import loadPageModule from "virtual:tome/page-loader";
 // @ts-ignore — resolved by vite-plugin-tome
-import docContext from "virtual:tome/doc-context";
-// @ts-ignore — resolved by vite-plugin-tome
 import overrides from "virtual:tome/overrides";
 
 // TOM-8: Built-in MDX components from @tomehq/components
@@ -583,7 +581,6 @@ function App() {
         AsyncApiReferenceComponent={AsyncApiReference}
         onNavigate={navigateTo}
         allPages={allPages}
-        docContext={docContext}
         versioning={versions || undefined}
         currentVersion={currentVersion}
         basePath={basePath}

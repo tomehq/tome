@@ -3,6 +3,10 @@ import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import Shell from "../Shell.js";
 
+vi.mock("@docsearch/react", () => ({
+  DocSearchModal: ({ initialQuery }: { initialQuery: string }) => <input aria-label="DocSearch" defaultValue={initialQuery} />,
+}));
+
 // jsdom doesn't provide matchMedia
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -39,17 +43,13 @@ const navigation = [{
   ],
 }];
 
-const docContext = [
-  { id: "index", title: "Introduction", content: "Welcome to the documentation." },
-  { id: "config", title: "Configuration", content: "Configure your site with tome.config.js." },
-  { id: "theming", title: "Theming", content: "Choose from 10 theme presets." },
-];
-
 const allPages = [
   { id: "index", title: "Introduction", description: "Welcome to the docs" },
   { id: "config", title: "Configuration", description: "How to configure" },
   { id: "theming", title: "Theming", description: "Customize your theme" },
 ];
+
+const onNavigate = vi.fn();
 
 function renderShell(configOverrides = {}) {
   return render(
@@ -61,21 +61,20 @@ function renderShell(configOverrides = {}) {
       pageTitle="Introduction"
       headings={[]}
       allPages={allPages}
-      onNavigate={() => {}}
-      docContext={docContext}
+      onNavigate={onNavigate}
     />
   );
 }
 
 // ── Setup ────────────────────────────────────────────────
 
-const providerFetch = vi.fn<typeof fetch>(async () => Response.json({
-  content: [{ type: "text", text: "The configuration page explains how to set up your project." }],
-}));
+const chatFetch = vi.fn<typeof fetch>(async (_, init) =>
+  init?.method === "POST" ? new Response('{"type":"no_answer"}\n') : Response.json({ available: true })
+);
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", providerFetch);
-  vi.stubGlobal("__TOME_AI_API_KEY__", "test-key");
+  vi.stubGlobal("fetch", chatFetch);
+  sessionStorage.clear();
   localStorage.clear();
   (window as any).__tome = {
     trackSearch: vi.fn(),
@@ -85,35 +84,193 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  providerFetch.mockClear();
+  chatFetch.mockClear();
+  onNavigate.mockClear();
   vi.useRealTimers();
 });
 
 // ── Tests ────────────────────────────────────────────────
 
 describe("AI Search in SearchModal", () => {
-  it("uses the dev key for both chat and search", async () => {
+  async function searchFor(value: string) {
     renderShell();
-    fireEvent.click(screen.getByTestId("ai-chat-button"));
-    fireEvent.change(screen.getByTestId("ai-chat-input"), { target: { value: "Configure" } });
-    fireEvent.click(screen.getByTestId("ai-chat-send"));
-    expect(await screen.findByTestId("ai-chat-message-assistant")).toBeInTheDocument();
-    expect(providerFetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("ai-chat-close"));
-
+    await screen.findByTestId("ai-chat-button");
     fireEvent.keyDown(document, { key: "k", metaKey: true });
-    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "Configure" } });
-    expect(await screen.findByText("AI Answer", {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(providerFetch).toHaveBeenCalledTimes(2);
-    for (const [url, request] of providerFetch.mock.calls) {
-      expect(url).toBe("https://api.anthropic.com/v1/messages");
-      expect(new Headers(request?.headers).get("x-api-key")).toBe("test-key");
-      expect(JSON.parse(String(request?.body)).model).toBe("claude-sonnet-5-6");
+    const input = screen.getByPlaceholderText("Search documentation...");
+    fireEvent.change(input, { target: { value } });
+    return input;
+  }
+
+  it("puts Ask AI after the last result and outside the scrolling list", async () => {
+    await searchFor("Configure");
+    const result = await screen.findByText("How to configure");
+    const list = result.closest("button")!.parentElement!;
+    const ask = screen.getByRole("button", { name: "Ask AI: Configure" });
+    expect(list.style.overflow).toBe("auto");
+    expect(list).not.toContainElement(ask);
+    expect(list.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("ignores quick Enter until this query finishes without results", async () => {
+    const input = await searchFor("unknown");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toBeInTheDocument();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    await screen.findByText("No results found");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(chatFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("never selects a previous query's result and allows explicit selection while pending", async () => {
+    const input = await searchFor("Configure");
+    const previous = await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toBeInTheDocument();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    expect(previous).toBeVisible();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages[0].content).toBe("Theming");
+  });
+
+  it("keeps results until the next search finishes and clears them on empty input", async () => {
+    const input = await searchFor("Configure");
+    const previous = await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "unknown" } });
+    expect(previous).toBeVisible();
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    await screen.findByText("No results found");
+    expect(previous).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Theming" } });
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    const next = await screen.findByText("Customize your theme");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(next).not.toBeInTheDocument();
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+  });
+
+  it("does not reuse a finished empty search when the reader backspaces", async () => {
+    const input = await searchFor("unknown");
+    await screen.findByText("No results found");
+    fireEvent.change(input, { target: { value: "unknowns" } });
+    fireEvent.change(input, { target: { value: "unknown" } });
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    await screen.findByText("No results found");
+  });
+
+  it.each(["click", "keyboard"])("opens a visible previous result by %s while pending", async method => {
+    const input = await searchFor("Configure");
+    const previous = await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    if (method === "click") {
+      fireEvent.click(previous);
+    } else {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(onNavigate).toHaveBeenCalledWith("config");
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets a highlight on the second old result to the first new result", async () => {
+    const input = await searchFor("tion");
+    await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await screen.findByText("Customize your theme");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNavigate).toHaveBeenCalledWith("theming");
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an explicit Ask AI selection when the result count changes", async () => {
+    const input = await searchFor("Configure");
+    await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "tion" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await screen.findByText("Welcome to the docs");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages[0].content).toBe("tion");
+  });
+
+  it("ignores an empty Pagefind response for a superseded query", async () => {
+    const path = "/_pagefind/pagefind.js";
+    let finishFirst!: () => void;
+    const first = new Promise(resolve => { finishFirst = () => resolve({ results: [] }); });
+    const search = vi.fn().mockReturnValueOnce(first).mockResolvedValue({
+      results: [{ data: async () => ({ url: "/latest", meta: { title: "Latest match" } }) }],
+    });
+    vi.doMock(path, () => ({ options: vi.fn(), init: vi.fn(), search }));
+    try {
+      const input = await searchFor("old");
+      await vi.waitFor(() => expect(search).toHaveBeenCalledWith("old"));
+      fireEvent.change(input, { target: { value: "new" } });
+      await screen.findByText("Latest match");
+      await act(async () => finishFirst());
+      expect(screen.getByText("Latest match")).toBeVisible();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(chatFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock(path);
     }
   });
 
+  it("waits for a keyboard selection, then opens chat and can search for an unanswered question", async () => {
+    renderShell();
+    await screen.findByTestId("ai-chat-button");
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    const input = screen.getByPlaceholderText("Search documentation...");
+    fireEvent.change(input, { target: { value: "Configure" } });
+    await screen.findByText("How to configure");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("I couldn't find that in these docs.", { selector: "p" })).toBeVisible();
+    expect(chatFetch).toHaveBeenCalledTimes(2);
+    expect(chatFetch.mock.calls[1][0]).toBe("/_tome/chat");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages).toEqual([{ role: "user", content: "Configure" }]);
+    fireEvent.click(screen.getByText("Search docs"));
+    expect(screen.getByPlaceholderText("Search documentation...")).toHaveValue("Configure");
+  });
+
+  it("tracks edits but never logs the unanswered question filled in by chat", async () => {
+    renderShell();
+    fireEvent.click(await screen.findByTestId("ai-chat-button"));
+    const input = await screen.findByLabelText("Ask a question");
+    fireEvent.change(input, { target: { value: "Configure" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(await screen.findByText("Search docs"));
+    await screen.findByText("How to configure");
+    const track = (window as any).__tome.trackSearch;
+    expect(track).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "theme" } });
+    await screen.findByText("Customize your theme");
+    expect(track).toHaveBeenCalledExactlyOnceWith("theme", 1);
+  });
+
+  it("opens Algolia with the unanswered question", async () => {
+    renderShell({ search: { provider: "algolia", appId: "app", apiKey: "test", indexName: "docs" } });
+    fireEvent.click(await screen.findByTestId("ai-chat-button"));
+    const input = await screen.findByLabelText("Ask a question");
+    fireEvent.change(input, { target: { value: "Where is it?" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(await screen.findByText("Search docs"));
+    expect(await screen.findByLabelText("DocSearch")).toHaveValue("Where is it?");
+  });
+
   it("keeps keyword search available without AI on a built site", async () => {
-    vi.stubGlobal("__TOME_AI_API_KEY__", undefined);
+    chatFetch.mockResolvedValueOnce(new Response("", { status: 404 }));
     vi.useFakeTimers();
     renderShell();
     fireEvent.keyDown(document, { key: "k", metaKey: true });
@@ -121,8 +278,8 @@ describe("AI Search in SearchModal", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(150); });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(screen.getByText("How to configure")).toBeInTheDocument();
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
   });
 
   it("opens search modal with Cmd+K", async () => {
@@ -174,49 +331,18 @@ describe("AI Search in SearchModal", () => {
       await new Promise(r => setTimeout(r, 600));
     });
 
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
   });
 
-  it("does not show AI answer for very short queries", async () => {
+  it("offers short questions too and sends only on click", async () => {
     renderShell();
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: "k", metaKey: true });
-    });
-
-    const input = screen.getByPlaceholderText("Search documentation...");
-    await act(async () => {
-      fireEvent.change(input, { target: { value: "hi" } });
-    });
-
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 600));
-    });
-
-    // Query too short (< 3 chars), no AI answer
-    expect(screen.queryByText("AI Answer")).not.toBeInTheDocument();
-  });
-
-  it("shows AI answer card when query is long enough and AI is enabled", async () => {
-    renderShell();
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: "k", metaKey: true });
-    });
-
-    const input = screen.getByPlaceholderText("Search documentation...");
-    await act(async () => {
-      fireEvent.change(input, { target: { value: "how to configure my project" } });
-    });
-
-    // Wait for both keyword debounce (120ms) and AI debounce (500ms)
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 700));
-    });
-
-    // AI answer card should appear with the mocked response
-    expect(screen.getByText("AI Answer")).toBeInTheDocument();
-    expect(screen.getByText("The configuration page explains how to set up your project.")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "hi" } });
+    const ask = await screen.findByRole("button", { name: "Ask AI: hi" });
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(ask);
+    await screen.findByText("Search docs");
+    expect(chatFetch).toHaveBeenCalledTimes(2);
   });
 
   it("tracks search queries in analytics", async () => {

@@ -2,12 +2,10 @@ import { accessSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import type { Root, RootContent } from "hast";
 import { unified } from "unified";
-import remarkMdx from "remark-mdx";
-import remarkRehype from "remark-rehype";
-import rehypeSlug from "rehype-slug";
+import { mdxParser } from "./mdx-text.js";
 import rehypeRaw from "rehype-raw";
 import { EXIT, visit } from "unist-util-visit";
-import { createMarkdownProcessor, createRemarkParser } from "./markdown.js";
+import { createMarkdownProcessor } from "./markdown.js";
 import { versionPrefixFor, type PageRoute } from "./routes.js";
 import type { TomeConfig } from "./config.js";
 
@@ -85,14 +83,6 @@ export function collectPageLinks(tree: Root, lineOffset = 0): PageLinks {
   });
   return { links, anchors };
 }
-
-// Standalone checks and sites with no page imports have no Rollup tree.
-const mdxParser = createRemarkParser()
-  .use(remarkMdx)
-  .use(remarkRehype, {
-    passThrough: ["mdxJsxFlowElement", "mdxJsxTextElement", "mdxFlowExpression", "mdxTextExpression", "mdxjsEsm"],
-  })
-  .use(rehypeSlug);
 
 function parsePage(source: string, isMdx = false) {
   const parser = isMdx ? mdxParser : createMarkdownProcessor();

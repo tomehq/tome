@@ -42,9 +42,15 @@ The theme package (`@tomehq/theme`) provides the React shell:
 - **Shell component** — Header, sidebar, content area, footer
 - **Preset system** — Color tokens and CSS variables per preset
 - **Search integration** — Pagefind or Algolia, loaded dynamically
-- **AI chat** — Optional floating widget
+- **AI chat** — The shell checks `<basePath>/_tome/chat` for availability and loads the chat window when a reader opens it.
 
 The entry point (`.tome/entry.tsx`) bootstraps the shell by importing `@tomehq/theme/entry`.
+
+## Chat requests
+
+With `ai.enabled` on, `tome dev` serves chat locally and `tome build` writes public documentation sections to `_tome/chat-index.json`. Published sites need a server running `createChatHandler` from `@tomehq/core/chat-handler` to use that index. Static hosting alone supports keyword search.
+
+The server searches the index and sends the provider the question, the previous exchange when available, and matching sections. It streams the answer back to the browser with links from the index. The key stays on the server. See [AI chat and search](/guides/ai-search).
 
 ## Content pipeline
 

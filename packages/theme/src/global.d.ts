@@ -1,8 +1,6 @@
-declare const __TOME_AI_API_KEY__: string | undefined;
-interface Window {
-  __TOME_AI_API_KEY__?: string;
-}
 declare const __TOME_VERSION__: string | undefined;
+
+declare module "@docsearch/css/dist/style.css";
 
 declare module "virtual:tome/config" {
   const config: any;
@@ -18,11 +16,6 @@ declare module "virtual:tome/routes" {
 
 declare module "virtual:tome/page-loader" {
   export default function loadPageModule(id: string): Promise<any>;
-}
-
-declare module "virtual:tome/doc-context" {
-  const docContext: Array<{ id: string; title: string; content: string }>;
-  export default docContext;
 }
 
 declare module "virtual:tome/overrides" {

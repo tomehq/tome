@@ -479,7 +479,7 @@ describe("sandbox CSP meta tag", () => {
     expect(result).toContain("Test");
   });
 
-  it("includes AI provider endpoint in CSP when AI is enabled", async () => {
+  it("excludes AI provider endpoint in CSP when AI is enabled", async () => {
     writeFileSync(
       join(tmpDir, "tome.config.js"),
       `export default { name: "Test", sandbox: { enabled: true }, ai: { enabled: true, provider: "openai" } };`
@@ -490,7 +490,7 @@ describe("sandbox CSP meta tag", () => {
 
     const html = '<html><head><title>Test</title></head><body></body></html>';
     const result = (corePlugin.transformIndexHtml as Function)(html);
-    expect(result).toContain('api.openai.com');
+    expect(result).not.toContain('api.openai.com');
   });
 });
 

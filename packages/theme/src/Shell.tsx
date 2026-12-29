@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
-import { AiChat } from "./AiChat.js";
+import { ChatLauncher, useChat } from "./ChatLauncher.js";
 import { matchRoute, parseInternalHref, siteRelativePath, type MinimalRoute, type NavigationOptions } from "./routing.js";
-import { buildSystemPrompt, callAiProvider, getAiApiKey, getDefaultModel } from "./ai-api.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -92,17 +91,20 @@ async function initPagefind(basePath: string): Promise<PagefindClient | null> {
 let docSearchLoaded: Promise<any> | null = null;
 function loadDocSearch(): Promise<any> {
   if (docSearchLoaded) return docSearchLoaded;
-  docSearchLoaded = import("@docsearch/react").catch(() => null);
+  docSearchLoaded = Promise.all([import("@docsearch/react"), import("@docsearch/css/dist/style.css")])
+    .then(([mod]) => mod.DocSearchModal).catch(() => null);
   return docSearchLoaded;
 }
 
 function AlgoliaSearchModal({
+  initialQuery,
   appId,
   apiKey,
   indexName,
   onSelect,
   onClose,
 }: {
+  initialQuery: string;
   appId: string;
   apiKey: string;
   indexName: string;
@@ -113,11 +115,9 @@ function AlgoliaSearchModal({
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    loadDocSearch().then((mod) => {
-      if (mod && mod.DocSearch) {
-        setDocSearchComponent(() => mod.DocSearch);
-      } else if (mod && mod.default) {
-        setDocSearchComponent(() => mod.default);
+    loadDocSearch().then((modal) => {
+      if (modal) {
+        setDocSearchComponent(() => modal);
       } else {
         setLoadFailed(true);
       }
@@ -164,6 +164,9 @@ function AlgoliaSearchModal({
   return (
     <div data-testid="algolia-search-modal">
       <DocSearchComponent
+        initialQuery={initialQuery}
+        initialScrollY={window.scrollY}
+        onClose={onClose}
         appId={appId}
         apiKey={apiKey}
         indexName={indexName}
@@ -379,7 +382,7 @@ interface ShellProps {
     [key: string]: unknown;
   };
   navigation: Array<NavGroup>;
-  routes?: MinimalRoute[];
+  routes?: (MinimalRoute & { version?: string; locale?: string })[];
   currentPageId: string;
   scrollTarget?: { hash: string };
   pageHtml?: string;
@@ -410,7 +413,6 @@ interface ShellProps {
   currentVersion?: string;
   i18n?: I18nInfo;
   currentLocale?: string;
-  docContext?: Array<{ id: string; title: string; content: string }>;
   basePath?: string;
   isDraft?: boolean;
   dir?: "ltr" | "rtl";
@@ -427,7 +429,7 @@ export function Shell({
   config, navigation, routes, currentPageId, scrollTarget, pageHtml, pageComponent, mdxComponents,
   pageTitle, pageDescription, headings, tocEnabled = true, editUrl, lastUpdated, changelogEntries,
   apiManifest, asyncApiManifest, apiBaseUrl, apiPlayground, apiAuth, ApiReferenceComponent, AsyncApiReferenceComponent, onNavigate, allPages,
-  versioning, currentVersion, i18n, currentLocale, docContext, basePath = "", isDraft, dir: dirProp, overrides,
+  versioning, currentVersion, i18n, currentLocale, basePath = "", isDraft, dir: dirProp, overrides,
 }: ShellProps) {
   // RTL support: resolve text direction from prop, i18n.localeDirs, or default to "ltr"
   const resolvedLocale = currentLocale || i18n?.defaultLocale || "en";
@@ -446,6 +448,12 @@ export function Shell({
   const [mobile, setMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
   const [sbOpen, setSb] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768);
   const [searchOpen, setSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath, currentPageId);
+  function closeSearch() {
+    setSearch(false);
+    setSearchQuery("");
+  }
   const [versionDropdownOpen, setVersionDropdown] = useState(false);
   const [localeDropdownOpen, setLocaleDropdown] = useState(false);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
@@ -463,6 +471,17 @@ export function Shell({
 
   // TOM-30: Determine if viewing an old version
   const isOldVersion = versioning && currentVersion && currentVersion !== versioning.current;
+  function switchVersion(version: string) {
+    // Locale discovery keeps version folders even for the current version.
+    if (i18n && routes) {
+      const pages = routes.filter(r => r.locale === resolvedLocale && r.version === version);
+      const prefix = resolvedLocale === i18n.defaultLocale ? "" : resolvedLocale + "/";
+      const home = pages.find(r => r.id === prefix + version || r.id === prefix + "index");
+      if (pages.length) return onNavigate((home ?? pages[0]).id);
+    }
+    onNavigate(version === versioning?.current ? "index" : `${version}/index`);
+  }
+
   const [expanded, setExpanded] = useState<string[]>(() => {
     const sections: string[] = [];
     function collect(groups: NavGroup[]) {
@@ -478,7 +497,7 @@ export function Shell({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const htmlContentRef = useRef<HTMLDivElement>(null);
-  const lastHtmlRef = useRef<string>("");
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.innerWidth > 1100);
 
   const preset = (config.theme?.preset || "amber") as PresetName;
@@ -643,10 +662,14 @@ export function Shell({
   // (scroll-spy state changes would otherwise destroy client-side mermaid SVGs)
   // useLayoutEffect ensures innerHTML is set synchronously before paint — no flash
   useLayoutEffect(() => {
-    if (!htmlContentRef.current || !pageHtml) return;
-    const stripped = pageHtml.replace(/<h1\b[^>]*>(?:[^<]|<(?!\/h1>))*<\/h1>\s*/, "");
-    htmlContentRef.current.innerHTML = stripped;
-    lastHtmlRef.current = stripped;
+    const content = htmlContentRef.current;
+    if (titleRef.current) titleRef.current.removeAttribute("id");
+    if (!content || !pageHtml) return;
+    content.innerHTML = pageHtml;
+    // The page title replaces the first Markdown H1. Keep its citation target.
+    const heading = content.querySelector("h1");
+    if (heading?.id && titleRef.current) titleRef.current.id = heading.id;
+    heading?.remove();
   }, [pageHtml, currentPageId]);
 
   // Run after the HTML is in place. Scrolling to a heading replaces the page reset.
@@ -685,7 +708,7 @@ export function Shell({
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setSearch(true); }
-      if (e.key === "Escape") setSearch(false);
+      if (e.key === "Escape") closeSearch();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -801,8 +824,6 @@ export function Shell({
   };
 
   const PageComponent = pageComponent;
-  const aiApiKey = config.ai?.enabled ? getAiApiKey() : undefined;
-
   function navigationLinkProps(href: string): React.AnchorHTMLAttributes<HTMLAnchorElement> {
     const external = { href, target: "_blank", rel: "noopener noreferrer" };
     const path = href.split(/[?#]/, 1)[0];
@@ -829,7 +850,7 @@ export function Shell({
   function selectSearchResult(result: SearchTarget) {
     if ("href" in result) navigateToHref(result.href);
     else onNavigate(result.id);
-    setSearch(false);
+    closeSearch();
   }
 
   return (
@@ -873,24 +894,24 @@ export function Shell({
       {/* Search Modal (TOM-16: branch on provider) */}
       {searchOpen && config.search?.provider === "algolia" && config.search.appId && config.search.apiKey && config.search.indexName ? (
         <AlgoliaSearchModal
+          initialQuery={searchQuery}
           appId={config.search.appId}
           apiKey={config.search.apiKey}
           indexName={config.search.indexName}
           onSelect={href => selectSearchResult({ href })}
-          onClose={() => setSearch(false)}
+          onClose={closeSearch}
         />
       ) : searchOpen ? (
         <SearchModal
           allPages={allPages}
           basePath={basePath}
           onSelect={selectSearchResult}
-          onClose={() => setSearch(false)}
+          onClose={closeSearch}
           mobile={mobile}
-          aiSearch={config.search?.ai && config.ai?.enabled && aiApiKey ? {
-            provider: config.ai.provider || "anthropic",
-            model: config.ai.model,
-            apiKey: aiApiKey,
-            context: docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n"),
+          initialQuery={searchQuery}
+          onAsk={config.search?.ai && chat.available ? question => {
+            closeSearch();
+            chat.show(question);
           } : undefined}
         />
       ) : null}
@@ -965,11 +986,7 @@ export function Shell({
               {versioning.versions.map(v => (
                 <button
                   key={v}
-                  onClick={() => {
-                    // Navigate to the version's index page via hash routing
-                    const targetId = v === versioning.current ? "index" : `${v}/index`;
-                    onNavigate(targetId);
-                  }}
+                  onClick={() => switchVersion(v)}
                   style={{
                     flex: 1, padding: "3px 0", textAlign: "center",
                     background: v === (currentVersion || versioning.current) ? "var(--acD)" : "var(--sf)",
@@ -1132,9 +1149,7 @@ export function Shell({
                         key={v}
                         onClick={() => {
                           setVersionDropdown(false);
-                          // Navigate to the version's index page via hash routing
-                          const targetId = v === versioning.current ? "index" : `${v}/index`;
-                          onNavigate(targetId);
+                          switchVersion(v);
                         }}
                         style={{
                           display: "block", width: "100%", textAlign: "left",
@@ -1234,7 +1249,7 @@ export function Shell({
             >
               <span>You're viewing docs for {currentVersion}.</span>
               <button
-                onClick={() => { onNavigate("index"); }}
+                onClick={() => switchVersion(versioning.current)}
                 style={{
                   background: "none", border: "none", color: "var(--ac)",
                   cursor: "pointer", fontWeight: 600, fontSize: 13,
@@ -1276,7 +1291,7 @@ export function Shell({
                   ))}
                 </nav>
               )}
-              <h1 style={{ fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, marginBottom: 8 }}>
+              <h1 ref={titleRef} style={{ fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, marginBottom: 8 }}>
                 {pageTitle}
               </h1>
               {isDraft && (
@@ -1538,13 +1553,11 @@ export function Shell({
         />
       )}
 
-      {/* TOM-32: AI Chat Widget (BYOK) */}
-      {config.ai?.enabled && aiApiKey !== undefined && (
-        <AiChat
-          provider={config.ai.provider || "anthropic"}
-          model={config.ai.model}
-          apiKey={aiApiKey}
-          context={docContext?.map((d) => `## ${d.title}\n${d.content}`).join("\n\n") ?? allPages.map((p) => `- ${p.title}${p.description ? ": " + p.description : ""}`).join("\n")}
+      {chat.available && (
+        <ChatLauncher chat={chat} mobile={mobile} version={currentVersion}
+          locale={i18n ? currentLocale : undefined}
+          onNavigate={navigateToHref}
+          onSearch={question => { setSearchQuery(question); setSearch(true); }}
         />
       )}
 
@@ -1569,27 +1582,29 @@ type SearchResult = SearchTarget & {
 };
 
 // ── SEARCH MODAL (TOM-15) ────────────────────────────────
-function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }: {
+function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQuery, onAsk }: {
   allPages: Array<{ id: string; title: string; description?: string }>;
   basePath: string;
   onSelect: (result: SearchTarget) => void;
   onClose: () => void;
   mobile?: boolean;
-  aiSearch?: { provider: "openai" | "anthropic" | "custom"; model?: string; apiKey?: string; context?: string };
+  initialQuery: string;
+  onAsk?: (question: string) => void;
 }) {
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [selected, setSelected] = useState(0);
-  const [pagefind, setPagefind] = useState<PagefindClient | null>();
-  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
+  // Each edit is a distinct search, even if the reader types back to the same text.
+  const [query, setQuery] = useState({ text: initialQuery, edited: false });
+  const [matches, setMatches] = useState<{
+    query: typeof query;
+    items: SearchResult[];
+    usingFallback: boolean;
+  } | null>(null);
+  const [selection, setSelection] = useState<number | "ask" | null>(null);
+  const pagefindReady = useRef<Promise<PagefindClient | null>>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const aiDebounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Try to initialize Pagefind on mount
   useEffect(() => {
-    initPagefind(basePath).then(setPagefind);
+    pagefindReady.current = initPagefind(basePath);
     const timer = setTimeout(() => inputRef.current?.focus(), 50);
     return () => clearTimeout(timer);
   }, [basePath]);
@@ -1605,13 +1620,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
   }, [allPages]);
 
   // Search handler: use Pagefind if available, otherwise fallback
-  const doSearch = useCallback(async (query: string) => {
-    if (!query.trim()) {
-      setResults([]);
-      setSelected(0);
-      return;
-    }
-
+  const doSearch = useCallback(async (query: string, pagefind: PagefindClient | null) => {
     // Try Pagefind first
     if (pagefind) {
       try {
@@ -1625,79 +1634,52 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
             excerpt: data.excerpt || undefined,
           });
         }
-        setResults(items);
-        setSelected(0);
-        // Track search query in analytics
-        (window as any).__tome?.trackSearch(query, items.length);
-        return;
+        return items;
       } catch {
         // Pagefind search failed, fall through to fallback
       }
     }
 
     // Fallback: client-side filtering
-    const fallbackResults = fallbackSearch(query);
-    setResults(fallbackResults);
-    setSelected(0);
-    // Track search query in analytics
-    (window as any).__tome?.trackSearch(query, fallbackResults.length);
-  }, [fallbackSearch, pagefind]);
+    return fallbackSearch(query);
+  }, [fallbackSearch]);
 
   // Debounced search on query change
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(q), 120);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [q, doSearch]);
+    if (!query.text.trim()) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const pagefind = await pagefindReady.current;
+      if (cancelled) return;
+      const items = await doSearch(query.text, pagefind);
+      if (cancelled) return;
+      setMatches({ query, items, usingFallback: !pagefind });
+      setSelection(previous => previous === "ask" ? "ask" : null);
+      if (query.edited) (window as any).__tome?.trackSearch(query.text, items.length);
+    }, 120);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, doSearch, basePath]);
 
-  // AI-enhanced search: fire after longer debounce for synthesized answer
-  useEffect(() => {
-    if (!aiSearch?.apiKey || !q.trim() || q.length < 3) {
-      setAiAnswer(null);
-      return;
-    }
-    if (aiDebounceRef.current) clearTimeout(aiDebounceRef.current);
-    aiDebounceRef.current = setTimeout(async () => {
-      setAiLoading(true);
-      try {
-        const model = aiSearch.model || getDefaultModel(aiSearch.provider);
-        // Build context from search results + full doc context
-        const searchContext = results.slice(0, 5).map(r => `Page: ${r.title}\n${r.excerpt || ""}`).join("\n\n");
-        const fullContext = aiSearch.context ? `${searchContext}\n\n---\n\n${aiSearch.context}` : searchContext;
-        const sysPrompt = buildSystemPrompt(
-          fullContext,
-          "You are a documentation search assistant. Answer the user's question concisely (2-3 sentences max) based on the documentation. Cite specific page names when relevant. If you can't answer from the docs, say so briefly."
-        );
-        const answer = await callAiProvider(
-          aiSearch.provider,
-          [{ role: "user", content: q }],
-          aiSearch.apiKey || "",
-          model,
-          sysPrompt,
-        );
-        setAiAnswer(answer);
-      } catch {
-        setAiAnswer(null);
-      } finally {
-        setAiLoading(false);
-      }
-    }, 500);
-    return () => { if (aiDebounceRef.current) clearTimeout(aiDebounceRef.current); };
-  }, [q, results, aiSearch]);
-
+  const results = matches?.items ?? [];
+  const current = matches?.query === query;
+  const question = query.text.trim();
+  const ask = onAsk && question ? () => onAsk(question) : undefined;
+  const count = results.length + (ask ? 1 : 0);
+  // No default selection while pending. An explicit Ask choice survives late results.
+  const selected = selection === "ask" ? results.length : selection ?? (current ? 0 : -1);
   // Keyboard navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !count) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setSelected(i => Math.min(i + 1, results.length - 1));
-    } else if (e.key === "ArrowUp") {
+      const next = Math.max(0, Math.min(selected + (e.key === "ArrowDown" ? 1 : -1), count - 1));
+      setSelection(next === results.length ? "ask" : next);
+    } else if (e.key === "Enter") {
       e.preventDefault();
-      setSelected(i => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && results.length > 0) {
-      e.preventDefault();
-      onSelect(results[selected]);
+      if (selected === results.length) ask?.();
+      else if (results[selected]) onSelect(results[selected]);
     }
-  }, [results, selected, onSelect]);
+  }, [results, selected, onSelect, count, ask]);
 
   return (
     <div onClick={onClose} style={{
@@ -1714,29 +1696,18 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--bd)" }}>
           <SearchIcon />
-          <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)}
+          <input ref={inputRef} value={query.text} onChange={e => {
+            const text = e.target.value;
+            setQuery({ text, edited: true });
+            if (!text.trim()) setMatches(null);
+            setSelection(null);
+          }}
             onKeyDown={handleKeyDown}
             placeholder="Search documentation..."
-            style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 15, fontFamily: "var(--font-body)" }}
+            style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 16, fontFamily: "var(--font-body)" }}
           />
           <kbd style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)", background: "var(--cdBg)", padding: "2px 6px", borderRadius: 2, border: "1px solid var(--bd)" }}>ESC</kbd>
         </div>
-        {/* AI Answer Card */}
-        {aiSearch && q.length >= 3 && (aiLoading || aiAnswer) && (
-          <div style={{
-            padding: "12px 18px", borderBottom: "1px solid var(--bd)",
-            background: "var(--acT)", fontSize: 13, lineHeight: 1.5, color: "var(--tx)",
-          }}>
-            <div style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase" as const, letterSpacing: 0.5, color: "var(--ac)", marginBottom: 6 }}>
-              AI Answer
-            </div>
-            {aiLoading ? (
-              <div style={{ color: "var(--txM)", fontStyle: "italic" }}>Thinking...</div>
-            ) : aiAnswer ? (
-              <div>{aiAnswer}</div>
-            ) : null}
-          </div>
-        )}
         {results.length > 0 && <div style={{ padding: 6, maxHeight: mobile ? "none" : 360, overflow: "auto", flex: mobile ? 1 : undefined }}>
           {results.map((r, i) => (
             <button key={r.title + i} onClick={() => onSelect(r)} style={{
@@ -1745,7 +1716,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
               border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
               fontFamily: "var(--font-body)",
             }}
-            onMouseEnter={() => setSelected(i)}
+            onMouseEnter={() => setSelection(i)}
             >
               <div style={{ fontWeight: 500, fontSize: 14, marginBottom: 2 }}>{r.title}</div>
               {r.excerpt && <div style={{
@@ -1754,15 +1725,24 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, aiSearch }
             </button>
           ))}
         </div>}
-        {q && !results.length && (
+        {current && results.length === 0 && (
           <div style={{ padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14 }}>
             No results found
           </div>
         )}
-        {pagefind === null && q && results.length > 0 && (
+        {matches?.usingFallback && results.length > 0 && (
           <div style={{ padding: "6px 18px 10px", fontSize: 11, color: "var(--txM)", textAlign: "center" }}>
             Showing title matches. Build your site for full-text search.
           </div>
+        )}
+        {ask && (
+          <button onClick={ask}
+            style={{ textAlign: "start", padding: "12px 18px", flexShrink: 0, minHeight: 44, cursor: "pointer",
+              background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
+              font: "inherit", fontSize: 14, border: "none", borderTop: "1px solid var(--bd)",
+              overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+            <strong>Ask AI:</strong> {question}
+          </button>
         )}
       </div>
     </div>

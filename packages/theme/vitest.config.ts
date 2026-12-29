@@ -12,7 +12,6 @@ function virtualTomeStubs(): Plugin {
     "virtual:tome/config": resolve(__dirname, "src/__virtual_stubs/config.ts"),
     "virtual:tome/routes": resolve(__dirname, "src/__virtual_stubs/routes.ts"),
     "virtual:tome/page-loader": resolve(__dirname, "src/__virtual_stubs/page-loader.ts"),
-    "virtual:tome/doc-context": resolve(__dirname, "src/__virtual_stubs/doc-context.ts"),
     "virtual:tome/overrides": resolve(__dirname, "src/__virtual_stubs/overrides.ts"),
   };
 
