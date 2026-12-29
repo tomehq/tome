@@ -3,6 +3,7 @@ import { resolve } from "path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { build, resolveConfig } from "vite";
 import tomePlugin from "./vite-plugin.js";
+import { collectBuildFiles } from "./deploy.js";
 
 // ── OpenAPI JSON spec fixture ────────────────────────────
 const OPENAPI_JSON = JSON.stringify({
@@ -645,6 +646,43 @@ describe("vite-plugin generateBundle content negotiation", () => {
 // ── Analytics script injection: trackSearch/trackFeedback in HTML ──
 
 describe("vite-plugin analytics script injection", () => {
+  it.each([
+    ["custom", "docs", "trackFeedback"],
+    ["posthog", "phc_project", "https://us-assets.i.posthog.com/static/array.js"],
+    ["plausible", "pa-site", "https://plausible.io/js/pa-site.js"],
+    ["plausible", "docs.example.org", 'data-domain="docs.example.org"'],
+    [false, undefined, undefined],
+    [undefined, undefined, undefined],
+  ])("builds shared head tags and the selected client on every page (%s, %s)", async (provider, key, marker) => {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": `export default {
+        name: "Guide", analytics: ${JSON.stringify(provider && { provider, key })},
+        tomePlugins: [{name: "head", hooks: { headTags: () => ['<meta name="plugin-head" content="present">'] }}]
+      }`,
+      "pages/index.md": "# Home",
+      "pages/guide/start.md": "# Start",
+      "index.html": '<html><head></head><body><script type="module" src="/entry.js"></script></body></html>',
+      "entry.js": "console.log('entry')",
+    });
+    await build({ root, configFile: false, plugins: tomePlugin({ root }), build: { outDir: "out" } });
+    const files = await collectBuildFiles(resolve(root, "out"));
+    expect(files.has("_tome/analytics-off")).toBe(provider === false);
+    for (const file of ["index.html", "guide/start/index.html"]) {
+      const html = readFileSync(resolve(root, "out", file), "utf8");
+      expect(html.match(/plugin-head/g)).toHaveLength(1);
+      if (marker && key) {
+        expect(html).toContain(marker);
+        expect(html).toContain(key);
+      }
+      if (provider !== "custom") {
+        expect(html).not.toContain("api.tome.center/api/analytics");
+        expect(html).not.toContain("/_tome/events");
+        expect(html).not.toContain("sendBeacon");
+      }
+    }
+  });
+
   it("injects trackSearch and trackFeedback when analytics configured", async () => {
     const configJs = `export default { name: "Test", analytics: { provider: "custom", key: "test-key" } };`;
     const plugin = await createPlugin(

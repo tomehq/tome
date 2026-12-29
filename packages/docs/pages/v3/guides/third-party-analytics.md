@@ -5,7 +5,7 @@ description: Add Google Analytics, GTM, Amplitude, and other analytics providers
 
 # Third-Party Analytics
 
-Tome includes built-in privacy-first analytics, but you can add any third-party analytics provider using the plugin `headTags` hook. This injects script tags into the `<head>` of every page.
+Tome supports [Plausible and PostHog](/guides/search-analytics) through `analytics`. For other providers, use the plugin `headTags` hook. This injects script tags into the `<head>` of every page.
 
 ## Setup
 
@@ -125,4 +125,4 @@ headTags: () => [
 ],
 ```
 
-These scripts work alongside Tome's built-in analytics. The built-in analytics remain privacy-first (no cookies, <1KB) while third-party providers operate independently.
+Plugin scripts run independently of Tome Cloud analytics. Check each provider’s privacy and cookie settings.

@@ -11,6 +11,12 @@ describe("TomeConfigSchema", () => {
     expect(result.navigation).toEqual([]);
   });
 
+  it("distinguishes an analytics opt-out from the default", () => {
+    expect(TomeConfigSchema.parse({}).analytics).toBeUndefined();
+    expect(TomeConfigSchema.parse({ analytics: false }).analytics).toBe(false);
+    expect(() => TomeConfigSchema.parse({ analytics: true })).toThrow();
+  });
+
   it("preserves provided values over defaults", () => {
     const result = TomeConfigSchema.parse({
       name: "Acme Docs",

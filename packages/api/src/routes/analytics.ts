@@ -1,49 +1,11 @@
+import type { AnalyticsSummary } from "../analytics-summary.js";
 import { Hono } from "hono";
+import { recordEvent } from "../events.js";
 import type { Env, User } from "../types.js";
 
 const analytics = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
-// ── POST /event — receive beacon payload (public, no auth) ────
-analytics.post("/event", async (c) => {
-  const body = await c.req.json<{
-    type: string;
-    url?: string;
-    referrer?: string;
-    query?: string;
-    resultsCount?: number;
-    timestamp?: number;
-    sessionId?: string;
-    siteId?: string;
-    userAgent?: string;
-    screenWidth?: number;
-  }>();
-
-  if (!body.siteId || !body.type) {
-    return c.json({ error: "Missing siteId or type" }, 400);
-  }
-
-  const id = crypto.randomUUID();
-  await c.env.TOME_DB.prepare(
-    `INSERT INTO analytics_events
-     (id, site_id, type, url, referrer, query, results_count, session_id, screen_width, user_agent)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      id,
-      body.siteId,
-      body.type,
-      body.url ?? null,
-      body.referrer ?? null,
-      body.query ?? null,
-      body.resultsCount ?? null,
-      body.sessionId ?? null,
-      body.screenWidth ?? null,
-      body.userAgent ?? null
-    )
-    .run();
-
-  return c.json({ ok: true });
-});
+analytics.post("/event", c => recordEvent(c));
 
 // ── GET /summary — return aggregated summary (auth required) ──
 analytics.get("/summary", async (c) => {
@@ -55,7 +17,7 @@ analytics.get("/summary", async (c) => {
   }
 
   // Events use slugs, which can be reused after a project is deleted.
-  const days = parseInt(range) || 30;
+  const days = Math.max(1, Math.min(parseInt(range) || 30, 365));
   const project = await c.env.TOME_DB.prepare(
     "SELECT MAX(created_at, datetime('now', ?)) AS cutoff FROM projects WHERE slug = ? AND user_id = ?"
   ).bind(`${-days} days`, siteId, c.get("user").id).first<{ cutoff: string }>();
@@ -80,31 +42,54 @@ analytics.get("/summary", async (c) => {
 
   // Top pages
   const { results: topPages } = await c.env.TOME_DB.prepare(
-    "SELECT url, COUNT(*) as views FROM analytics_events WHERE site_id = ? AND type = 'pageview' AND created_at >= ? GROUP BY url ORDER BY views DESC LIMIT 10"
+    "SELECT COALESCE(url, '/') AS url, COUNT(*) as views FROM analytics_events WHERE site_id = ? AND type = 'pageview' AND created_at >= ? GROUP BY COALESCE(url, '/') ORDER BY views DESC LIMIT 10"
   )
     .bind(siteId, cutoff)
-    .all();
+    .all<AnalyticsSummary["topPages"][number]>();
 
   // Top referrers
   const { results: topReferrers } = await c.env.TOME_DB.prepare(
     "SELECT referrer, COUNT(*) as count FROM analytics_events WHERE site_id = ? AND type = 'pageview' AND referrer IS NOT NULL AND referrer != '' AND created_at >= ? GROUP BY referrer ORDER BY count DESC LIMIT 10"
   )
     .bind(siteId, cutoff)
-    .all();
+    .all<AnalyticsSummary["topReferrers"][number]>();
 
   // Top search queries
   const { results: topSearchQueries } = await c.env.TOME_DB.prepare(
-    "SELECT query, COUNT(*) as count FROM analytics_events WHERE site_id = ? AND type = 'search' AND created_at >= ? GROUP BY query ORDER BY count DESC LIMIT 10"
+    "SELECT query, COUNT(*) as count FROM analytics_events WHERE site_id = ? AND type = 'search' AND query IS NOT NULL AND created_at >= ? GROUP BY query ORDER BY count DESC LIMIT 10"
   )
     .bind(siteId, cutoff)
-    .all();
+    .all<AnalyticsSummary["topSearchQueries"][number]>();
+
+  const searchCount = await c.env.TOME_DB.prepare(
+    "SELECT COUNT(*) AS count FROM analytics_events WHERE site_id = ? AND type = 'search' AND query IS NOT NULL AND created_at >= ?"
+  ).bind(siteId, cutoff).first<{ count: number }>();
+
+  const { results: zeroResultQueries } = await c.env.TOME_DB.prepare(
+    `SELECT query, COUNT(*) AS count FROM analytics_events
+     WHERE site_id = ? AND type = 'search' AND results_count = 0 AND query IS NOT NULL AND created_at >= ?
+     GROUP BY query ORDER BY count DESC, query LIMIT 10`
+  ).bind(siteId, cutoff).all<AnalyticsSummary["zeroResultQueries"][number]>();
+
+  const ratings = await c.env.TOME_DB.prepare(
+    `SELECT COUNT(*) FILTER (WHERE rating = 'up') AS thumbsUp,
+            COUNT(*) FILTER (WHERE rating = 'down') AS thumbsDown
+     FROM analytics_events WHERE site_id = ? AND type = 'feedback' AND created_at >= ?`
+  ).bind(siteId, cutoff).first<{ thumbsUp: number; thumbsDown: number }>();
+
+  const { results: feedback } = await c.env.TOME_DB.prepare(
+    `SELECT id, page_id AS pageId, rating, comment, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS createdAt
+     FROM analytics_events
+     WHERE site_id = ? AND type = 'feedback' AND rating IS NOT NULL AND created_at >= ?
+     ORDER BY created_at DESC, rowid DESC LIMIT 50`
+  ).bind(siteId, cutoff).all<AnalyticsSummary["feedback"][number]>();
 
   // Views by day
   const { results: viewsByDay } = await c.env.TOME_DB.prepare(
     "SELECT DATE(created_at) as date, COUNT(*) as views FROM analytics_events WHERE site_id = ? AND type = 'pageview' AND created_at >= ? GROUP BY DATE(created_at) ORDER BY date ASC"
   )
     .bind(siteId, cutoff)
-    .all();
+    .all<AnalyticsSummary["viewsByDay"][number]>();
 
   return c.json({
     totalPageViews: pvCount?.count ?? 0,
@@ -112,8 +97,13 @@ analytics.get("/summary", async (c) => {
     topPages: topPages ?? [],
     topReferrers: topReferrers ?? [],
     topSearchQueries: topSearchQueries ?? [],
+    totalSearches: searchCount?.count ?? 0,
+    zeroResultQueries,
+    thumbsUp: ratings?.thumbsUp ?? 0,
+    thumbsDown: ratings?.thumbsDown ?? 0,
+    feedback,
     viewsByDay: viewsByDay ?? [],
-  });
+  } satisfies AnalyticsSummary);
 });
 
 export { analytics };

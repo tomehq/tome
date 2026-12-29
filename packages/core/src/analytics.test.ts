@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm";
+import { providerScript } from "./analytics-client.js";
 import { describe, it, expect } from "vitest";
 import {
   generateAnalyticsScript,
@@ -273,5 +275,36 @@ describe("feedback analytics", () => {
     ];
     const summary = aggregateEvents(events);
     expect(summary.feedbackByRating).toEqual({ up: 2, down: 1 });
+  });
+});
+
+describe("client navigation", () => {
+  it.each(["custom", "posthog"])("counts the initial path, pushes and returns exactly once with %s", provider => {
+    const tag = providerScript({ provider, key: "project" });
+    const script = tag.slice(tag.indexOf(">") + 1, tag.indexOf("</script>"));
+    const location = { pathname: "/first", get href() { return "https://docs.test" + this.pathname; } };
+    const events: string[] = [];
+    const handlers: Record<string, () => void> = {};
+    const history = { pushState(_: null, __: string, url: string) { location.pathname = url.split("#")[0]; } };
+    const window = { posthog: [] as [string, string, { $current_url: string }][] };
+    runInNewContext(script, {
+      document: { referrer: "" }, window, history, location,
+      addEventListener(name: string, callback: () => void) { handlers[name] = callback; },
+      navigator: { sendBeacon(_: string, body: string) { events.push(JSON.parse(body).url); return true; } },
+    });
+    location.pathname = "/first/";
+    handlers.load();
+    history.pushState(null, "", "/first#section");
+    history.pushState(null, "", "/next");
+    handlers.popstate();
+    location.pathname = "/first";
+    handlers.popstate();
+    if (provider === "posthog") {
+      for (const [command, name, properties] of window.posthog) {
+        expect([command, name]).toEqual(["capture", "$pageview"]);
+        events.push(new URL(properties.$current_url).pathname);
+      }
+    }
+    expect(events).toEqual(["/first", "/next", "/first"]);
   });
 });

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { usePageFeedback } from "./usePageFeedback.js";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
 import { ChatLauncher, useChat } from "./ChatLauncher.js";
 import { matchRoute, parseInternalHref, siteRelativePath, type MinimalRoute, type NavigationOptions } from "./routing.js";
@@ -457,10 +458,7 @@ export function Shell({
   const [versionDropdownOpen, setVersionDropdown] = useState(false);
   const [localeDropdownOpen, setLocaleDropdown] = useState(false);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
-  const [feedbackGiven, setFeedbackGiven] = useState<Record<string, boolean>>({});
-  const [feedbackRating, setFeedbackRating] = useState<Record<string, "up" | "down">>({});
-  const [feedbackComment, setFeedbackComment] = useState("");
-  const [feedbackSubmitted, setFeedbackSubmitted] = useState<Record<string, boolean>>({});
+  const feedback = usePageFeedback(currentPageId, config.feedback);
   const [bannerDismissed, setBannerDismissed] = useState(() => {
     if (!config.banner?.text) return true;
     try {
@@ -1374,82 +1372,54 @@ export function Shell({
               {/* Feedback widget */}
               {config.feedback?.enabled !== false && (
               <div data-testid="feedback-widget" style={{ marginTop: 24, padding: "12px 0" }}>
-                {feedbackSubmitted[currentPageId] ? (
+                {feedback.status === "loading" ? null : feedback.status === "sent" ? (
                   <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Thanks for your feedback!</span>
-                ) : feedbackGiven[currentPageId] && config.feedback?.textInput ? (
+                ) : feedback.status === "comment" ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Any additional feedback? (optional)</span>
-                    <div style={{ display: "flex", gap: 8 }}>
+                    <label htmlFor="tome-comment" style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Any additional feedback? (optional)</label>
+                    <form key={currentPageId} style={{ display: "flex", gap: 8 }} onSubmit={event => {
+                      event.preventDefault();
+                      const comment = new FormData(event.currentTarget).get("comment");
+                      feedback.send(typeof comment === "string" ? comment : undefined);
+                    }}>
                       <input
+                        id="tome-comment"
+                        ref={feedback.commentInput}
+                        name="comment"
+                        maxLength={2000}
                         data-testid="feedback-text-input"
                         type="text"
-                        value={feedbackComment}
-                        onChange={e => setFeedbackComment(e.target.value)}
                         placeholder="Tell us more..."
                         style={{
-                          flex: 1, padding: "6px 10px", fontSize: 13, fontFamily: "var(--font-body)",
+                          minWidth: 0, flex: 1, padding: "6px 10px", fontSize: 16, fontFamily: "var(--font-body)",
                           background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
-                          color: "var(--tx)", outline: "none",
-                        }}
-                        onKeyDown={e => {
-                          if (e.key === "Enter") {
-                            (window as any).__tome?.trackFeedback(currentPageId, feedbackRating[currentPageId], feedbackComment);
-                            try { localStorage.setItem(`tome-feedback-${currentPageId}`, feedbackRating[currentPageId]); } catch {}
-                            setFeedbackSubmitted(prev => ({ ...prev, [currentPageId]: true }));
-                            setFeedbackComment("");
-                          }
+                          color: "var(--tx)",
                         }}
                       />
                       <button
+                        type="submit"
                         data-testid="feedback-submit"
-                        onClick={() => {
-                          (window as any).__tome?.trackFeedback(currentPageId, feedbackRating[currentPageId], feedbackComment);
-                          try { localStorage.setItem(`tome-feedback-${currentPageId}`, feedbackRating[currentPageId]); } catch {}
-                          setFeedbackSubmitted(prev => ({ ...prev, [currentPageId]: true }));
-                          setFeedbackComment("");
-                        }}
                         style={{
                           background: "none", border: "1px solid var(--bd)", borderRadius: 2,
                           padding: "6px 14px", cursor: "pointer", fontSize: 13, color: "var(--txM)",
                         }}
                       >Submit</button>
                       <button
-                        onClick={() => {
-                          (window as any).__tome?.trackFeedback(currentPageId, feedbackRating[currentPageId]);
-                          try { localStorage.setItem(`tome-feedback-${currentPageId}`, feedbackRating[currentPageId]); } catch {}
-                          setFeedbackSubmitted(prev => ({ ...prev, [currentPageId]: true }));
-                        }}
+                        type="button"
+                        onClick={() => feedback.send()}
                         style={{
                           background: "none", border: "none", cursor: "pointer", fontSize: 13, color: "var(--txM)",
                         }}
                       >Skip</button>
-                    </div>
+                    </form>
                   </div>
-                ) : feedbackGiven[currentPageId] ? (
-                  <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Thanks for your feedback!</span>
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Was this helpful?</span>
-                    <button data-testid="feedback-up" onClick={() => {
-                      setFeedbackRating(prev => ({ ...prev, [currentPageId]: "up" }));
-                      setFeedbackGiven(prev => ({ ...prev, [currentPageId]: true }));
-                      if (!config.feedback?.textInput) {
-                        (window as any).__tome?.trackFeedback(currentPageId, "up");
-                        try { localStorage.setItem(`tome-feedback-${currentPageId}`, "up"); } catch {}
-                        setFeedbackSubmitted(prev => ({ ...prev, [currentPageId]: true }));
-                      }
-                    }} style={{
+                    <button data-testid="feedback-up" onClick={() => feedback.rate("up")} style={{
                       background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👍</button>
-                    <button data-testid="feedback-down" onClick={() => {
-                      setFeedbackRating(prev => ({ ...prev, [currentPageId]: "down" }));
-                      setFeedbackGiven(prev => ({ ...prev, [currentPageId]: true }));
-                      if (!config.feedback?.textInput) {
-                        (window as any).__tome?.trackFeedback(currentPageId, "down");
-                        try { localStorage.setItem(`tome-feedback-${currentPageId}`, "down"); } catch {}
-                        setFeedbackSubmitted(prev => ({ ...prev, [currentPageId]: true }));
-                      }
-                    }} style={{
+                    <button data-testid="feedback-down" onClick={() => feedback.rate("down")} style={{
                       background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👎</button>
                   </div>

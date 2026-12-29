@@ -889,6 +889,8 @@ describe("Shell banner", () => {
 // ── Feedback widget ──────────────────────────────────────
 
 describe("Shell feedback widget", () => {
+  beforeEach(() => localStorage.removeItem("tome-feedback-intro"));
+
   it("renders 'Was this helpful?' text", () => {
     renderShell();
     expect(screen.getByText("Was this helpful?")).toBeInTheDocument();

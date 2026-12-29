@@ -1,89 +1,41 @@
 ---
 title: Search and Feedback Analytics
-description: Track search queries, zero-result searches, and page feedback automatically.
+description: See what readers visit, what they search for and which pages they rate.
 ---
 
-When analytics is configured, Tome automatically tracks search queries and feedback events alongside page views. This helps you understand what readers are looking for and which pages need improvement.
+## Tome Cloud
 
-## Setup
+On the Cloud and Team plans, publish your site without an `analytics` setting. Tome Cloud adds the tracker when it serves the page, including on verified custom domains. You do not need a key. Previews and Community sites do not contribute to these reports.
 
-Search and feedback analytics work automatically when you have analytics configured:
+To turn off Tome analytics, set `analytics: false` in `tome.config.js`, rebuild, and deploy. Tome Cloud stops adding the tracker to all pages and rejects new events, including those from older tabs. To turn tracking back on, remove the setting, rebuild, and deploy again.
+
+Open the project in the dashboard as its owner. **Analytics** covers the last 30 days.
+
+- **Overview** shows views, the sum of daily visitor estimates, top pages and external referrers. A return visit to a page adds a view. Jumping to a heading does not.
+- **Search** shows the number of searches, frequent queries and queries with no results. The built-in search counts each completed search after a pause in typing. A reader can run several searches while typing one phrase.
+- **Feedback** shows totals for each rating and the latest 50 responses with dates in UTC, page IDs and any comments. To collect comments, set `feedback: { textInput: true }` in `tome.config.js`. Readers can submit a comment or skip it. If they leave the page first, the widget sends only the rating.
+
+If you use your own search UI, call `window.__tome?.trackSearch("install", 3)` after a search. For a custom rating button, call `window.__tome?.trackFeedback("guide/start", "down", "Needs an example")`. The built-in widgets already do this.
+
+## What Tome stores about readers
+
+Tome analytics stores the site, time, page path, external referrer origin, search text and result count, or the rated page, rating and optional comment. Searches and comments can contain personal information. Tome uses the site, UTC date, IP address and browser user agent to make a keyed hash. It stores the hash without the IP address or browser string and sets no analytics cookies. Readers who share an address and browser version can count as one visitor. The same reader on two days counts twice. The feedback widget also saves the rating in the reader's browser.
+
+Tome keeps analytics events for 12 months. A daily job deletes older events. Turning off tracking leaves existing reports in place. Deleting a project deletes its analytics events immediately.
+
+## Self-hosting and other providers
+
+A self-hosted build sends no analytics to Tome by default. To send page views to Plausible or PostHog, choose one provider in `tome.config.js` and rebuild. This replaces the built-in tracker on Tome Cloud too. Use the provider's dashboard for page views. These integrations do not send searches or feedback to Tome. The provider's own privacy and cookie settings apply.
 
 ```js
-// tome.config.js
 export default {
   name: "My Docs",
-  analytics: {
-    provider: "posthog", // or "plausible", "custom"
-    key: "your-key",
-  },
+  analytics: { provider: "plausible", key: "pa-YOUR_SCRIPT_ID" },
 };
 ```
 
-No additional configuration is needed. The analytics script (< 1KB, no cookies) exposes tracking functions on `window.__tome` that the search modal and feedback widget call automatically.
+For [Plausible](https://plausible.io/docs/plausible-script), copy the `pa-...` ID from the script URL in your site settings. A domain also works with the older domain-based script. For [PostHog US Cloud](https://posthog.com/docs/libraries/js), use `analytics: { provider: "posthog", key: "phc_YOUR_PROJECT_TOKEN" }`. Use the public project token. Never put private keys in a site build.
 
-## What gets tracked
+## Older builds
 
-### Search events
-
-Every search query is recorded with:
-
-| Field | Description |
-|-------|-------------|
-| `query` | The search term entered by the reader |
-| `resultsCount` | Number of results returned |
-| `timestamp` | When the search occurred |
-| `sessionId` | Anonymous session identifier (no cookies) |
-
-### Zero-result queries
-
-Searches that return zero results are flagged separately in aggregation. This is the most actionable metric. It tells you what readers expect to find but cannot.
-
-### Feedback events
-
-Every feedback interaction is recorded with:
-
-| Field | Description |
-|-------|-------------|
-| `pageId` | The page that was rated |
-| `rating` | `up` or `down` |
-| `comment` | Optional text feedback (when `feedback.textInput` is enabled) |
-| `timestamp` | When the feedback was submitted |
-
-## Client-side API
-
-The analytics script exposes two functions on `window.__tome`:
-
-### `trackSearch(query, resultsCount)`
-
-Called automatically by the search modal after each search. You can also call it from custom search integrations:
-
-```js
-window.__tome.trackSearch("authentication", 5);
-```
-
-### `trackFeedback(pageId, rating, comment?)`
-
-Called automatically by the feedback widget. You can also call it programmatically:
-
-```js
-window.__tome.trackFeedback("/quickstart", "up");
-window.__tome.trackFeedback("/api-reference", "down", "Missing examples");
-```
-
-## Aggregated metrics
-
-The analytics backend aggregates events into these summary metrics:
-
-- **Top search queries** ranked by frequency
-- **Zero-result queries** ranked by frequency
-- **Total searches** count
-- **Total feedback** count
-- **Feedback by rating** (up vs. down)
-- **Top pages** by view count
-- **Unique visitors** by session
-- **Views by day** time series
-
-## Privacy
-
-The analytics script uses no cookies. Session IDs are generated from a daily hash of the date and user agent, which provides approximate unique visitor counts without tracking individuals across days. All data is first-party and stays on your analytics provider.
+Older builds can still post to `/api/analytics/event` from a public, paid Tome site or its verified custom domain over HTTPS. Tome identifies the site from the browser's origin. A public `analytics.key` no longer authorizes writes from arbitrary domains. For private sites and full navigation tracking, rebuild and deploy without the old `custom` setting. Rebuild sites that selected Plausible or PostHog to load the correct provider. Previously discarded feedback details cannot be recovered.

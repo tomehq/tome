@@ -73,7 +73,7 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
       return Response.json({ domain: "docs.example.com", verified: false, sslStatus: "pending", dnsRecords: [] });
     }
     if (method === "GET" && path === "/api/analytics/summary") {
-      return Response.json(overrides.analytics ?? { totalPageViews: 0, uniqueVisitors: 0, topPages: [], topReferrers: [], viewsByDay: [] });
+      return Response.json(overrides.analytics ?? { totalPageViews: 0, uniqueVisitors: 0, topPages: [], topReferrers: [], viewsByDay: [], topSearchQueries: [], zeroResultQueries: [], totalSearches: 0, thumbsDown: 0, thumbsUp: 0, feedback: [] });
     }
     if (method === "POST" && path === "/api/billing/checkout") {
       return Response.json({ url: "https://checkout.stripe.com/test", sessionId: "cs_test" });
@@ -339,7 +339,12 @@ describe("Project Detail", () => {
         totalPageViews: 1500,
         uniqueVisitors: 320,
         topPages: [{ url: "/docs/api", views: 500 }],
-        topReferrers: [],
+        topReferrers: [{ referrer: "https://search.test", count: 24 }],
+        topSearchQueries: [{ query: "install", count: 25 }],
+        zeroResultQueries: [{ query: "missing term", count: 4 }],
+        totalSearches: 29,
+        thumbsUp: 0, thumbsDown: 1,
+        feedback: [{ id: "e", pageId: "guide/start", rating: "down", comment: "Needs examples", createdAt: "2026-12-29T14:20:00Z" }],
         viewsByDay: [],
       },
     }));
@@ -349,6 +354,17 @@ describe("Project Detail", () => {
     });
     expect(screen.getByText("320")).toBeInTheDocument();
     expect(screen.getByText("/docs/api")).toBeInTheDocument();
+    expect(screen.getByText("https://search.test")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^search$/i }));
+    expect(screen.getByText("29")).toBeInTheDocument();
+    expect(screen.getByText("install")).toBeInTheDocument();
+    expect(screen.getByText("missing term")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^feedback$/i }));
+    expect(screen.getByText("guide/start")).toBeInTheDocument();
+    expect(screen.getByText(/Not helpful/)).toBeInTheDocument();
+    expect(screen.getByText("Needs examples")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-29 UTC")).toHaveAttribute("datetime", "2026-12-29T14:20:00Z");
   });
 
   it("renders domain management section", async () => {

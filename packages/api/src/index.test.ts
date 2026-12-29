@@ -189,11 +189,16 @@ describe("API server", () => {
   });
 
   describe("public routes", () => {
-    it("allows analytics event without auth", async () => {
-      const env = mockEnv();
+    it("allows analytics event without auth from a hosted project's origin", async () => {
+      const { env, dispose } = await createLocalEnv();
+      onTestFinished(dispose);
+      await env.TOME_DB.prepare("INSERT INTO users (id, email, plan) VALUES ('u', 'u@example.test', 'cloud')").run();
+      await env.TOME_DB.prepare("INSERT INTO projects (id, user_id, slug, name) VALUES ('p', 'u', 'test', 'Test')").run();
+      await env.TOME_DB.prepare("INSERT INTO deployments (id, project_id, user_id, status) VALUES ('d', 'p', 'u', 'live')").run();
+      await env.TOME_DB.prepare("UPDATE projects SET active_deployment_id = 'd'").run();
       const res = await app.request("/api/analytics/event", {
         method: "POST",
-        headers: { ...API_HEADERS, "Content-Type": "application/json" },
+        headers: { ...API_HEADERS, Origin: "https://test.tome.center", "Content-Type": "application/json" },
         body: JSON.stringify({ siteId: "test", type: "pageview" }),
       }, env);
       expect(res.status).toBe(200);

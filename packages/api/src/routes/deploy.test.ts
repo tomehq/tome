@@ -476,6 +476,8 @@ describe("deployment isolation with local D1 and R2", () => {
 
   it("serves a private page after the OIDC callback with the migrated schema", async () => {
     await publish("private page");
+    // Node has no HTMLRewriter to add the analytics script. analytics-worker.test.ts covers that.
+    await env.TOME_DB.prepare("UPDATE deployments SET analytics_disabled = 1").run();
     await enableSso("saml");
     await env.TOME_DB.prepare("UPDATE users SET plan = 'team' WHERE id = 'a'").run();
     const Host = "docs.tome.center";
@@ -641,10 +643,12 @@ describe("deployment isolation with local D1 and R2", () => {
           .bind(slug + "-domain", slug, slug + ".example.test"),
         db.prepare("INSERT INTO deployments (id, project_id, user_id) VALUES (?, ?, 'a')")
           .bind(slug + "-deploy", slug),
+        db.prepare("INSERT INTO analytics_events (id, site_id, type, comment) VALUES (?, ?, 'feedback', 'Private')")
+          .bind(slug + "-feedback", slug),
       ]);
     }
 
-    const tables = ["projects", "editor_pages", "editor_versions", "project_roles", "sso_configs", "domains", "deployments"];
+    const tables = ["projects", "editor_pages", "editor_versions", "project_roles", "sso_configs", "domains", "deployments", "analytics_events"];
     const remainingRows = () => Promise.all(tables.map(async (table) => {
       const { results } = await db.prepare(`SELECT * FROM ${table}`).all();
       return results;
