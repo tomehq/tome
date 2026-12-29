@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Env, User } from "../types.js";
 import app from "../index.js";
 import { generateSessionToken } from "../password.js";
+import * as oidc from "../sso/oidc.js";
 import { createSsoSession } from "../sso/session.js";
 import { createLocalEnv } from "../test-support/local-env.js";
 import { deploy } from "./deploy.js";
@@ -412,6 +413,76 @@ describe("deployment isolation with local D1 and R2", () => {
     expect((await start()).status).toBe(200);
   });
 
+  async function enableSso(type: "oidc" | "saml") {
+    await env.TOME_DB.prepare(
+      `INSERT INTO sso_configs (id, project_id, sso_type, enabled)
+       SELECT 'config', id, ?, 1 FROM projects WHERE slug = 'docs'`
+    ).bind(type).run();
+    await env.TOME_DB.prepare(
+      "UPDATE projects SET password_required = 0, sso_enabled = 1, sso_config_id = 'config' WHERE slug = 'docs'"
+    ).run();
+  }
+
+  it("keeps SAML sites private even with a signed session", async () => {
+    await publish("private");
+    await enableSso("saml");
+    const Host = "docs.tome.center";
+    const token = await createSsoSession(env.SSO_SESSION_SECRET, {
+      slug: "docs", configId: "config", email: "a@example.test",
+    });
+    for (const Cookie of ["", "tome_sso_session=" + token]) {
+      const response = await app.request("/", { headers: { Host, Cookie } }, env);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe("/api/sso/sites/docs/initiate");
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+    const login = await app.request("/api/sso/sites/docs/initiate", { headers: { Host } }, env);
+    expect(login.status).toBe(403);
+    expect(await login.json()).toMatchObject({ error: expect.stringContaining("SAML sign-in is disabled") });
+  });
+
+  it("serves a private page after the OIDC callback with the migrated schema", async () => {
+    await publish("private page");
+    await enableSso("saml");
+    const Host = "docs.tome.center";
+    const config = await app.request("/api/sso/config", {
+      method: "POST",
+      headers: { Host: "api.tome.center", Authorization: "Bearer alice" },
+      body: JSON.stringify({
+        projectSlug: "docs", ssoType: "oidc", oidcIssuer: "https://id.example",
+        oidcClientId: "client", oidcClientSecret: "secret", allowedDomains: ["example.test"],
+      }),
+    }, env);
+    expect(config.status).toBe(200);
+    expect((await visit(Host)).status).toBe(302);
+
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    vi.spyOn(oidc, "discoverOidcEndpoints").mockResolvedValue({
+      authorization_endpoint: "https://id.example/auth", token_endpoint: "https://id.example/token",
+      userinfo_endpoint: "https://id.example/me", jwks_uri: "https://id.example/keys",
+    });
+    vi.spyOn(oidc, "exchangeCode").mockResolvedValue({
+      id_token: "id", access_token: "access", token_type: "Bearer",
+    });
+    vi.spyOn(oidc, "validateIdToken").mockResolvedValue({ sub: "reader", email: "a@example.test" });
+
+    const login = await app.request("/api/sso/sites/docs/initiate", { headers: { Host } }, env);
+    expect(login.status).toBe(302);
+    const params = new URL(login.headers.get("Location")!).searchParams;
+    const callback = "/api/sso/sites/docs/oidc/callback";
+    expect(params.get("redirect_uri")).toBe("https://" + Host + callback);
+    const result = await app.request(callback + "?code=code&state=" + params.get("state"), {
+      headers: { Host, Cookie: login.headers.get("Set-Cookie")!.split(";")[0] },
+    }, env);
+    expect(result.status).toBe(302);
+    const page = await app.request("/", {
+      headers: { Host, Cookie: result.headers.get("Set-Cookie")!.split(";")[0] },
+    }, env);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe("private page");
+    expect(page.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
   it("only allows shared caching of public production files", async () => {
     const Host = "docs.tome.center";
     await publish("page");
@@ -424,13 +495,21 @@ describe("deployment isolation with local D1 and R2", () => {
     expect(await protectedPage.text()).toBe("page");
     expect.soft(protectedPage.headers.get("Cache-Control")).toBe("private, no-store");
 
-    // The SSO access check reads this table, which has no migration yet.
-    await env.TOME_DB.prepare("CREATE TABLE IF NOT EXISTS page_metadata (project_id TEXT, path TEXT, access_role TEXT)").run();
-    await env.TOME_DB.prepare("UPDATE projects SET password_required = 0, sso_enabled = 1").run();
-    const sso = await createSsoSession(env.SSO_SESSION_SECRET, { slug: "docs", email: "a@example.test" });
+    await enableSso("oidc");
+    const sso = await createSsoSession(env.SSO_SESSION_SECRET, { slug: "docs", configId: "config", email: "a@example.test" });
     const ssoPage = await app.request("/", { headers: { Host, Cookie: "tome_sso_session=" + sso } }, env);
+    expect(ssoPage.status).toBe(200);
     expect(await ssoPage.text()).toBe("page");
     expect(ssoPage.headers.get("Cache-Control")).toBe("private, no-store");
+
+    await env.TOME_DB.prepare(
+      `INSERT INTO project_roles (id, project_id, email, role)
+       SELECT 'role', id, 'other@example.test', 'viewer' FROM projects WHERE slug = 'docs'`
+    ).run();
+    const read = () => app.request("/", { headers: { Host, Cookie: "tome_sso_session=" + sso } }, env);
+    expect((await read()).status).toBe(403);
+    await env.TOME_DB.prepare("UPDATE project_roles SET email = 'a@example.test'").run();
+    expect(await (await read()).text()).toBe("page");
   });
 
   it("stores the branch metadata and defaults to seven days", async () => {

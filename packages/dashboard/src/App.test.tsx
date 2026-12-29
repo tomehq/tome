@@ -265,6 +265,36 @@ describe("Project Detail", () => {
     window.history.replaceState(null, "", "/dashboard/project/my-docs");
   });
 
+  it("replaces a legacy SAML configuration through the OIDC endpoint", async () => {
+    const fallback = mockFetch();
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/auth/me") return Response.json({ ...mockUser, plan: "team" });
+      if (path === "/api/sso/config/my-docs") return Response.json({ ssoType: "saml", allowedDomains: ["one.test"] });
+      if (path === "/api/sso/config" && init?.method === "POST") {
+        requests.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true, configId: "new" });
+      }
+      return fallback(url, init);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText(/SAML sign-in is disabled/)).toBeInTheDocument();
+    expect(screen.queryByText("SAML 2.0")).toBeNull();
+    expect(screen.queryByText("SSO is active")).toBeNull();
+    await user.type(screen.getByLabelText("OIDC issuer URL"), "https://id.example");
+    await user.type(screen.getByLabelText("Client ID"), "client");
+    await user.type(screen.getByLabelText("Client secret"), "secret");
+    await user.type(screen.getByLabelText("Allowed email domains"), ", two.test");
+    await user.click(screen.getByText("Save SSO Configuration"));
+    expect(await screen.findByText("SSO is active")).toBeInTheDocument();
+    expect(requests).toEqual([{
+      projectSlug: "my-docs", ssoType: "oidc", oidcIssuer: "https://id.example",
+      oidcClientId: "client", oidcClientSecret: "secret", allowedDomains: ["one.test", "two.test"],
+    }]);
+  });
+
   it("renders deployment history", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);

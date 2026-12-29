@@ -44,8 +44,10 @@ app.use("*", async (c, next) => {
 
   // Single query for all access control fields (SSO, password, project ID)
   const row = await c.env.TOME_DB.prepare(
-    "SELECT id, password_required, sso_enabled, sso_config_id FROM projects WHERE slug = ? LIMIT 1"
-  ).bind(slug).first<{ id: string; password_required: number; sso_enabled: number; sso_config_id: string | null }>();
+    `SELECT p.id, p.password_required, p.sso_enabled, s.id AS oidc_config_id
+     FROM projects p LEFT JOIN sso_configs s ON s.id = p.sso_config_id AND s.sso_type = 'oidc'
+     WHERE p.slug = ? LIMIT 1`
+  ).bind(slug).first<{ id: string; password_required: number; sso_enabled: number; oidc_config_id: string | null }>();
 
   if (!row) return c.text("Site not found", 404);
 
@@ -77,17 +79,9 @@ app.use("*", async (c, next) => {
     const ssoMatch = cookieHeader.match(/(?:^|;\s*)tome_sso_session=([^;]*)/);
     const ssoToken = ssoMatch ? ssoMatch[1] : null;
 
-    if (ssoToken) {
-      const ssoResult = await validateSsoSession(c.env.SSO_SESSION_SECRET, ssoToken, slug);
-      if (ssoResult && row.id) {
-        // RBAC: check page-level access if project has roles configured
-        const pagePath = c.req.path === "/" ? "/index" : c.req.path.replace(/\.html$/, "");
-        const pageMeta = await c.env.TOME_DB.prepare(
-          "SELECT access_role FROM page_metadata WHERE project_id = ? AND path = ? LIMIT 1"
-        ).bind(row.id, pagePath).first<{ access_role: string | null }>();
-
-        const requiredRole = pageMeta?.access_role ?? undefined;
-
+    if (ssoToken && row.oidc_config_id) {
+      const ssoResult = await validateSsoSession(c.env.SSO_SESSION_SECRET, ssoToken, slug, row.oidc_config_id);
+      if (ssoResult) {
         // Only enforce RBAC if there are role assignments for this project
         const roleCount = await c.env.TOME_DB.prepare(
           "SELECT COUNT(*) as cnt FROM project_roles WHERE project_id = ?"
@@ -98,7 +92,6 @@ app.use("*", async (c, next) => {
             c.env.TOME_DB,
             row.id,
             ssoResult.email,
-            requiredRole,
           );
           if (!allowed) {
             return c.text("Access denied: insufficient role", 403);

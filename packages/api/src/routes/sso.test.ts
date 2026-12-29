@@ -76,6 +76,17 @@ describe("SSO config routes", () => {
     expect((body as any).configId).toBeDefined();
   });
 
+  it("rejects SAML configuration and recommends OIDC", async () => {
+    const db = mockDb({ project: { id: "p1" } });
+    const res = await makeApp(db).request("/api/sso/config", {
+      method: "POST",
+      body: JSON.stringify({ projectSlug: "acme-docs", ssoType: "saml" }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("OIDC") });
+    expect(db.prepare).not.toHaveBeenCalled();
+  });
+
   it("POST /config rejects missing projectSlug", async () => {
     const db = mockDb();
     const app = makeApp(db);
@@ -111,8 +122,6 @@ describe("SSO config routes", () => {
         id: "sso-1",
         sso_type: "oidc",
         enabled: 1,
-        saml_idp_sso_url: null,
-        saml_entity_id: null,
         oidc_issuer: "https://accounts.google.com",
         oidc_client_id: "client-123",
         allowed_domains: '["acme.com"]',
@@ -153,16 +162,9 @@ describe("SSO config routes", () => {
 // ── SSO Site-Level Route Tests ──────────────────────────
 
 describe("SSO site-level routes", () => {
-  it("GET /sites/:slug/metadata returns SP metadata XML", async () => {
-    const db = mockDb();
-    const app = makeApp(db);
-
-    const res = await app.request("/api/sso/sites/acme-docs/metadata");
-    expect(res.status).toBe(200);
-    const xml = await res.text();
-    expect(xml).toContain("EntityDescriptor");
-    expect(xml).toContain("AssertionConsumerService");
-    expect(xml).toContain("acme-docs");
+  it("does not publish SAML metadata", async () => {
+    const res = await makeApp(mockDb()).request("/api/sso/sites/acme-docs/metadata");
+    expect(res.status).toBe(404);
   });
 
   it("GET /sites/:slug/initiate returns 404 when SSO not configured", async () => {
@@ -173,18 +175,18 @@ describe("SSO site-level routes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("POST /sites/:slug/saml/acs rejects missing SAMLResponse", async () => {
-    const db = mockDb();
-    const app = makeApp(db);
-
-    const res = await app.request("/api/sso/sites/acme-docs/saml/acs", {
-      method: "POST",
-      body: new FormData(),
-    });
-
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect((body as any).error).toContain("SAMLResponse");
+  it("refuses an unsigned SAML response without issuing a session", async () => {
+    const app = makeApp(mockDb({ ssoConfig: { sso_type: "saml" } }));
+    const body = new FormData();
+    body.set("SAMLResponse", btoa(
+      '<Response><Issuer>example</Issuer><Assertion><NameID>reader@example.com</NameID>' +
+      '<Attribute Name="email"><AttributeValue>reader@example.com</AttributeValue></Attribute>' +
+      '</Assertion></Response>',
+    ));
+    const res = await app.request("/api/sso/sites/acme-docs/saml/acs", { method: "POST", body });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("SAML sign-in is disabled") });
+    expect(res.headers.has("Set-Cookie")).toBe(false);
   });
 
   it("GET /sites/:slug/oidc/callback rejects missing code", async () => {

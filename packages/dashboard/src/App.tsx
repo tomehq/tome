@@ -1150,10 +1150,10 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   const [githubConnecting, setGithubConnecting] = useState(false);
   const [githubError, setGithubError] = useState<string | null>(null);
   // SSO
-  const [ssoConfig, setSsoConfig] = useState<any>(null);
-  const [ssoType, setSsoType] = useState<"saml" | "oidc">("oidc");
+  const [ssoType, setSsoType] = useState<"saml" | "oidc" | null>(null);
+  const [ssoError, setSsoError] = useState("");
   const [ssoSaving, setSsoSaving] = useState(false);
-  const [ssoFields, setSsoFields] = useState({ idpSsoUrl: "", idpCert: "", entityId: "", issuer: "", clientId: "", clientSecret: "", allowedDomains: "" });
+  const [ssoFields, setSsoFields] = useState({ issuer: "", clientId: "", clientSecret: "", allowedDomains: "" });
   // RBAC
   const [roles, setRoles] = useState<Array<{ email: string; role: string }>>([]);
   const [newRoleEmail, setNewRoleEmail] = useState("");
@@ -1189,9 +1189,22 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         .catch(() => {});
 
       // Load SSO config
-      api<any>(`/api/sso/config/${slug}`, { token })
-        .then(setSsoConfig)
-        .catch(() => setSsoConfig(null));
+      api<{
+        ssoType: "saml" | "oidc";
+        oidcIssuer: string | null;
+        oidcClientId: string | null;
+        allowedDomains: string[];
+      }>(`/api/sso/config/${slug}`, { token })
+        .then(config => {
+          setSsoType(config.ssoType);
+          setSsoFields({
+            issuer: config.oidcIssuer ?? "",
+            clientId: config.oidcClientId ?? "",
+            clientSecret: "",
+            allowedDomains: config.allowedDomains.join(", "),
+          });
+        })
+        .catch(() => setSsoType(null));
 
       // Load roles
       api<any[]>(`/api/roles/${slug}`, { token })
@@ -1313,13 +1326,24 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   // ── SSO handlers ──
   const saveSso = async () => {
     setSsoSaving(true);
+    setSsoError("");
     try {
-      const body = ssoType === "saml"
-        ? { type: "saml", idpSsoUrl: ssoFields.idpSsoUrl, idpCert: ssoFields.idpCert, entityId: ssoFields.entityId, allowedDomains: ssoFields.allowedDomains }
-        : { type: "oidc", issuer: ssoFields.issuer, clientId: ssoFields.clientId, clientSecret: ssoFields.clientSecret, allowedDomains: ssoFields.allowedDomains };
-      const config = await api<any>(`/api/sso/config/${slug}`, { method: "POST", body, token });
-      setSsoConfig(config);
-    } catch { /* silently fail */ } finally { setSsoSaving(false); }
+      const body = {
+        projectSlug: slug,
+        ssoType: "oidc",
+        oidcIssuer: ssoFields.issuer.trim(),
+        oidcClientId: ssoFields.clientId.trim(),
+        oidcClientSecret: ssoFields.clientSecret,
+        allowedDomains: ssoFields.allowedDomains.split(",").map(domain => domain.trim()).filter(Boolean),
+      };
+      await api("/api/sso/config", { method: "POST", body, token });
+      setSsoType("oidc");
+      setSsoFields({ ...ssoFields, clientSecret: "" });
+    } catch (err) {
+      setSsoError(err instanceof Error ? err.message : "Could not save the OIDC settings.");
+    } finally {
+      setSsoSaving(false);
+    }
   };
 
   // ── Role management handlers ──
@@ -1784,59 +1808,25 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Single Sign-On (SSO)</h3>
           <div className="card" style={{ padding: 24 }}>
-            {/* Provider radio */}
-            <div style={{ display: "flex", gap: 16, marginBottom: 20 }}>
-              {(["saml", "oidc"] as const).map((type) => (
-                <label key={type} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontFamily: "Inter, sans-serif", fontSize: 14, color: ssoType === type ? "var(--coral)" : "var(--tx2)" }}>
-                  <input
-                    type="radio"
-                    name="sso-type"
-                    checked={ssoType === type}
-                    onChange={() => setSsoType(type)}
-                    style={{ accentColor: "var(--coral)" }}
-                  />
-                  {type === "saml" ? "SAML 2.0" : "OIDC"}
-                </label>
-              ))}
+            {ssoType === "saml" && (
+              <p>SAML sign-in is disabled. The site remains private. Configure OIDC to restore sign-in.</p>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Issuer URL</div>
+                <input className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })} aria-label="OIDC issuer URL" />
+              </div>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client ID</div>
+                <input className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })} aria-label="Client ID" />
+              </div>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client Secret</div>
+                <input className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })} aria-label="Client secret" />
+              </div>
             </div>
 
-            {/* SAML fields */}
-            {ssoType === "saml" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>IdP SSO URL</div>
-                  <input className="input-field" placeholder="https://idp.example.com/sso" value={ssoFields.idpSsoUrl} onChange={(e) => setSsoFields({ ...ssoFields, idpSsoUrl: e.target.value })} aria-label="IdP SSO URL" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>IdP Certificate</div>
-                  <textarea className="input-field" placeholder="Paste X.509 certificate here" value={ssoFields.idpCert} onChange={(e) => setSsoFields({ ...ssoFields, idpCert: e.target.value })} rows={3} style={{ resize: "vertical", fontFamily: '"Fira Code", monospace', fontSize: 12 }} aria-label="IdP certificate" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Entity ID</div>
-                  <input className="input-field" placeholder="urn:example:sp" value={ssoFields.entityId} onChange={(e) => setSsoFields({ ...ssoFields, entityId: e.target.value })} aria-label="Entity ID" />
-                </div>
-              </div>
-            )}
-
-            {/* OIDC fields */}
-            {ssoType === "oidc" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Issuer URL</div>
-                  <input className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })} aria-label="OIDC issuer URL" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client ID</div>
-                  <input className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })} aria-label="Client ID" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client Secret</div>
-                  <input className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })} aria-label="Client secret" />
-                </div>
-              </div>
-            )}
-
-            {/* Allowed domains (shared) */}
+            {/* Allowed domains */}
             <div style={{ marginTop: 12 }}>
               <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Allowed Email Domains</div>
               <input className="input-field" placeholder="example.com, corp.io" value={ssoFields.allowedDomains} onChange={(e) => setSsoFields({ ...ssoFields, allowedDomains: e.target.value })} aria-label="Allowed email domains" />
@@ -1844,36 +1834,23 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
             {/* Save button */}
             <div style={{ marginTop: 20, display: "flex", alignItems: "center", gap: 12 }}>
-              <button className="btn-primary" onClick={saveSso} disabled={ssoSaving} style={{ padding: "10px 24px", fontSize: 13 }}>
+              <button className="btn-primary" onClick={saveSso} disabled={ssoSaving || !ssoFields.issuer.trim() || !ssoFields.clientId.trim() || !ssoFields.clientSecret} style={{ padding: "10px 24px", fontSize: 13 }}>
                 {ssoSaving ? "Saving..." : "Save SSO Configuration"}
               </button>
-              {ssoConfig && (
+              {ssoType === "oidc" && (
                 <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--green)" }}>
                   SSO is active
                 </span>
               )}
             </div>
 
-            {/* SP Metadata URL */}
-            <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--bd)" }}>
-              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>SP Metadata URL</div>
-              <div className="token-box">
-                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {`${API_URL}/api/sso/metadata/${slug}`}
-                </span>
-                <button className="nav-link" onClick={() => navigator.clipboard.writeText(`${API_URL}/api/sso/metadata/${slug}`)} style={{ fontSize: 12, padding: "4px 8px" }} aria-label="Copy SP metadata URL">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                    <rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </div>
-            </div>
+            {ssoError && <p role="alert">{ssoError}</p>}
           </div>
         </div>
       )}
 
       {/* Role Management (only if SSO configured) */}
-      {ssoConfig && (
+      {ssoType && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
           <div className="card" style={{ padding: 24 }}>
