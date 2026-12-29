@@ -19,16 +19,17 @@ import { generateAnalyticsScript } from "./analytics.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
+import { buildChatIndex, collectPassages } from "./chat-index.js";
 import { extractMdxText } from "./mdx-text.js";
 
 function escapeHtml(text: string) {
   return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-function readMdxText(route: PageRoute) {
+function readMdxText(route: PageRoute, onTree?: (tree: Root) => void) {
   try {
     const source = readFileSync(route.absolutePath, "utf-8");
-    const page = extractMdxText(source);
+    const page = extractMdxText(source, onTree);
     // Route discovery may have inferred the title from an H1 containing JSX.
     const title = matter(source).data.title || page.title || basename(route.filePath, ".mdx");
     return { ...page, title };
@@ -153,6 +154,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
   // Cache processed pages (HTML only — MDX pages are loaded directly by Vite)
   const pageCache = new Map<string, ProcessedPage>();
+  const passages = new Map<string, ReturnType<typeof collectPassages>>();
   // TOM-54: Cache git last-updated dates per page
   const gitDates = new Map<string, string>();
   // TOM-57: Resolved markdown plugins
@@ -307,6 +309,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     // In production, filter out draft pages from routes used for navigation and outputs
     navigation = buildNavigation(siteRoutes(), config);
     pageCache.clear();
+    passages.clear();
     if (linkCheck) {
       linkCheck.pages.clear();
       linkCheck.draftIds.clear();
@@ -374,9 +377,11 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
     // MDX also passes through here for raw downloads. Its JSX is rendered by Rollup.
-    const collect = linkCheck && !route.isMdx
+    const indexChat = config.ai?.enabled && !isDevMode;
+    const collect = (linkCheck || indexChat) && !route.isMdx
       ? (tree: Root, offset: number) => {
-          linkCheck.pages.set(route.absolutePath, collectPageLinks(tree, offset));
+          if (indexChat) passages.set(route.absolutePath, collectPassages(tree));
+          linkCheck?.pages.set(route.absolutePath, collectPageLinks(tree, offset));
         }
       : undefined;
     const processed = await processMarkdown(source, route.absolutePath, resolvedPlugins, mathOpts, collect);
@@ -841,7 +846,9 @@ export default { ${exportNames.join(", ")} };
         .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
         .map(async route => {
           if (route.isMdx) {
-            const page = readMdxText(route);
+            const page = readMdxText(route, config.ai?.enabled
+              ? tree => passages.set(route.absolutePath, collectPassages(tree))
+              : undefined);
             return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
           }
           const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
@@ -907,10 +914,9 @@ export default { ${exportNames.join(", ")} };
 
       // llms-full.txt — Markdown for all visible pages
       const fullParts: string[] = [`# ${config.name}\n`];
-      for (const r of visibleRoutes) {
-        if (r.page.markdown) {
-          fullParts.push(`## ${r.frontmatter.title}\n\n${r.page.markdown.trim()}\n`);
-        }
+      const contentRoutes = visibleRoutes.filter(({ page }) => page.markdown);
+      for (const r of contentRoutes) {
+        fullParts.push(`## ${r.frontmatter.title}\n\n${r.page.markdown.trim()}\n`);
       }
 
       this.emitFile({
@@ -918,6 +924,11 @@ export default { ${exportNames.join(", ")} };
         fileName: "llms-full.txt",
         source: fullParts.join("\n---\n\n"),
       });
+
+      if (config.ai?.enabled) {
+        const index = buildChatIndex(config, siteUrl, contentRoutes, passages);
+        this.emitFile({ type: "asset", fileName: "_tome/chat-index.json", source: JSON.stringify(index) });
+      }
 
       // ── Per-page .md files for content negotiation ────────
       for (const r of visibleRoutes) {

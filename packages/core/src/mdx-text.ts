@@ -1,11 +1,20 @@
 import type { Visitor } from "estree-util-visit";
 import type { Nodes } from "mdast";
+import type { Root, RootContent } from "hast";
+import remarkRehype from "remark-rehype";
+import rehypeSlug from "rehype-slug";
 import remarkMdx from "remark-mdx";
 import { createRemarkParser } from "./markdown.js";
 
-const parser = createRemarkParser().use(remarkMdx);
+// Standalone checks and sites with no page imports have no Rollup tree.
+export const mdxParser = createRemarkParser()
+  .use(remarkMdx)
+  .use(remarkRehype, {
+    passThrough: ["mdxJsxFlowElement", "mdxJsxTextElement", "mdxFlowExpression", "mdxTextExpression", "mdxjsEsm"],
+  })
+  .use(rehypeSlug);
 
-type JsxElement = Extract<Nodes, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
+type JsxElement = Extract<Nodes | RootContent, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
 type ExpressionNode = Parameters<Visitor>[0];
 type Content = { markdown: string; text: string };
 
@@ -71,7 +80,7 @@ function codeSamples(node: JsxElement): Content {
 }
 
 // Remark groups adjacent one-line JSX children (e.g. <div>...</div>) in one paragraph.
-function tabChildren(node: JsxElement) {
+function tabChildren(node: Extract<Nodes, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>) {
   const tabs: Nodes[] = [];
   for (const child of node.children) {
     if (child.type === "mdxFlowExpression" && !child.data?.estree?.body.length) continue;
@@ -102,8 +111,15 @@ function componentLabels(node: JsxElement) {
   return labels;
 }
 
+export function componentContent(node: JsxElement) {
+  const parts = componentLabels(node).map(plain);
+  if (node.name === "TypeTable") parts.push(typeFields(node));
+  if (node.name === "CodeSamples") parts.push(codeSamples(node));
+  return parts;
+}
+
 /** Read static MDX content without compiling or running page code. */
-export function extractMdxText(source: string) {
+export function extractMdxText(source: string, onTree?: (tree: Root) => void) {
   // Remark offsets start after the optional byte-order mark.
   if (source.startsWith("\uFEFF")) source = source.slice(1);
   const headings: string[] = [];
@@ -145,9 +161,7 @@ export function extractMdxText(source: string) {
         const { name } = node;
         if (name === "script" || name === "style") return empty;
         if (name === "br") return { markdown: "  \n", text: "\n" };
-        const parts = componentLabels(node).map(plain);
-        if (name === "TypeTable") parts.push(typeFields(node));
-        if (name === "CodeSamples") parts.push(codeSamples(node));
+        const parts = componentContent(node);
         if (name === "Tabs") {
           const items = arrayProp(node, "items");
           tabChildren(node).forEach((child, index) => {
@@ -198,6 +212,8 @@ export function extractMdxText(source: string) {
     return { markdown, text };
   }
 
-  const { markdown, text } = read(parser.parse(source));
+  const tree = mdxParser.parse(source);
+  const { markdown, text } = read(tree);
+  if (onTree) onTree(mdxParser.runSync(tree));
   return { markdown: markdown.trim(), text: text.trim(), headings, title };
 }

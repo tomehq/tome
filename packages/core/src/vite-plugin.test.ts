@@ -486,6 +486,19 @@ describe("vite-plugin generateBundle", () => {
     expect(qsHtml).toBeDefined();
   });
 
+  it("omits the synthetic API reference from the chat index", async () => {
+    const plugin = await createPlugin(
+      { "pages/index.md": "# Home\nHello world.", "openapi.json": OPENAPI_JSON },
+      `export default { name: "Test", ai: { enabled: true }, api: { spec: "./openapi.json" } };`,
+    );
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const index = emittedFiles.find(f => f.fileName === "_tome/chat-index.json");
+    expect(JSON.parse(index!.source).sections).toEqual([
+      { title: "Home", heading: "Home", text: "Hello world.", url: "/#home" },
+    ]);
+  });
+
   it("excludes api-reference from llms-full.txt content", async () => {
     const plugin = await createPlugin(
       {
