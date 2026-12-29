@@ -244,6 +244,7 @@ describe("CLI init command", () => {
     expect(pkg.scripts.dev).toBe("tome dev");
     expect(pkg.scripts.build).toBe("tome build");
     expect(pkg.devDependencies["@tomehq/cli"]).toBeDefined();
+    expect(pkg.dependencies["@tomehq/core"]).toBe(pkg.devDependencies["@tomehq/cli"]);
     expect(pkg.devDependencies["@tomehq/theme"]).toBeDefined();
   });
 

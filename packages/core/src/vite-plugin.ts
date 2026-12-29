@@ -908,6 +908,11 @@ export default { ${exportNames.join(", ")} };
       });
 
       if (config.ai?.enabled) {
+        const { provider, model } = config.ai;
+        this.emitFile({
+          type: "asset", fileName: "_tome/chat-config.json",
+          source: JSON.stringify({ siteName: config.name, provider, model }),
+        });
         const index = buildChatIndex(config, siteUrl, contentRoutes, passages);
         this.emitFile({ type: "asset", fileName: "_tome/chat-index.json", source: JSON.stringify(index) });
       }
