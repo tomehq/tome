@@ -2,7 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f2ed" />
+    <style>
+      html { --bg: #f5f2ed; color-scheme: light; }
+      html[data-theme="dark"] { --bg: #080c1f; color-scheme: dark; }
+      html, body { margin: 0; background: var(--bg); }
+    </style>
+    <script>
+      {
+        const root = document.documentElement;
+        let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        try {
+          const saved = localStorage.getItem("theme");
+          if (saved === "light" || saved === "dark") theme = saved;
+        } catch { /* Storage may be disabled. */ }
+        root.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          getComputedStyle(root).getPropertyValue("--bg").trim();
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400;1,500;1,600&amp;family=Fira+Code:wght@400;600&amp;family=Inter:wght@400;500;600&amp;display=swap" />
     <title>Tome - Beautiful docs, zero friction</title>
     <meta
       name="description"
@@ -30,7 +52,7 @@
     <meta name="twitter:image" content="https://tome.center/og.png" />
     <meta name="twitter:creator" content="@vec0zy" />
   </head>
-  <body style="margin: 0; background: #0a0a0a">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
