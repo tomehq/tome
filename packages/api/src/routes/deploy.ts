@@ -362,6 +362,7 @@ deploy.post("/projects/:slug/deployments/:id/restore", async (c) => {
   const db = c.env.TOME_DB;
   const target = await ownedDeployment(db, id, c.get("user").id);
   if (!target || target.slug !== slug) return c.json({ error: "Deployment not found" }, 404);
+  // Don't check storage here. Going back to a working version must always be possible.
   const [claimed] = await db.batch([
     db.prepare(`UPDATE deployments SET status = 'restoring'
       WHERE id = ? AND status = 'previous' AND snapshot = 1 AND branch_slug IS NULL`).bind(id),

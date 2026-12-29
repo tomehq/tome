@@ -13,13 +13,13 @@ Tome Cloud hosts your documentation site on a global CDN with automatic SSL, cus
 
 ## 1. Authenticate
 
-Log in to your Tome Cloud account:
+Sign in to the [Tome dashboard](https://tome.center/dashboard/settings), copy your API token from **Settings**, then run:
 
 ```bash
 npx @tomehq/cli login
 ```
 
-Follow the sign-in instructions in your terminal. Your API token is stored locally for future deployments.
+Paste the token when asked. The CLI stores it in `~/.tome/config` for future deployments.
 
 ## 2. Build and deploy
 
@@ -97,9 +97,9 @@ Projects created with `tome init` include a GitHub Actions workflow (`.github/wo
 
 ### Setup
 
-1. Generate a deploy token by running `npx @tomehq/cli login`, then copy the token from `~/.tome/config`
+1. Copy your API token from [Settings](https://tome.center/dashboard/settings) in the Tome dashboard
 2. In your GitHub repository, go to **Settings → Secrets and variables → Actions**
-3. Create a secret named `TOME_TOKEN` with your deploy token
+3. Create a secret named `TOME_TOKEN` with your API token
 
 GitHub Actions withholds repository secrets from pull requests from forks. Those pull requests cannot publish previews. Keep the token private.
 

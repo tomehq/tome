@@ -4,7 +4,8 @@ import { isProjectSlug, sitePrefix } from "./site-address.js";
 // Bytes of the account's live sites and previews, apart from the version that
 // a deployment to ?3 (project slug) and ?4 (branch slug or NULL) replaces.
 // Versions kept for a restore don't count, or every deploy would use up more
-// of the plan's storage.
+// of the plan's storage. Sites from before migration 0014 recorded only their
+// changed files and count in full after their next deployment.
 export const storageSql = `
   SELECT COALESCE(SUM(d.total_size), 0) AS total FROM deployments d JOIN projects p ON p.id = d.project_id
   WHERE d.user_id = ?1 AND d.status = 'live' AND (d.id = p.active_deployment_id OR d.expires_at > ?2)
@@ -77,9 +78,9 @@ interface Manifest {
   commitSha?: string;
 }
 
-// D1 accepts values up to 2 MB. Paths have at most 850 bytes and digests 128,
-// so this many files always fit in one value.
-const FILES_PER_STATEMENT = 1500;
+// D1 accepts values up to 2 MB. Paths have at most 850 bytes and digests 128
+// characters, so this many files fit even if JSON escapes every character.
+const FILES_PER_STATEMENT = 800;
 
 function manifestChunks(files: Record<string, string>) {
   const entries = Object.entries(files);

@@ -13,13 +13,13 @@ Tome Cloud hosts your documentation site on a global CDN with automatic SSL, cus
 
 ## 1. Authenticate
 
-Log in to your Tome Cloud account:
+Sign in to the [Tome dashboard](https://tome.center/dashboard/settings), copy your API token from **Settings**, then run:
 
 ```bash
 npx @tomehq/cli login
 ```
 
-Enter your email address. You'll receive a magic link — click it to authenticate. Your API token is stored locally for future deployments.
+Paste the token when asked. The CLI stores it in `~/.tome/config` for future deployments.
 
 ## 2. Deploy
 

@@ -183,5 +183,7 @@ export async function serveFromR2(
     headers.set("ETag", object.etag);
     return new Response(object.body, { status: fallback ? 404 : 200, headers });
   }
+  // A site without files can get its first deployment at any moment.
+  if (!isPrivate) headers.delete("Cache-Control");
   return new Response("Not found", { status: 404, headers });
 }

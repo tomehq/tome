@@ -199,6 +199,26 @@ it("never reuses a queued key while collecting an expired upload", async () => {
     .bind(garbage.deploymentId).first("status")).toBe("failed");
 });
 
+it("adds up live sites and previews of one account, except the version being replaced", async () => {
+  const db = env.TOME_DB;
+  await db.batch([
+    db.prepare("INSERT INTO users (id, email) VALUES ('sums','sums@example.test')"),
+    db.prepare(`INSERT INTO projects (id, user_id, slug, name, active_deployment_id) VALUES
+      ('s1','sums','sum-one','One','live-1'), ('s2','sums','sum-two','Two','live-2')`),
+    db.prepare(`INSERT INTO deployments (id, project_id, user_id, status, snapshot, total_size, branch_slug, expires_at) VALUES
+      ('live-1','s1','sums','live',1,1,NULL,NULL), ('kept','s1','sums','previous',1,2,NULL,NULL),
+      ('live-2','s2','sums','live',0,4,NULL,NULL), ('older','s2','sums','live',0,8,NULL,NULL),
+      ('preview','s1','sums','live',1,16,'one','2999-01-01'), ('second','s1','sums','live',1,32,'two','2999-01-01'),
+      ('expired','s2','sums','live',1,64,'one','2021-01-01'), ('pending','s2','sums','uploading',1,128,NULL,NULL)`),
+  ]);
+  const used = (slug: string, branch: string | null) => db.prepare(storageSql)
+    .bind("sums", new Date().toISOString(), slug, branch).first<number>("total");
+  expect(await used("new-site", null)).toBe(1 + 4 + 16 + 32);
+  expect(await used("sum-one", null)).toBe(4 + 16 + 32);
+  expect(await used("sum-two", null)).toBe(1 + 16 + 32);
+  expect(await used("sum-one", "one")).toBe(1 + 4 + 32);
+});
+
 describe("an account with ten bytes of storage left", () => {
   let large: string;
   const resize = (bytes: number) => env.TOME_DB.prepare("UPDATE deployments SET total_size = ? WHERE id = ?")
@@ -219,10 +239,20 @@ describe("an account with ten bytes of storage left", () => {
     }
     const history = await (await api("projects/limit/deployments")).json() as { totalSize: number }[];
     expect(history.map(d => d.totalSize)).toEqual([10, 10, 6, 6]);
-    const { deploymentId } = await start("limit", { "index.html": "0123456789+", "small": "a" });
+    const { deploymentId } = await start("limit", { "index.html": "abcdefghij", "small": "a" });
     expect((await upload(deploymentId, "small", "a")).status).toBe(200);
-    expect((await upload(deploymentId, "index.html", "0123456789+")).status).toBe(403);
+    expect((await upload(deploymentId, "index.html", "abcdefghij")).status).toBe(403);
     expect(await (await visit("limit")).text()).toBe("0123456789");
+  });
+
+  it("restores a version that no longer fits", async () => {
+    const previous = await publish("limit", { "index.html": "0123456789" });
+    await publish("limit", { "index.html": "small" });
+    await publish("neighbor", { "index.html": "12345" });
+    expect((await restore("limit", previous)).status).toBe(200);
+    expect(await (await visit("limit")).text()).toBe("0123456789");
+    expect((await api("start", { slug: "new-site", files: { "index.html": hash("a") } })).status).toBe(403);
+    expect((await api("projects/neighbor", undefined, "alice", "DELETE")).status).toBe(200);
   });
 
   it("lets only one of two sites publish into the last space", async () => {
@@ -331,7 +361,7 @@ it("honors simple redirects and leaves unsupported Netlify rules alone", async (
 
 it("keeps every database value of a large site under D1's 2 MB limit", async () => {
   const files = Object.fromEntries(Array.from({ length: 6000 }, (_, i) =>
-    [`${"section/".repeat(40)}page-${i}/index.html`, hash(String(i))]));
+    [`${('"'.repeat(200) + "/").repeat(4)}page-${i}/index.html`, hash(String(i))]));
   // Local D1 accepts larger values than production, so check them here.
   let largest = 0;
   const TOME_DB = {
