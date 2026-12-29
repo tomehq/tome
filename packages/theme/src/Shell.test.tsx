@@ -597,6 +597,41 @@ describe("Shell version switcher", () => {
     expect(onNavigate).toHaveBeenNthCalledWith(2, "fr/v2/start");
   });
 
+  it.each([
+    ["the latest version", "v1", "v2 (latest)", "fr/guide"],
+    ["an older version", "v2", "v1", "fr/v1/setup"],
+  ])("keeps the language when %s has no start page", (_name, currentVersion, label, expected) => {
+    const onNavigate = vi.fn();
+    const routes = [
+      { id: "v1/intro", urlPath: "/v1/intro", locale: "en", version: "v1" },
+      { id: "index", urlPath: "/", locale: "en", version: "v2" },
+      { id: "fr/v1/setup", urlPath: "/fr/v1/setup", locale: "fr", version: "v1" },
+      { id: "fr/draft", urlPath: "/fr/draft", locale: "fr", version: "v2", frontmatter: { draft: true } },
+      { id: "fr/guide", urlPath: "/fr/guide", locale: "fr", version: "v2" },
+    ];
+    renderShell({ routes, versioning: versioningInfo, currentVersion, currentLocale: "fr",
+      currentPageId: currentVersion === "v1" ? "fr/v1/setup" : "fr/guide",
+      i18n: { defaultLocale: "en", locales: ["en", "fr"] }, onNavigate });
+    fireEvent.click(screen.getByTestId("version-switcher"));
+    fireEvent.click(within(screen.getByTestId("version-dropdown")).getByText(label));
+    expect(onNavigate).toHaveBeenCalledWith(expected);
+  });
+
+  it("keeps the version when another page without a version uses the same address", () => {
+    const onNavigate = vi.fn();
+    const routes = [
+      { id: "api-reference", urlPath: "/v1/api" },
+      { id: "index", urlPath: "/", locale: "en", version: "v2" },
+      { id: "v1/intro", urlPath: "/v1/intro", locale: "en", version: "v1" },
+      { id: "fr/v1/api", urlPath: "/fr/v1/api", locale: "fr", version: "v1" },
+    ];
+    renderShell({ routes, versioning: versioningInfo, currentVersion: "v1", currentLocale: "fr",
+      currentPageId: "fr/v1/api", i18n: { defaultLocale: "en", locales: ["en", "fr"] }, onNavigate });
+    fireEvent.click(screen.getByTestId("language-switcher"));
+    fireEvent.click(within(screen.getByTestId("language-dropdown")).getByText("en"));
+    expect(onNavigate).toHaveBeenCalledWith("v1/intro");
+  });
+
   it("does not show old version banner for the current version", () => {
     renderShell({ versioning: versioningInfo, currentVersion: "v2" });
     expect(screen.queryByTestId("old-version-banner")).not.toBeInTheDocument();

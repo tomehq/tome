@@ -562,7 +562,7 @@ export function Shell({
     const to = prefix(version, locale);
     const path = route?.urlPath ?? "/" + currentPageId;
     if (mobile) closeMobileMenu();
-    onNavigate(switchPageId(routes, path, from, to));
+    onNavigate(switchPageId(routes, path, from, to, { version, locale: i18n && locale }));
   }
 
   const navigateToHref = useCallback((href: string, knownId?: string) => {

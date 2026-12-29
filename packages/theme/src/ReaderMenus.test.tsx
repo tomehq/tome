@@ -134,6 +134,7 @@ it.each([320, 1200])("preserves both version and language or selects the start p
   vi.stubGlobal("innerWidth", width);
   const routes = [intro, ...["v1/guide/intro", "ar/guide/intro", "v1/index", "ar/index", "ar/v1/index"].map(id => ({
     id, urlPath: "/" + id.replace(/\/index$/, ""),
+    version: id.includes("v1/") ? "v1" : versioning.current, locale: id.startsWith("ar/") ? "ar" : i18n.defaultLocale,
   }))];
   function choose(kind: "Version" | "Language") {
     if (width === 320) {
