@@ -46,6 +46,6 @@ With `ai.enabled` on, `tome build` writes `_tome/chat-index.json`. This public f
 
 To offer chat, mount `createChatHandler` from `@tomehq/core/chat-handler` at `<basePath>/_tome/chat` on your site's server. For example, a site under `/docs/` uses `/docs/_tome/chat`. Give the handler your site name, provider, server-side key and a `loadIndex` function that returns the parsed index from the same build.
 
-The button appears only when a GET request to that address returns `{"available":true}`. The same handler accepts questions by POST and streams the answers. The browser remembers the result for three minutes, then checks again when the reader opens another page. A purely static host has no chat endpoint, so the button stays hidden and keyword search still works.
+The button appears only when a GET request to that address returns `{"available":true}`. The same handler accepts questions by POST and streams the answers. The browser remembers a definite answer for three minutes or until you reload the site. After that, or if the check fails, it checks again on the next page. A purely static host has no chat endpoint, so the button stays hidden and keyword search still works.
 
 If an older version published your provider key in JavaScript, revoke and replace the key, then rebuild and republish your site.

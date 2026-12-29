@@ -5,16 +5,17 @@ import { streamChat } from "./chat-client.js";
 import { ChatLauncher, useChat } from "./ChatLauncher.js";
 
 const navigate = vi.fn();
+let basePath: string;
 function Site({ enabled = true, mobile = false, version = "v2", page = "intro" }) {
-  const chat = useChat(enabled, "/docs/", page);
+  const chat = useChat(enabled, basePath, page);
   return chat.available ? <ChatLauncher chat={chat} mobile={mobile} version={version}
     locale="ja" onSearch={vi.fn()} onNavigate={navigate} /> : null;
 }
 
 const fetchChat = vi.fn<typeof fetch>();
 let output: ReadableStreamDefaultController<Uint8Array>;
-beforeEach(() => {
-  sessionStorage.clear();
+beforeEach(({ task }) => {
+  basePath = `/docs/${task.id}/`;
   fetchChat.mockReset().mockImplementation(async (_, init) => {
     if (!init?.method) return Response.json({ available: true });
     return new Response(new ReadableStream({ start(controller) { output = controller; } }));
@@ -68,8 +69,9 @@ it.each([
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-it("checks only enabled sites and caches availability across mounts", async () => {
+it("checks only enabled sites and caches across mounts even when storage is blocked", async () => {
   vi.stubEnv("DEV", false);
+  vi.stubGlobal("sessionStorage", undefined);
   const view = render(<Site enabled={false} />);
   expect(fetchChat).not.toHaveBeenCalled();
   view.rerender(<Site />);
@@ -77,7 +79,7 @@ it("checks only enabled sites and caches availability across mounts", async () =
   view.unmount();
   await open();
   expect(fetchChat).toHaveBeenCalledTimes(1);
-  expect(fetchChat.mock.calls[0][0]).toBe("/docs/_tome/chat");
+  expect(fetchChat.mock.calls[0][0]).toBe(basePath + "_tome/chat");
 });
 
 it("checks again on a new page only after the cached answer expires", async () => {
@@ -85,25 +87,31 @@ it("checks again on a new page only after the cached answer expires", async () =
   vi.useFakeTimers();
   const { rerender } = render(<Site page="one" />);
   const visit = (page: string) => act(async () => { rerender(<Site page={page} />); });
+  await act(() => vi.advanceTimersByTimeAsync(179_999));
   await visit("two");
   expect(screen.getByTestId("ai-chat-button")).toBeVisible();
   expect(fetchChat).toHaveBeenCalledTimes(1);
 
   // An idle tab makes no requests.
-  await act(() => vi.advanceTimersByTimeAsync(180_000));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(fetchChat).toHaveBeenCalledTimes(1);
   fetchChat.mockResolvedValueOnce(Response.json({ available: false }));
   await visit("three");
+  expect(fetchChat).toHaveBeenCalledTimes(2);
   expect(screen.queryByTestId("ai-chat-button")).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(180_000));
+  expect(fetchChat).toHaveBeenCalledTimes(2);
   await visit("four");
   expect(screen.getByTestId("ai-chat-button")).toBeVisible();
   expect(fetchChat).toHaveBeenCalledTimes(3);
 });
 
-it("remembers that a static host has no chat", async () => {
+it.each([
+  new Response(null, { status: 404 }),
+  new Response("<html>fallback</html>", { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+])("remembers that a static host has no chat after %s", async response => {
   vi.stubEnv("DEV", false);
-  fetchChat.mockResolvedValueOnce(new Response("", { status: 404 }));
+  fetchChat.mockResolvedValueOnce(response);
   const { rerender } = render(<Site page="one" />);
   await act(async () => {});
   await act(async () => { rerender(<Site page="two" />); });
@@ -111,14 +119,56 @@ it("remembers that a static host has no chat", async () => {
   expect(screen.queryByTestId("ai-chat-button")).toBeNull();
 });
 
-it("does not cache a failed check", async () => {
+it("retries a failed check after remounting", async () => {
   vi.stubEnv("DEV", false);
   fetchChat.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const view = render(<Site />);
   await act(async () => {});
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
   view.unmount();
   await open();
   expect(fetchChat).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  new Response(null, { status: 429 }),
+  new Response(null, { status: 403 }),
+  new Response(null, { status: 503 }),
+  Response.json({ available: "true" }),
+  new Response("unexpected"),
+  new TypeError("Network error"),
+])("retries a failed check on the next page after %s", async failure => {
+  vi.stubEnv("DEV", false);
+  if (failure instanceof Error) fetchChat.mockRejectedValueOnce(failure);
+  else fetchChat.mockResolvedValueOnce(failure);
+  const view = render(<Site />);
+  await act(async () => {});
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  await act(async () => { view.rerender(<Site page="next" />); });
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+  expect(screen.getByTestId("ai-chat-button")).toBeVisible();
+});
+
+it("ignores a slow check after a question reports that chat is unavailable", async () => {
+  vi.stubEnv("DEV", false);
+  const view = await open();
+  vi.useFakeTimers();
+  await act(() => vi.advanceTimersByTimeAsync(180_000));
+  let finishCheck!: (response: Response) => void;
+  fetchChat.mockReturnValueOnce(new Promise(resolve => { finishCheck = resolve; }));
+  view.rerender(<Site page="next" />);
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+  ask();
+  await events({ type: "error", available: false, message: "Try searching." });
+  await act(async () => { finishCheck(Response.json({ available: true })); });
+  expect(screen.getByText("Try searching.", { selector: "p" })).toBeVisible();
+  fireEvent.click(button("Close chat"));
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  view.unmount();
+  await act(async () => { render(<Site />); });
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  expect(fetchChat).toHaveBeenCalledTimes(3);
 });
 
 it("keeps the unavailable message visible but retires the launcher after close", async () => {
@@ -145,15 +195,20 @@ it("omits invalid history from a follow-up", async () => {
 });
 
 it("rechecks the development server after a key is removed, even with a cached yes", async () => {
-  const key = "tome:chat:/docs/_tome/chat";
   const view = await open();
   view.unmount();
-  expect(sessionStorage.getItem(key)).toBeNull();
-  sessionStorage.setItem(key, "yes");
+
+  // Production must fetch its own answer, and development must ignore it.
+  vi.stubEnv("DEV", false);
+  const production = await open();
+  production.unmount();
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+
+  vi.stubEnv("DEV", true);
   fetchChat.mockResolvedValueOnce(Response.json({ available: false, missingKey: "NEW_KEY" }));
   await open();
   expect(screen.getByText("NEW_KEY")).toBeVisible();
-  expect(fetchChat).toHaveBeenCalledTimes(2);
+  expect(fetchChat).toHaveBeenCalledTimes(3);
 });
 
 it("grows the touch area vertically without sizing inline citations like source rows", async () => {
