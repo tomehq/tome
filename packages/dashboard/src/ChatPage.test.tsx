@@ -76,6 +76,8 @@ it("explains how to enable chat on a public paid site with an empty log", async 
   openChat(() => Response.json({ ...log, questions: [], enabled: false }));
   expect(await screen.findByText("No questions yet.")).toBeVisible();
   expect(screen.getByText("ai: { enabled: true }")).toBeVisible();
+  expect(screen.getByText("tome build")).toBeVisible();
+  expect(screen.getByText("tome deploy")).toBeVisible();
   expect(screen.getByText(/deploy again/)).toHaveTextContent("don’t need an API key");
   expect(screen.getByText(/Previews/)).toHaveTextContent("password protection or SSO");
   expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull();

@@ -52,7 +52,7 @@ function Usage({ log }: { log: ChatLog }) {
     {used >= limit ? <strong>Monthly limit reached. Chat is hidden from readers until the reset.</strong>
       : used >= limit * 0.9 && <strong>Almost at the limit. Chat will be hidden when you run out of answers.</strong>}
     {!log.enabled && <p style={{ marginTop: 12 }}>
-      To turn on chat, add <code>{"ai: { enabled: true }"}</code> to <code>tome.config.js</code> and deploy again.
+      To turn on chat, add <code>{"ai: { enabled: true }"}</code> to <code>tome.config.js</code>. To deploy again, run <code>tome build</code> and then <code>tome deploy</code>.
       You don’t need an API key on Tome Cloud.
     </p>}
     <p style={{ color: "var(--txM)", marginTop: 8 }}>{publicOnly}</p>

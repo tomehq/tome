@@ -80,7 +80,7 @@ async function expectUnavailableEvent(response: Response) {
   expect(response.status).toBe(200);
   expect(response.headers.get("Content-Type")).toBe("application/x-ndjson; charset=utf-8");
   expect(await read(response)).toBe(JSON.stringify({
-    type: "error", message: "Chat isn't available right now. Try searching the docs.",
+    type: "error", available: false, message: "Chat isn't available right now. Try searching the docs.",
   }) + "\n");
 }
 
@@ -179,7 +179,12 @@ it("rejects an index one byte over 10 MB before parsing it or reserving an answe
 it("keeps R2 errors out of chat responses and logs", async () => {
   const failure = vi.fn().mockRejectedValue(new Error(secret + ip + question));
   env.TOME_BUCKET = { head: failure, get: failure } as unknown as R2Bucket;
-  await publicChatUnavailable();
+  const check = await request("GET");
+  expect(check.status).toBe(503);
+  expect(check.headers.get("Cache-Control")).toBe("no-store");
+  expect(await check.json()).toEqual({ available: false });
+  await expectUnavailableEvent(await request("POST"));
+  expect(provider).not.toHaveBeenCalled();
   expect(console.error).toHaveBeenCalledWith("Chat index lookup failed", "manual");
   expect((await log()).used).toBe(0);
 });
@@ -271,6 +276,14 @@ it("refunds failures and unusable replies once, and charges only the provider's 
   expect(outcomes).toEqual(["failed", "failed", "no_answer", "no_answer"]);
 });
 
+it("counts a partial answer when the provider reaches its output limit", async () => {
+  provider.mockResolvedValueOnce(new Response(answer("Partial") + complete.replace("stop", "length")));
+  const reply = await read(await request("POST"));
+  expect(reply).toContain('"text":"Partial"');
+  expect(reply).toContain('"type":"error"');
+  expect(await log()).toMatchObject({ used: 1, questions: [{ outcome: "failed" }] });
+});
+
 it("counts a stop and cancels the provider mid-answer", async () => {
   const cancel = vi.fn();
   provider.mockResolvedValueOnce(new Response(new ReadableStream({
@@ -297,7 +310,10 @@ it("starts a new UTC month and rotates visitor hashes and removes old counters d
   expect(JSON.stringify(old)).not.toContain(ip);
   vi.setSystemTime(new Date("2027-01-01T00:00:01Z"));
   expect(await log()).toMatchObject({ used: 0, resetsAt: "2027-02-01T00:00:00.000Z" });
+  await app.scheduled({} as ScheduledController, env, ctx);
+  expect((await visitors()).results).toHaveLength(0);
   await read(await request("POST"));
+  await app.scheduled({} as ScheduledController, env, ctx);
   const rows = (await visitors()).results;
   expect(rows).toHaveLength(1);
   expect(rows[0].visitor_hash).not.toBe(old.visitor_hash);
@@ -306,10 +322,12 @@ it("starts a new UTC month and rotates visitor hashes and removes old counters d
 
 it("limits a visitor to ten questions per minute on a site", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-01T12:34:23.500Z"));
   for (let i = 0; i < 10; i++) await read(await request("POST"));
   const blocked = await request("POST");
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Retry-After")).toBeTruthy();
+  expect(blocked.headers.get("Retry-After")).toBe("37");
   expect(provider).toHaveBeenCalledTimes(10);
   await read(await request("POST", site, question, undefined, "192.0.2.48"));
   expect(provider).toHaveBeenCalledTimes(11);
@@ -335,6 +353,8 @@ it("preserves the full 2,000-character question and rejects longer questions wit
 });
 
 it.each([["team", 200], ["cloud", 50]] as const)("enforces the daily %s visitor limit even when the edge permits", async (plan, limit) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-01T22:59:59.500Z"));
   await db.prepare("UPDATE users SET plan = ?").bind(plan).run();
   await read(await request("POST"));
   await db.prepare("UPDATE chat_visitors SET questions = ?").bind(limit - 1).run();
@@ -342,6 +362,9 @@ it.each([["team", 200], ["cloud", 50]] as const)("enforces the daily %s visitor 
   const blocked = await request("POST");
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Retry-After")).toBeTruthy();
+  expect(blocked.headers.get("Retry-After")).toBe("3601");
+  env.CHAT_RATE_LIMIT = { limit: async () => ({ success: false }) };
+  expect((await request("POST")).headers.get("Retry-After")).toBe("3601");
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
@@ -355,11 +378,17 @@ it("honors the binding and fails closed on limiter errors", async () => {
   expect(JSON.stringify(limit.mock.calls)).not.toContain(ip);
 });
 
-it("refuses questions when the D1 visitor check fails without exposing the error", async () => {
+function failInsert(table: string, failure: Error) {
   env.TOME_DB = {
-    prepare: db.prepare.bind(db),
-    batch: vi.fn().mockRejectedValue(new Error(ip + secret + question)),
-  } as unknown as D1Database;
+    prepare(sql: string) {
+      if (sql.startsWith("INSERT INTO " + table)) throw failure;
+      return db.prepare(sql);
+    },
+  } as D1Database;
+}
+
+it("refuses questions when the D1 visitor check fails without exposing the error", async () => {
+  failInsert("chat_visitors", new Error(ip + secret + question));
   const response = await request("POST");
   expect(response.status).toBe(503);
   expect(await read(response)).toBe("");
@@ -369,15 +398,14 @@ it("refuses questions when the D1 visitor check fails without exposing the error
 
 it("keeps log write failures out of replies and refunds independently", async () => {
   const failure = new Error(ip + secret + question);
-  const batch = vi.fn().mockImplementationOnce(db.batch.bind(db)).mockRejectedValue(failure);
-  env.TOME_DB = { prepare: db.prepare.bind(db), batch } as unknown as D1Database;
+  failInsert("chat_questions", failure);
   provider.mockRejectedValueOnce(failure);
   expect(await read(await request("POST"))).toContain('"type":"error"');
   expect(console.error).toHaveBeenCalledWith("Chat logging failed");
   expect(await log()).toMatchObject({ used: 0, questions: [] });
 });
 
-it("paginates equal times, filters outcomes, hides expired questions and cleans them up on write", async () => {
+it("paginates equal times, filters outcomes, hides expired questions and cleans them up without traffic", async () => {
   const now = new Date().toISOString();
   const expired = new Date(Date.now() - 91 * 86400000).toISOString();
   await db.batch(Array.from({ length: 54 }, (_, i) => db.prepare(
@@ -393,7 +421,8 @@ it("paginates equal times, filters outcomes, hides expired questions and cleans 
   expect(new Set(rows.map(row => row.id)).size).toBe(52);
   expect(rows.every(row => row.outcome === "no_answer" && row.createdAt === now)).toBe(true);
   expect((await log("manual?outcome=failed")).questions).toHaveLength(1);
-  await read(await request("POST"));
+  await app.scheduled({} as ScheduledController, env, ctx);
+  expect((await log("manual?outcome=failed")).questions).toHaveLength(1);
   expect(await db.prepare("SELECT * FROM chat_questions WHERE created_at = ?").bind(expired).first()).toBeNull();
 });
 

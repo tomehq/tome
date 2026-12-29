@@ -7,6 +7,7 @@ export interface ChatResult {
   page?: string;
   outcome: "answered" | "no_answer" | "stopped" | "failed";
   providerRequested: boolean;
+  textSent: boolean;
 }
 
 export interface ChatHandlerOptions {
@@ -146,17 +147,16 @@ async function answer(
   const content = JSON.stringify({ site: options.siteName, sections, previousQuestion, previousAnswer, question });
 
   let prefix = "";
-  let started = false;
   const allowed = await options.beforeProvider();
   signal.throwIfAborted();
   if (!allowed) {
-    send({ type: "error", message: "Chat isn't available right now. Try searching the docs." });
+    send({ type: "error", available: false, message: "Chat isn't available right now. Try searching the docs." });
     return;
   }
   result.providerRequested = true;
   for await (const text of streamAnswer(options, system, content, signal)) {
     if (typeof text !== "string") throw new Error("Invalid provider text");
-    if (started) {
+    if (result.textSent) {
       send({ type: "text", text });
       continue;
     }
@@ -165,11 +165,11 @@ async function answer(
     if (marker.startsWith(prefix) || prefix.startsWith(marker)) continue;
     send({ type: "sources", sources });
     send({ type: "text", text: prefix });
-    started = true;
+    result.textSent = true;
   }
-  if (!started && prefix.trim() !== marker) throw new Error("Empty or incomplete reply");
-  result.outcome = started ? "answered" : "no_answer";
-  send({ type: started ? "done" : "no_answer" });
+  if (!result.textSent && prefix.trim() !== marker) throw new Error("Empty or incomplete reply");
+  result.outcome = result.textSent ? "answered" : "no_answer";
+  send({ type: result.textSent ? "done" : "no_answer" });
 }
 
 const headers = { "Cache-Control": "no-store" };
@@ -211,7 +211,7 @@ export function createChatHandler(settings: ChatHandlerOptions) {
 
     const result: ChatResult = {
       question: input.messages[input.messages.length - 1].content,
-      page: input.page, outcome: "failed", providerRequested: false,
+      page: input.page, outcome: "failed", providerRequested: false, textSent: false,
     };
     let reported = false;
     function report() {

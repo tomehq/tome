@@ -34,7 +34,7 @@ When password protection is enabled:
 
 ## Requirements
 
-- Your site must be deployed to Tome Cloud (`tome deploy`)
+- Your site must be deployed to Tome Cloud (`tome build` then `tome deploy`)
 - You must be authenticated (`tome login`)
 - The project slug is read from your local `.tome/` config
 

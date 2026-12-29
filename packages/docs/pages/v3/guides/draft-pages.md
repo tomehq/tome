@@ -48,7 +48,7 @@ If someone navigates to a draft page's URL in production, they'll get a 404.
 
 **Internal notes.** Keep internal-only pages (runbooks, architecture decisions) as permanent drafts so they never leak into the public site.
 
-**Staged launches.** Write docs for an upcoming feature ahead of time. When the feature ships, remove `draft: true` from all related pages and redeploy.
+**Staged launches.** Write docs for an upcoming feature ahead of time. When the feature ships, remove `draft: true` from all related pages and run `tome build` before you deploy again.
 
 ## Combining with `hidden`
 

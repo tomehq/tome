@@ -1,6 +1,6 @@
 ---
 title: Deploy to Tome Cloud
-description: Publish your documentation site to Tome Cloud with a single command. Includes custom domain setup.
+description: Publish your documentation site to Tome Cloud from a local build. Includes custom domain setup.
 icon: cloud
 ---
 
@@ -21,15 +21,18 @@ npx @tomehq/cli login
 
 Enter your email address. You'll receive a magic link — click it to authenticate. Your API token is stored locally for future deployments.
 
-## 2. Deploy
+## 2. Build and deploy
 
-From your project directory:
+Tome Cloud serves docs from the root of their address. For production and previews, omit `basePath` or set it to `"/"` in `tome.config.js`.
+
+Run both commands from your project directory after each change.
 
 ```bash
+npx @tomehq/cli build
 npx @tomehq/cli deploy
 ```
 
-Tome builds your site, collects the output files, and uploads them using hash-based deduplication. Only changed files are transferred, making subsequent deploys fast.
+`tome build` writes the site to `out/`. `tome deploy` uploads the last build and skips unchanged files in production.
 
 After deployment, your site is live at:
 
@@ -39,7 +42,7 @@ https://your-project.tome.center
 
 ### Offer AI chat on a public site
 
-Add `ai: { enabled: true }` to `tome.config.js` and deploy again. Tome Cloud supplies the model and key. Cloud includes 500 answers a month across your account and Team includes 2,000. Previews and sites with passwords or SSO don’t offer chat.
+Add `ai: { enabled: true }` to `tome.config.js`. Run `tome build` and then `tome deploy` again. Tome Cloud supplies the model and key. Cloud includes 500 answers a month across your account and Team includes 2,000. Previews and sites with passwords or SSO don’t offer chat.
 
 Open the project in your dashboard and choose **AI chat** to check usage and see [which questions your docs leave unanswered](/guides/ai-search).
 
@@ -102,7 +105,7 @@ Create `.gitlab-ci.yml`:
 
 ```yaml
 deploy:
-  image: node:20
+  image: node:24
   script:
     - npm ci
     - npm run build
@@ -125,7 +128,7 @@ pipelines:
     main:
       - step:
           name: Deploy docs
-          image: node:20
+          image: node:24
           script:
             - npm ci
             - npm run build

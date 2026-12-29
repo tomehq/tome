@@ -421,7 +421,7 @@ it("runs the provider gate only for matches and reports declines without sending
   expect(beforeProvider).not.toHaveBeenCalled();
   expect(onOutcome).toHaveBeenCalledWith(expect.objectContaining({ outcome: "no_answer", providerRequested: false }));
   expect(await ask(options)).toEqual([
-    { type: "error", message: "Chat isn't available right now. Try searching the docs." },
+    { type: "error", available: false, message: "Chat isn't available right now. Try searching the docs." },
   ]);
   expect(beforeProvider).toHaveBeenCalledOnce();
   expect(fetchMock).not.toHaveBeenCalled();
@@ -440,7 +440,7 @@ it("delivers answers even if the outcome hook throws, rejects or never resolves"
     const events = await ask({ ...settings, onOutcome }, { ...input, page: "/guide" });
     expect(events.at(-1)).toEqual({ type: "done" });
     expect(onOutcome).toHaveBeenCalledTimes(i + 1);
-    expect(onOutcome).toHaveBeenLastCalledWith({ question, page: "/guide", outcome: "answered", providerRequested: true });
+    expect(onOutcome).toHaveBeenLastCalledWith({ question, page: "/guide", outcome: "answered", providerRequested: true, textSent: true });
   }
 });
 

@@ -15,7 +15,7 @@ function indexTooLarge(slug: string, size: number) {
 
 // A reader may still have chat open after the site or its quota changes.
 function chatUnavailable() {
-  const event = { type: "error", message: "Chat isn't available right now. Try searching the docs." };
+  const event = { type: "error", available: false, message: "Chat isn't available right now. Try searching the docs." };
   return new Response(JSON.stringify(event) + "\n", {
     headers: { ...headers, "Content-Type": "application/x-ndjson; charset=utf-8" },
   });
@@ -38,6 +38,14 @@ export function questionCutoff() {
   return new Date(Date.now() - 90 * 86400000).toISOString();
 }
 
+export async function cleanUpChat(db: D1Database) {
+  const today = new Date().toISOString().slice(0, 10);
+  await db.batch([
+    db.prepare("DELETE FROM chat_questions WHERE created_at < ?").bind(questionCutoff()),
+    db.prepare("DELETE FROM chat_visitors WHERE day < ?").bind(today),
+  ]);
+}
+
 export async function chatProject(db: D1Database, slug: string, month: string, owner?: string) {
   const row = await db.prepare(
     `SELECT p.id, p.name, p.user_id, p.password_required, p.sso_enabled, u.plan,
@@ -52,7 +60,7 @@ export async function chatProject(db: D1Database, slug: string, month: string, o
   return { ...row, limit: PLAN_LIMITS[row.plan]?.chatAnswers ?? 0 };
 }
 
-async function visitorAllowed(env: Env, request: Request, project: string, limit: number, now: string) {
+async function visitorRetryAfter(env: Env, request: Request, project: string, limit: number, now: string) {
   const ip = request.headers.get("CF-Connecting-IP");
   if (!ip || !env.SSO_SESSION_SECRET || !env.CHAT_RATE_LIMIT) throw new Error("Missing visitor limiter inputs");
   const day = now.slice(0, 10);
@@ -62,22 +70,32 @@ async function visitorAllowed(env: Env, request: Request, project: string, limit
   const data = JSON.stringify(["chat-visitor", day, project, ip]);
   const signature = await crypto.subtle.sign("HMAC", key, encode.encode(data));
   const hash = btoa(String.fromCharCode(...new Uint8Array(signature)));
-  if (!(await env.CHAT_RATE_LIMIT.limit({ key: hash })).success) return false;
-
-  // The edge binding is approximate per location. Enforce the UTC minute across locations too.
+  const edge = await env.CHAT_RATE_LIMIT.limit({ key: hash });
   const db = env.TOME_DB;
-  const [, result] = await db.batch([
-    db.prepare("DELETE FROM chat_visitors WHERE day < ?").bind(day),
-    db.prepare(
+  const dailyLimit = limit / 10;
+  if (edge.success) {
+    // Enforce both limits atomically across edge locations.
+    const result = await db.prepare(
       `INSERT INTO chat_visitors (project_id, day, visitor_hash, questions, minute, minute_questions)
        VALUES (?, ?, ?, 1, ?, 1)
        ON CONFLICT (project_id, day, visitor_hash) DO UPDATE SET
          questions = questions + 1, minute = excluded.minute,
          minute_questions = CASE WHEN minute = excluded.minute THEN minute_questions + 1 ELSE 1 END
        WHERE questions < ? AND (minute <> excluded.minute OR minute_questions < 10)`
-    ).bind(project, day, hash, now.slice(0, 16), limit / 10),
-  ]);
-  return result.meta.changes === 1;
+    ).bind(project, day, hash, now.slice(0, 16), dailyLimit).run();
+    if (result.meta.changes === 1) return 0;
+  }
+
+  // The daily cap takes precedence even when the edge also rejects this request.
+  const visitor = await db.prepare(
+    "SELECT questions, minute, minute_questions FROM chat_visitors WHERE project_id = ? AND day = ? AND visitor_hash = ?"
+  ).bind(project, day, hash).first<{ questions: number; minute: string; minute_questions: number }>();
+  const daily = (visitor?.questions ?? 0) >= dailyLimit;
+  const minute = visitor?.minute === now.slice(0, 16) && visitor.minute_questions >= 10;
+  // Only the edge blocked this request. It exposes the window length but no reset time.
+  if (!daily && !minute) return 60;
+  const windowMs = daily ? 86_400_000 : 60_000;
+  return Math.ceil((windowMs - Date.parse(now) % windowMs) / 1000);
 }
 
 async function reserve(db: D1Database, project: ChatProject) {
@@ -102,13 +120,10 @@ async function logQuestion(db: D1Database, project: string, result: ChatResult, 
       // Ignore invalid page hints.
     }
   }
-  await db.batch([
-    db.prepare("DELETE FROM chat_questions WHERE created_at < ?").bind(questionCutoff()),
-    db.prepare(
-      `INSERT INTO chat_questions (id, project_id, question, outcome, page, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(crypto.randomUUID(), project, result.question, result.outcome, page, created),
-  ]);
+  await db.prepare(
+    `INSERT INTO chat_questions (id, project_id, question, outcome, page, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(crypto.randomUUID(), project, result.question, result.outcome, page, created).run();
 }
 
 export async function hostedChat(
@@ -128,10 +143,11 @@ export async function hostedChat(
   const key = `${sitePrefix(slug)}/_tome/chat-index.json`;
   const indexError = () => {
     console.error("Chat index lookup failed", slug);
-    return null;
+    return undefined;
   };
   if (request.method === "GET") {
     const file = enabled && await env.TOME_BUCKET.head(key).catch(indexError);
+    if (file === undefined) return Response.json({ available: false }, { status: 503, headers });
     return Response.json(file && !indexTooLarge(slug, file.size)
       ? { available: true, saved: true } : { available: false }, { headers });
   }
@@ -142,8 +158,9 @@ export async function hostedChat(
   if (!enabled) return chatUnavailable();
 
   try {
-    if (!await visitorAllowed(env, request, project.id, project.limit, now)) {
-      return new Response(null, { status: 429, headers: { ...headers, "Retry-After": "60" } });
+    const retryAfter = await visitorRetryAfter(env, request, project.id, project.limit, now);
+    if (retryAfter) {
+      return new Response(null, { status: 429, headers: { ...headers, "Retry-After": String(retryAfter) } });
     }
   } catch {
     console.error("Chat visitor limiter failed");
@@ -160,7 +177,7 @@ export async function hostedChat(
   let reservation: Promise<string | null> | undefined;
   const refund = async (result: ChatResult) => {
     // A disconnect can race the D1 write. Refund only if this request actually reserved.
-    if (result.outcome !== "failed" && result.providerRequested) return;
+    if (result.textSent || (result.providerRequested && result.outcome === "no_answer")) return;
     const month = await reservation;
     if (month) {
       await db.prepare("UPDATE chat_usage SET used = used - 1 WHERE user_id = ? AND month = ?")

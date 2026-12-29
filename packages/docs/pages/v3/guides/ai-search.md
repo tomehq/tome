@@ -7,7 +7,7 @@ Readers can open **Ask AI** on any page. Answers appear as they stream in. Each 
 
 ## Turn on chat on Tome Cloud
 
-Add `ai: { enabled: true }` to `tome.config.js` and run `tome deploy`. Open the live site and choose **Ask AI**. You don’t need an API key or a separate server. Tome chooses the model and ignores your provider and model settings. Leave out the reserved `"custom"` provider because it hides the chat button.
+Add `ai: { enabled: true }` to `tome.config.js`. Run `tome build` and then `tome deploy`. Open the live site and choose **Ask AI**. You don’t need an API key or a separate server. Tome chooses the model and ignores your provider and model settings. Leave out the reserved `"custom"` provider because it hides the chat button.
 
 Chat is available on public sites on the Cloud and Team plans. Community sites, previews, password-protected sites and sites with single sign-on (SSO) have no hosted chat.
 
@@ -17,7 +17,7 @@ If the uploaded `_tome/chat-index.json` file exceeds 10 MB, Tome Cloud disables 
 
 Cloud includes **500 answers a month** and Team includes **2,000**. All sites on your account share the limit. When you reach it, readers can still search, but chat disappears until the first day of the next month at 00:00 UTC. There are no overage charges.
 
-A question counts as one answer when Tome sends it to the AI. It still counts if the AI says the docs don’t cover the topic or the reader stops the answer. Failed requests don’t count. If Tome finds no matching section, it skips the AI request and uses no answers.
+An answer counts as soon as Tome sends the first text to the reader, even if the stream stops early. An AI reply that the docs don’t cover the topic also counts. If Tome finds no matching section or the request fails before any text arrives, it uses no answers.
 
 Tome also limits each visitor to 10 questions per minute per site. The daily limit per visitor on each site is 50 questions on Cloud and 200 on Team. These limits apply even if a question doesn’t use an answer. Readers on the same IP address share these limits.
 
@@ -27,7 +27,7 @@ Open your project in the dashboard and choose **AI chat** to see your account’
 
 Tome Cloud sends readers’ questions and the matching sections of your docs to OpenAI to write the answers.
 
-Tome saves each question, its outcome, the page and the date for 90 days. The log stores no IP addresses or answers. Readers’ questions can contain personal data. In your privacy notice, mention the question log and what Tome sends to OpenAI.
+The log shows each question, its outcome, the page and the date for 90 days. A daily job deletes expired entries. The log stores no IP addresses or answers. Readers’ questions can contain personal data. In your privacy notice, mention the question log and what Tome sends to OpenAI.
 
 Choose **Delete question log** to permanently remove all saved questions for that project, including those outside the current filter. Deleting the log doesn’t change your monthly usage.
 

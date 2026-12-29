@@ -10,7 +10,7 @@ import { billing } from "./routes/billing.js";
 import { webhooks } from "./routes/webhooks.js";
 import { analytics } from "./routes/analytics.js";
 import { chat } from "./routes/chat.js";
-import { hostedChat } from "./chat.js";
+import { cleanUpChat, hostedChat } from "./chat.js";
 import { authRoutes } from "./routes/auth.js";
 import { parseSiteLabel, sitePrefix } from "./site-address.js";
 import { isApiHost, PRIVATE_CACHE_CONTROL, resolveHostname, serveFromR2 } from "./serve.js";
@@ -230,4 +230,10 @@ app.notFound((c) =>
   c.json({ error: "Not found" }, 404)
 );
 
-export default app;
+export default Object.assign(app, {
+  async scheduled(_event: ScheduledController, env: Env, _ctx: ExecutionContext) {
+    await Promise.all([
+      cleanUpChat(env.TOME_DB),
+    ]);
+  },
+});

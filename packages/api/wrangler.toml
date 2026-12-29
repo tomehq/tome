@@ -9,6 +9,9 @@ routes = [
   { pattern = "api.tome.center/*", zone_name = "tome.center" },
 ]
 
+[triggers]
+crons = ["0 0 * * *"]
+
 [observability]
 enabled = true
 
