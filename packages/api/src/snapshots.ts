@@ -77,6 +77,16 @@ interface Manifest {
   commitSha?: string;
 }
 
+// D1 accepts values up to 2 MB. Paths have at most 850 bytes and digests 128,
+// so this many files always fit in one value.
+const FILES_PER_STATEMENT = 1500;
+
+function manifestChunks(files: Record<string, string>) {
+  const entries = Object.entries(files);
+  return Array.from({ length: Math.ceil(entries.length / FILES_PER_STATEMENT) }, (_, i) =>
+    JSON.stringify(Object.fromEntries(entries.slice(i * FILES_PER_STATEMENT, (i + 1) * FILES_PER_STATEMENT))));
+}
+
 export async function startSnapshot(db: D1Database, body: Manifest, options: {
   userId: string; projectId: string; monthlyLimit: number; branchSlug: string | null; expiresAt: string | null;
 }) {
@@ -84,7 +94,7 @@ export async function startSnapshot(db: D1Database, body: Manifest, options: {
   const deploymentId = crypto.randomUUID();
   // Pin unchanged files during the same transaction that reads the active
   // deployment. Only compare against server digests for this project and path.
-  const [created, files] = await db.batch<{ path: string; ready: number }>([
+  const [created, ...results] = await db.batch<{ path: string; ready: number }>([
     db.prepare(`INSERT INTO deployments (id, project_id, user_id, status, file_count,
        branch_slug, branch, expires_at, pr_number, commit_sha, has_chat, snapshot)
        SELECT ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, 1
@@ -94,12 +104,13 @@ export async function startSnapshot(db: D1Database, body: Manifest, options: {
         expiresAt, branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null,
         Object.hasOwn(body.files, "_tome/chat-index.json") ? 1 : 0,
         monthlyLimit, userId, monthlyLimit, monthlyLimit * 10),
-    db.prepare(`INSERT INTO deployment_files (deployment_id, path, object_key, digest, bytes, ready)
+    ...manifestChunks(body.files).map(files => db.prepare(
+      `INSERT INTO deployment_files (deployment_id, path, object_key, digest, bytes, ready)
       SELECT d.id, item.key, f.object_key, item.value, coalesce(f.bytes,0), coalesce(f.ready,0)
       FROM deployments d JOIN projects p ON p.id = d.project_id CROSS JOIN json_each(?) item
       LEFT JOIN deployment_files f ON d.branch_slug IS NULL AND f.deployment_id = p.active_deployment_id
         AND f.path = item.key AND f.digest = item.value AND f.ready = 1
-      WHERE d.id = ? RETURNING path, ready`).bind(JSON.stringify(body.files), deploymentId),
+      WHERE d.id = ? RETURNING path, ready`).bind(files, deploymentId)),
     db.prepare(`UPDATE deployments SET total_size = (
       SELECT coalesce(sum(bytes),0) FROM deployment_files WHERE deployment_id = ?),
       redirects = (SELECT old.redirects FROM deployments old JOIN deployment_files f ON f.deployment_id = old.id
@@ -108,7 +119,7 @@ export async function startSnapshot(db: D1Database, body: Manifest, options: {
       WHERE id = ?`).bind(deploymentId, deploymentId, deploymentId),
   ]);
   if (!created.meta.changes) return null;
-  const needed = files.results.filter(file => !file.ready).map(file => file.path);
+  const needed = results.flatMap(({ results }) => results).filter(file => !file.ready).map(file => file.path);
   return { deploymentId, needed };
 }
 

@@ -329,6 +329,30 @@ it("honors simple redirects and leaves unsupported Netlify rules alone", async (
   expect(await page.text()).toBe("guide");
 });
 
+it("keeps every database value of a large site under D1's 2 MB limit", async () => {
+  const files = Object.fromEntries(Array.from({ length: 6000 }, (_, i) =>
+    [`${"section/".repeat(40)}page-${i}/index.html`, hash(String(i))]));
+  // Local D1 accepts larger values than production, so check them here.
+  let largest = 0;
+  const TOME_DB = {
+    batch: (statements: D1PreparedStatement[]) => env.TOME_DB.batch(statements),
+    prepare: (sql: string) => ({ bind(...values: unknown[]) {
+      largest = Math.max(largest, ...values.map(value => new TextEncoder().encode(String(value)).length));
+      return env.TOME_DB.prepare(sql).bind(...values);
+    } }),
+  } as unknown as D1Database;
+  const response = await app.request("/api/deploy/start", {
+    method: "POST", headers: { Host: "localhost", Authorization: "Bearer alice" },
+    body: JSON.stringify({ slug: "large-site", files }),
+  }, { ...env, TOME_DB });
+  expect(response.status).toBe(200);
+  const { needed } = await response.json() as { needed: string[] };
+  expect(new Set(needed)).toEqual(new Set(Object.keys(files)));
+  expect(largest).toBeGreaterThan(100_000);
+  expect(largest).toBeLessThan(2_000_000);
+  expect((await api("start", { slug: "large-site", files: { "index.html": "a".repeat(129) } })).status).toBe(400);
+});
+
 it("names a bad Windows path and tells the caller how to fix it", async () => {
   const path = "assets\\page.js";
   const response = await api("start", { slug: "windows", files: { [path]: hash("page") } });

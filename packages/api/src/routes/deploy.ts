@@ -57,7 +57,7 @@ deploy.post("/start", async (c) => {
   }>();
 
   if (!body.files || typeof body.files !== "object" || Array.isArray(body.files)
-    || !Object.keys(body.files).length || Object.values(body.files).some(value => typeof value !== "string")) {
+    || !Object.keys(body.files).length || Object.values(body.files).some(value => typeof value !== "string" || value.length > 128)) {
     return c.json({ error: "Missing files manifest" }, 400);
   }
 
