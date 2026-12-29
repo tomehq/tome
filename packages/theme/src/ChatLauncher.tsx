@@ -3,32 +3,41 @@ import type { AiChatProps } from "./AiChat.js";
 
 const Chat = lazy(() => import("./AiChat.js"));
 type Availability = { available: boolean; missingKey?: string };
+const ttl = 3 * 60_000;
 const pending = new Map<string, Promise<Availability>>();
 
+function remember(endpoint: string, status: Availability) {
+  if (!import.meta.env.DEV) {
+    const entry = JSON.stringify({ ...status, expires: Date.now() + ttl });
+    try { sessionStorage.setItem("tome:chat:" + endpoint, entry); } catch { /* Private mode */ }
+  }
+  return status;
+}
+
 async function check(endpoint: string): Promise<Availability> {
-  const key = "tome:chat:" + endpoint;
   if (!import.meta.env.DEV) {
     try {
-      const cached = sessionStorage.getItem(key);
-      if (cached === "yes" || cached === "no") return { available: cached === "yes" };
-    } catch { /* Storage may be disabled. */ }
+      const cached = JSON.parse(sessionStorage.getItem("tome:chat:" + endpoint) ?? "null");
+      if (typeof cached?.available === "boolean" && cached.expires > Date.now() && cached.expires <= Date.now() + ttl) {
+        return { available: cached.available };
+      }
+    } catch { /* Storage may be disabled or contain an older cache entry. */ }
   }
 
   const response = await fetch(endpoint, { headers: { Accept: "application/json" }, redirect: "error" });
+  if (response.status >= 500) throw new Error("Chat check failed");
+  // A static host answers with its own 404 or HTML page. That is a lasting "no".
   const json = response.ok && response.headers.get("content-type")?.split(";")[0] === "application/json";
   const data = json ? await response.json() : null;
   const available = data?.available === true;
-  if (import.meta.env.DEV) {
-    if (!available && typeof data?.missingKey === "string" && data.missingKey) {
-      return { available: true, missingKey: data.missingKey };
-    }
-    return { available };
+  if (import.meta.env.DEV && !available && typeof data?.missingKey === "string" && data.missingKey) {
+    return { available: true, missingKey: data.missingKey };
   }
-  try { sessionStorage.setItem(key, available ? "yes" : "no"); } catch { /* Private mode */ }
-  return { available };
+  return remember(endpoint, { available });
 }
 
-export function useChat(enabled: boolean, basePath: string) {
+/** Checks again on each new page, at most once per cache period. */
+export function useChat(enabled: boolean, basePath: string, pageId: string) {
   const endpoint = basePath.replace(/\/$/, "") + "/_tome/chat";
   const [status, setStatus] = useState<Availability>({ available: false });
   const [request, setRequest] = useState<{ question?: string } | null>();
@@ -48,10 +57,12 @@ export function useChat(enabled: boolean, basePath: string) {
       active = false;
       window.removeEventListener("load", probe);
     };
-  }, [enabled, endpoint]);
+  }, [enabled, endpoint, pageId]);
 
   return {
-    endpoint, available: enabled && status.available, missingKey: status.missingKey, request,
+    // Keep an open conversation visible until the reader closes it.
+    endpoint, available: enabled && (status.available || !!request), missingKey: status.missingKey, request,
+    unavailable: () => setStatus(remember(endpoint, { available: false })),
     show: (question?: string) => setRequest({ question }),
     close: () => setRequest(null),
   };
@@ -77,7 +88,7 @@ export function ChatLauncher({ chat, ...props }: LauncherProps) {
       Ask AI
     </button>
     {chat.request !== undefined && <Suspense fallback={null}>
-      <Chat {...props} endpoint={chat.endpoint} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
+      <Chat {...props} onUnavailable={chat.unavailable} endpoint={chat.endpoint} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
     </Suspense>}
   </>;
 }

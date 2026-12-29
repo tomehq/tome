@@ -244,6 +244,21 @@ describe("AI Search in SearchModal", () => {
     expect(screen.getByPlaceholderText("Search documentation...")).toHaveValue("Configure");
   });
 
+  it("tracks edits but never logs the unanswered question filled in by chat", async () => {
+    renderShell();
+    fireEvent.click(await screen.findByTestId("ai-chat-button"));
+    const input = await screen.findByLabelText("Ask a question");
+    fireEvent.change(input, { target: { value: "Configure" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(await screen.findByText("Search docs"));
+    await screen.findByText("How to configure");
+    const track = (window as any).__tome.trackSearch;
+    expect(track).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "theme" } });
+    await screen.findByText("Customize your theme");
+    expect(track).toHaveBeenCalledExactlyOnceWith("theme", 1);
+  });
+
   it("opens Algolia with the unanswered question", async () => {
     renderShell({ search: { provider: "algolia", appId: "app", apiKey: "test", indexName: "docs" } });
     fireEvent.click(await screen.findByTestId("ai-chat-button"));

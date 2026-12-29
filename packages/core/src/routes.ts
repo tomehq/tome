@@ -42,6 +42,8 @@ export interface PageRoute {
 }
 
 export function versionPrefixFor(route: PageRoute, config: TomeConfig): string {
+  // Locale discovery already includes nested version folders in page IDs and URLs.
+  if (route.locale) return "";
   return route.version && route.version !== config.versioning?.current ? `${route.version}/` : "";
 }
 
@@ -110,6 +112,9 @@ export async function discoverPages(
           id = id.replace(/\/?index$/, "");
         }
 
+        const folder = nfile.split("/")[0];
+        const version = versioning?.versions.includes(folder) ? folder : versioning?.current;
+
         // Default locale pages serve at root URLs; non-default locales are prefixed
         const urlPath = isDefault
           ? (id === "" ? "/" : `/${id}`)
@@ -142,6 +147,7 @@ export async function discoverPages(
           frontmatter,
           isMdx: ext === ".mdx",
           locale,
+          version,
         });
       }
     }

@@ -15,7 +15,7 @@ export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "no_answer" }
   | { type: "done" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; available?: false };
 
 interface ChatInput {
   messages: { role: "user" | "assistant"; content: string }[];
@@ -42,10 +42,11 @@ function validInput(input: unknown): input is ChatInput {
   const { messages, page, version, locale } = input as ChatInput;
   if (!Array.isArray(messages) || !messages.length || messages.length > 10) return false;
   if (![page, version, locale].every(optionalString)) return false;
-  if (!messages.every(m => (m?.role === "user" || m?.role === "assistant")
-    && typeof m.content === "string" && m.content.trim())) return false;
-  const last = messages[messages.length - 1];
-  return last.role === "user" && Array.from(last.content).length <= messageLimit;
+  return messages.at(-1)?.role === "user" && messages.every(m =>
+    (m?.role === "user" || m?.role === "assistant")
+    && typeof m.content === "string" && m.content.trim()
+    && (m.role !== "user" || Array.from(m.content).length <= messageLimit)
+  );
 }
 
 async function readInput(request: Request, signal: AbortSignal): Promise<ChatInput | number> {

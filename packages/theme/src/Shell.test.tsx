@@ -68,6 +68,12 @@ describe("Shell rendering", () => {
     expect(screen.getByRole("heading", { name: "Introduction" })).toBeInTheDocument();
   });
 
+  it("preserves the Markdown heading target on the page title", () => {
+    renderShell({ pageTitle: "Intro", pageHtml: '<h1 id="café">Café</h1><p>Start here</p>' });
+    expect(screen.getByRole("heading", { level: 1, name: "Intro" })).toHaveAttribute("id", "café");
+    expect(document.querySelectorAll("#café")).toHaveLength(1);
+  });
+
   it("renders pageHtml content", () => {
     renderShell({ pageHtml: "<p>Test content</p>" });
     expect(screen.getByText("Test content")).toBeInTheDocument();
@@ -573,6 +579,22 @@ describe("Shell version switcher", () => {
     expect(screen.getByTestId("old-version-banner")).toBeInTheDocument();
     expect(screen.getByText(/You're viewing docs for v1/)).toBeInTheDocument();
     expect(screen.getByText("Switch to latest.")).toBeInTheDocument();
+  });
+
+  it("uses published locale routes for the banner and version switcher", () => {
+    const onNavigate = vi.fn();
+    const routes = [
+      { id: "v2", urlPath: "/v2", locale: "en", version: "v2" },
+      { id: "fr/v1/start", urlPath: "/fr/v1/start", locale: "fr", version: "v1" },
+      { id: "fr/v2/start", urlPath: "/fr/v2/start", locale: "fr", version: "v2" },
+    ];
+    renderShell({ routes, versioning: versioningInfo, currentVersion: "v1", currentPageId: "fr/v1/start",
+      currentLocale: "fr", i18n: { defaultLocale: "en", locales: ["en", "fr"] }, onNavigate });
+    fireEvent.click(screen.getByText("Switch to latest."));
+    expect(onNavigate).toHaveBeenCalledWith("fr/v2/start");
+    fireEvent.click(screen.getByTestId("version-switcher"));
+    fireEvent.click(within(screen.getByTestId("version-dropdown")).getByText("v2 (latest)"));
+    expect(onNavigate).toHaveBeenNthCalledWith(2, "fr/v2/start");
   });
 
   it("does not show old version banner for the current version", () => {

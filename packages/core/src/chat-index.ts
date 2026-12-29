@@ -56,11 +56,8 @@ export function buildChatIndex(
   };
   for (const route of routes) {
     // A locale fallback aliases the original file. Don't tag its text as a translation.
-    const [sourceLocale, folder] = route.filePath.split("/");
+    const [sourceLocale] = route.filePath.split("/");
     if (route.locale && sourceLocale === index.defaultLocale && route.locale !== sourceLocale) continue;
-    // Locale discovery keeps nested version directories in the published URL.
-    const nestedVersion = route.locale && config.versioning?.versions.includes(folder) ? folder : undefined;
-    const version = route.version ?? nestedVersion ?? index.currentVersion;
     for (const passage of passages.get(route.absolutePath) ?? []) {
       const { heading, anchor } = passage;
       const section = {
@@ -68,7 +65,7 @@ export function buildChatIndex(
         heading,
         url: siteUrl + route.urlPath + (anchor ? "#" + anchor : ""),
         text: "",
-        version,
+        version: route.version ?? index.currentVersion,
         locale: route.locale ?? index.defaultLocale,
       };
       const limit = defaultChatBudget - chatSectionSize(section);

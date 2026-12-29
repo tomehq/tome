@@ -13,6 +13,7 @@ export interface ChatScope {
   endpoint: string;
   version?: string;
   locale?: string;
+  onUnavailable?: () => void;
 }
 
 export const limit = 2000;
@@ -20,10 +21,11 @@ export const limit = 2000;
 function requestBody({ version, locale }: ChatScope, question: string, previous?: Exchange) {
   const messages = [{ role: "user", content: question }];
   const serialize = () => JSON.stringify({ messages, page: location.pathname, version, locale });
-  if (previous?.answer.trim()) {
+  const answer = previous && Array.from(previous.answer).slice(0, limit).join("");
+  if (previous?.question.trim() && Array.from(previous.question).length <= limit && answer?.trim()) {
     messages.unshift(
       { role: "user", content: previous.question },
-      { role: "assistant", content: Array.from(previous.answer).slice(0, limit).join("") },
+      { role: "assistant", content: answer },
     );
     if (new TextEncoder().encode(serialize()).length > 32768) messages.splice(0, 2);
   }
@@ -41,6 +43,7 @@ export async function streamChat(
       method: "POST", signal, redirect: "error", headers: { "Content-Type": "application/json" },
       body: requestBody(scope, question, previous),
     });
+    if (response.status === 404) scope.onUnavailable?.();
     if (!response.ok || !response.body) throw new Error("Chat unavailable");
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -63,6 +66,7 @@ export async function streamChat(
               update({ ...turn });
               continue;
             case "error":
+              if (event.available === false) scope.onUnavailable?.();
               turn.error = event.message;
               break;
             case "done":

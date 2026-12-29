@@ -1,11 +1,12 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { streamChat } from "./chat-client.js";
 import { ChatLauncher, useChat } from "./ChatLauncher.js";
 
 const navigate = vi.fn();
-function Site({ enabled = true, mobile = false, version = "v2" }) {
-  const chat = useChat(enabled, "/docs/");
+function Site({ enabled = true, mobile = false, version = "v2", page = "intro" }) {
+  const chat = useChat(enabled, "/docs/", page);
   return chat.available ? <ChatLauncher chat={chat} mobile={mobile} version={version}
     locale="ja" onSearch={vi.fn()} onNavigate={navigate} /> : null;
 }
@@ -22,6 +23,7 @@ beforeEach(() => {
   navigate.mockClear();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -76,6 +78,70 @@ it("checks only enabled sites and caches availability across mounts", async () =
   await open();
   expect(fetchChat).toHaveBeenCalledTimes(1);
   expect(fetchChat.mock.calls[0][0]).toBe("/docs/_tome/chat");
+});
+
+it("checks again on a new page only after the cached answer expires", async () => {
+  vi.stubEnv("DEV", false);
+  vi.useFakeTimers();
+  const { rerender } = render(<Site page="one" />);
+  const visit = (page: string) => act(async () => { rerender(<Site page={page} />); });
+  await visit("two");
+  expect(screen.getByTestId("ai-chat-button")).toBeVisible();
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+
+  // An idle tab makes no requests.
+  await act(() => vi.advanceTimersByTimeAsync(180_000));
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  fetchChat.mockResolvedValueOnce(Response.json({ available: false }));
+  await visit("three");
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(180_000));
+  await visit("four");
+  expect(screen.getByTestId("ai-chat-button")).toBeVisible();
+  expect(fetchChat).toHaveBeenCalledTimes(3);
+});
+
+it("remembers that a static host has no chat", async () => {
+  vi.stubEnv("DEV", false);
+  fetchChat.mockResolvedValueOnce(new Response("", { status: 404 }));
+  const { rerender } = render(<Site page="one" />);
+  await act(async () => {});
+  await act(async () => { rerender(<Site page="two" />); });
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+});
+
+it("does not cache a failed check", async () => {
+  vi.stubEnv("DEV", false);
+  fetchChat.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const view = render(<Site />);
+  await act(async () => {});
+  view.unmount();
+  await open();
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the unavailable message visible but retires the launcher after close", async () => {
+  vi.stubEnv("DEV", false);
+  const view = await open();
+  ask();
+  await events({ type: "error", available: false, message: "Try searching." });
+  expect(screen.getByText("Try searching.", { selector: "p" })).toBeVisible();
+  fireEvent.click(button("Close chat"));
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  view.unmount();
+  await act(async () => { render(<Site />); });
+  expect(screen.queryByTestId("ai-chat-button")).toBeNull();
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+});
+
+it("omits invalid history from a follow-up", async () => {
+  fetchChat.mockResolvedValueOnce(new Response('{"type":"done"}\n'));
+  await streamChat({ endpoint: "/_tome/chat" }, "Next?", {
+    question: "🍂".repeat(2001), answer: "OK", sources: [], state: "done",
+  }, new AbortController().signal, vi.fn());
+  expect(JSON.parse(String(fetchChat.mock.calls[0][1]?.body)).messages)
+    .toEqual([{ role: "user", content: "Next?" }]);
 });
 
 it("rechecks the development server after a key is removed, even with a cached yes", async () => {

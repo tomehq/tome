@@ -382,7 +382,7 @@ interface ShellProps {
     [key: string]: unknown;
   };
   navigation: Array<NavGroup>;
-  routes?: MinimalRoute[];
+  routes?: (MinimalRoute & { version?: string; locale?: string })[];
   currentPageId: string;
   scrollTarget?: { hash: string };
   pageHtml?: string;
@@ -449,7 +449,7 @@ export function Shell({
   const [sbOpen, setSb] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768);
   const [searchOpen, setSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath);
+  const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath, currentPageId);
   function closeSearch() {
     setSearch(false);
     setSearchQuery("");
@@ -471,6 +471,17 @@ export function Shell({
 
   // TOM-30: Determine if viewing an old version
   const isOldVersion = versioning && currentVersion && currentVersion !== versioning.current;
+  function switchVersion(version: string) {
+    // Locale discovery keeps version folders even for the current version.
+    if (i18n && routes) {
+      const pages = routes.filter(r => r.locale === resolvedLocale && r.version === version);
+      const prefix = resolvedLocale === i18n.defaultLocale ? "" : resolvedLocale + "/";
+      const home = pages.find(r => r.id === prefix + version || r.id === prefix + "index");
+      if (pages.length) return onNavigate((home ?? pages[0]).id);
+    }
+    onNavigate(version === versioning?.current ? "index" : `${version}/index`);
+  }
+
   const [expanded, setExpanded] = useState<string[]>(() => {
     const sections: string[] = [];
     function collect(groups: NavGroup[]) {
@@ -486,7 +497,7 @@ export function Shell({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const htmlContentRef = useRef<HTMLDivElement>(null);
-  const lastHtmlRef = useRef<string>("");
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.innerWidth > 1100);
 
   const preset = (config.theme?.preset || "amber") as PresetName;
@@ -651,10 +662,14 @@ export function Shell({
   // (scroll-spy state changes would otherwise destroy client-side mermaid SVGs)
   // useLayoutEffect ensures innerHTML is set synchronously before paint — no flash
   useLayoutEffect(() => {
-    if (!htmlContentRef.current || !pageHtml) return;
-    const stripped = pageHtml.replace(/<h1\b[^>]*>(?:[^<]|<(?!\/h1>))*<\/h1>\s*/, "");
-    htmlContentRef.current.innerHTML = stripped;
-    lastHtmlRef.current = stripped;
+    const content = htmlContentRef.current;
+    if (titleRef.current) titleRef.current.removeAttribute("id");
+    if (!content || !pageHtml) return;
+    content.innerHTML = pageHtml;
+    // The page title replaces the first Markdown H1. Keep its citation target.
+    const heading = content.querySelector("h1");
+    if (heading?.id && titleRef.current) titleRef.current.id = heading.id;
+    heading?.remove();
   }, [pageHtml, currentPageId]);
 
   // Run after the HTML is in place. Scrolling to a heading replaces the page reset.
@@ -971,11 +986,7 @@ export function Shell({
               {versioning.versions.map(v => (
                 <button
                   key={v}
-                  onClick={() => {
-                    // Navigate to the version's index page via hash routing
-                    const targetId = v === versioning.current ? "index" : `${v}/index`;
-                    onNavigate(targetId);
-                  }}
+                  onClick={() => switchVersion(v)}
                   style={{
                     flex: 1, padding: "3px 0", textAlign: "center",
                     background: v === (currentVersion || versioning.current) ? "var(--acD)" : "var(--sf)",
@@ -1138,9 +1149,7 @@ export function Shell({
                         key={v}
                         onClick={() => {
                           setVersionDropdown(false);
-                          // Navigate to the version's index page via hash routing
-                          const targetId = v === versioning.current ? "index" : `${v}/index`;
-                          onNavigate(targetId);
+                          switchVersion(v);
                         }}
                         style={{
                           display: "block", width: "100%", textAlign: "left",
@@ -1240,7 +1249,7 @@ export function Shell({
             >
               <span>You're viewing docs for {currentVersion}.</span>
               <button
-                onClick={() => { onNavigate("index"); }}
+                onClick={() => switchVersion(versioning.current)}
                 style={{
                   background: "none", border: "none", color: "var(--ac)",
                   cursor: "pointer", fontWeight: 600, fontSize: 13,
@@ -1282,7 +1291,7 @@ export function Shell({
                   ))}
                 </nav>
               )}
-              <h1 style={{ fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, marginBottom: 8 }}>
+              <h1 ref={titleRef} style={{ fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, marginBottom: 8 }}>
                 {pageTitle}
               </h1>
               {isDraft && (
@@ -1583,7 +1592,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
   onAsk?: (question: string) => void;
 }) {
   // Each edit is a distinct search, even if the reader types back to the same text.
-  const [query, setQuery] = useState({ text: initialQuery });
+  const [query, setQuery] = useState({ text: initialQuery, edited: false });
   const [matches, setMatches] = useState<{
     query: typeof query;
     items: SearchResult[];
@@ -1646,7 +1655,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
       if (cancelled) return;
       setMatches({ query, items, usingFallback: !pagefind });
       setSelection(previous => previous === "ask" ? "ask" : null);
-      (window as any).__tome?.trackSearch(query.text, items.length);
+      if (query.edited) (window as any).__tome?.trackSearch(query.text, items.length);
     }, 120);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [query, doSearch, basePath]);
@@ -1689,7 +1698,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
           <SearchIcon />
           <input ref={inputRef} value={query.text} onChange={e => {
             const text = e.target.value;
-            setQuery({ text });
+            setQuery({ text, edited: true });
             if (!text.trim()) setMatches(null);
             setSelection(null);
           }}

@@ -2,8 +2,10 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { searchChatIndex, type ChatIndex } from "./chat.js";
+import { createChatHandler } from "./chat-handler.js";
+import { detectCurrentVersion } from "../../theme/src/entry-helpers.js";
 import tomePlugin from "./vite-plugin.js";
 
 let root: string;
@@ -157,6 +159,42 @@ it("keeps nested versions separate and never labels fallback text as a translati
     ["en", "v2", "/docs/v2/start"],
     ["fr", "v1", "/docs/fr/v1/start"],
   ]);
+});
+
+it("answers with the browser's locale and version from the published route manifest", async () => {
+  const { index, plugins } = await build({
+    "fr/v1/start.md": "Installer ancien. [Suite](./fr/v1/start)",
+    "fr/v2/start.md": "Installer nouveau",
+    "en/v1/start.md": "Installer English",
+  }, {
+    i18n: { defaultLocale: "en", locales: ["en", "fr"] },
+    versioning: { current: "v2", versions: ["v2", "v1"] },
+  });
+  const plugin = plugins.find(p => p.name === "vite-plugin-tome")!;
+  const manifest = await (plugin.load as Function)("\0virtual:tome/routes");
+  const { routes, versions } = await import("data:text/javascript," + encodeURIComponent(manifest));
+  const route = routes.find((r: { urlPath: string }) => r.urlPath === "/fr/v1/start");
+  expect(route).toMatchObject({ id: "fr/v1/start", filePath: "fr/v1/start.md" });
+  const page = await (plugin.load as Function)("\0virtual:tome/page/" + route.id);
+  const rendered = await import("data:text/javascript," + encodeURIComponent(page));
+  expect(rendered.default.html).toContain('href="fr/v1/start"');
+  const scope = { page: route.urlPath, version: detectCurrentVersion(route, versions), locale: route.locale };
+  const handler = createChatHandler({
+    siteName: "Manual", apiKey: "test", provider: "openai", loadIndex: () => index!,
+  });
+  const reply = 'data: {"choices":[{"delta":{"content":"Oui"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  vi.stubGlobal("fetch", async () => new Response(reply));
+  try {
+    const response = await handler(new Request("https://example.org/_tome/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...scope, messages: [{ role: "user", content: "Installer" }] }),
+    }));
+    const events = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+    expect(events[0].sources.map((source: { url: string }) => source.url)).toEqual(["/docs/fr/v1/start"]);
+    expect(events.at(-1)).toEqual({ type: "done" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("uses the published locale paths", async () => {

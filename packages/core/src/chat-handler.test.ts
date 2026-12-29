@@ -129,6 +129,7 @@ it.each([
   { messages: [{ ...user, content: 42 }] },
   { messages: [{ ...user, content: "  " }] },
   { messages: [{ ...user, content: "x".repeat(2001) }] },
+  { messages: [{ ...user, content: "🍂".repeat(2001) }, { role: "assistant", content: "ok" }, user] },
   { messages: Array(11).fill(user) },
   { ...input, page: 0 }, { ...input, locale: [] }, { ...input, version: null },
 ])("rejects invalid input %#", async body => {
