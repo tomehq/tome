@@ -467,6 +467,19 @@ describe("vite-plugin generateBundle", () => {
     expect(qsHtml).toBeDefined();
   });
 
+  it("publishes only the settings needed to select a chat model", async () => {
+    const plugin = await createPlugin(
+      { "pages/index.md": "# Home" },
+      `export default { name: "Test", ai: {
+        enabled: true, provider: "openai", model: "sample", apiKeyEnv: "PRIVATE_NAME",
+      } };`,
+    );
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const settings = emittedFiles.find(f => f.fileName === "_tome/chat-config.json");
+    expect(JSON.parse(settings!.source)).toEqual({ siteName: "Test", provider: "openai", model: "sample" });
+  });
+
   it("omits the synthetic API reference from the chat index", async () => {
     const plugin = await createPlugin(
       { "pages/index.md": "# Home\nHello world.", "openapi.json": OPENAPI_JSON },

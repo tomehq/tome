@@ -72,6 +72,16 @@ Produces a static site and runs Pagefind to build the search index.
 
 ---
 
+### `tome chat:setup <host>`
+
+Generate the server files for [self-hosted chat](/guides/ai-search#host-chat-yourself). Choose `vercel`, `netlify`, `cloudflare` or `node`.
+
+```bash
+tome chat:setup node
+```
+
+The command explains where to set the secret and how to deploy on your host. It stops if a target file exists. `--force` replaces all target files, including host configuration.
+
 ### `tome deploy`
 
 Upload the last build to Tome Cloud. Sign in with `tome login` first. After each change, run `tome build` before you deploy.

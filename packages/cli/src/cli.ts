@@ -5,6 +5,7 @@ import pc from "picocolors";
 import { resolve, join } from "path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
+import { setupChat } from "./chat-setup.js";
 import { runPagefind } from "./pagefind.js";
 import type { LinkCheckData, PageRoute, TomeConfig } from "@tomehq/core";
 
@@ -1249,6 +1250,21 @@ program
       console.error(pc.red("\n  Deploy failed:\n"));
       console.error(`  ${err instanceof Error ? err.message : String(err)}\n`);
       process.exit(1);
+    }
+  });
+
+// ── CHAT SETUP ────────────────────────────────────────────
+program
+  .command("chat:setup <host>")
+  .description("Set up docs chat on vercel, netlify, cloudflare or node")
+  .option("--force", "Replace the generated files, including host configuration")
+  .action(async (host: string, opts: { force?: boolean }) => {
+    try {
+      const { loadConfig } = await import("@tomehq/core/config");
+      const root = process.cwd();
+      console.log(setupChat(root, host, await loadConfig(root), !!opts.force, VERSION));
+    } catch (error) {
+      program.error(error instanceof Error ? error.message : String(error));
     }
   });
 

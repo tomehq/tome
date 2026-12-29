@@ -83,9 +83,9 @@ Page IDs are filenames without extensions, relative to `pages/`. Nested groups a
 | `enabled` | `boolean` | `false` | Enable chat in `tome dev` and generate `_tome/chat-index.json` at build time. |
 | `provider` | `"openai" \| "anthropic" \| "custom"` | `"anthropic"` | Chat supports Anthropic and OpenAI. The reserved `"custom"` value disables the button. |
 | `model` | `string` | `"claude-sonnet-5-6"` (Anthropic), `"gpt-6-luna"` (OpenAI) | Model identifier |
-| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Name of the server environment variable that `tome dev` reads for the provider key. |
+| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Name of the server environment variable that `tome dev` and the generated server read for the provider key. |
 
-Published sites show **Ask AI** only when `<basePath>/_tome/chat` reports that chat is available. Tome Cloud serves this route on public Cloud and Team sites and chooses the model. You don’t need a key. On your own server, use `createChatHandler` from `@tomehq/core/chat-handler` and keep your provider key private. Static sites still have keyword search. See [AI chat and search](/guides/ai-search).
+Published sites show **Ask AI** only when `<basePath>/_tome/chat` reports that chat is available. Tome Cloud serves this route on public Cloud and Team sites and chooses the model. You don’t need a key. For self-hosting, run `tome chat:setup <host>` and keep your provider key on the server. Static sites still have keyword search. See [AI chat and search](/guides/ai-search).
 
 ## McpConfig
 
