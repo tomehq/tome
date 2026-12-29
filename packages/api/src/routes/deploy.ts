@@ -1,5 +1,5 @@
 import { previewResult } from "../preview-builds.js";
-import { deletePrefix, drainRetired, measureLegacy, pruneLegacy, publishSnapshot, storageSql } from "../snapshots.js";
+import { deletePrefix, drainRetired, publishSnapshot, saveFile, startSnapshot, storageSql } from "../snapshots.js";
 import { Hono } from "hono";
 import type { Env, User } from "../types.js";
 import { isProjectSlug, previewBranchSlug, sitePrefix, siteUrl } from "../site-address.js";
@@ -57,10 +57,16 @@ deploy.post("/start", async (c) => {
   }>();
 
   if (!body.files || typeof body.files !== "object" || Array.isArray(body.files)
-    || !Object.keys(body.files).length || Object.entries(body.files).some(([path, value]) =>
-      !path || /[\\\x00-\x1f]/.test(path) || path.split("/").some(p => !p || p === "." || p === "..")
-      || new TextEncoder().encode(path).length > 850 || typeof value !== "string")) {
+    || !Object.keys(body.files).length || Object.values(body.files).some(value => typeof value !== "string")) {
     return c.json({ error: "Missing files manifest" }, 400);
+  }
+
+  const paths = Object.keys(body.files);
+  for (const path of paths) {
+    if (!path || /[\\\x00-\x1f]/.test(path) || path.split("/").some(p => !p || p === "." || p === "..")
+      || new TextEncoder().encode(path).length > 850) {
+      return c.json({ error: `Invalid file path "${path}". Update the Tome CLI and use relative paths with forward slashes.` }, 400);
+    }
   }
 
   if (!isProjectSlug(body.slug)) {
@@ -96,16 +102,9 @@ deploy.post("/start", async (c) => {
 
   // Check monthly deployment limit
   if (planLimits.deployments > 0) {
-    const monthStart = new Date();
-    monthStart.setDate(1);
-    monthStart.setHours(0, 0, 0, 0);
-
     const deployCount = await c.env.TOME_DB.prepare(
-      `SELECT COUNT(*) as count FROM deployments
-       WHERE user_id = ? AND created_at >= datetime(?)`
-    )
-      .bind(user.id, monthStart.toISOString())
-      .first<{ count: number }>();
+      "SELECT published AS count FROM deployment_usage WHERE user_id = ? AND month = date('now','start of month')"
+    ).bind(user.id).first<{ count: number }>();
 
     if ((deployCount?.count ?? 0) >= planLimits.deployments) {
       return c.json(
@@ -123,9 +122,8 @@ deploy.post("/start", async (c) => {
 
   // Check storage limit
   if (planLimits.storage > 0) {
-    await measureLegacy(c.env, user.id);
     const storageUsed = await c.env.TOME_DB.prepare(storageSql)
-      .bind(user.id, new Date().toISOString())
+      .bind(user.id, new Date().toISOString(), body.slug, branchSlug)
       .first<{ total: number }>();
 
     const limitBytes = planLimits.storage * 1024 * 1024;
@@ -146,8 +144,8 @@ deploy.post("/start", async (c) => {
   }
 
   const db = c.env.TOME_DB;
-  await db.prepare(`INSERT INTO projects (id, user_id, slug, name, legacy_bytes)
-    VALUES (?, ?, ?, ?, 0) ON CONFLICT(slug) DO NOTHING`)
+  await db.prepare(`INSERT INTO projects (id, user_id, slug, name)
+    VALUES (?, ?, ?, ?) ON CONFLICT(slug) DO NOTHING`)
     .bind(crypto.randomUUID(), user.id, body.slug, body.slug).run();
   const project = await db.prepare("SELECT id FROM projects WHERE slug = ? AND user_id = ?")
     .bind(body.slug, user.id).first<{ id: string }>();
@@ -171,35 +169,11 @@ deploy.post("/start", async (c) => {
       body.prNumber = first.pr_number;
     }
   }
-  const deploymentId = crypto.randomUUID();
-  const paths = Object.keys(body.files);
-  // Pin unchanged files during the same transaction that reads the active
-  // deployment. Only compare against server digests for this project and path.
-  const [created, files] = await db.batch<{ path: string; ready: number }>([
-    db.prepare(`INSERT INTO deployments (id, project_id, user_id, status, file_count,
-       branch_slug, branch, expires_at, pr_number, commit_sha, has_chat, snapshot)
-       SELECT ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, 1
-       WHERE ? < 0 OR (SELECT COUNT(*) FROM deployments
-         WHERE user_id = ? AND created_at >= datetime('now','start of month')) < ?`)
-      .bind(deploymentId, project.id, user.id, paths.length, branchSlug, branchSlug ? body.branch : null,
-        expiresAt, branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null,
-        Object.hasOwn(body.files, "_tome/chat-index.json") ? 1 : 0,
-        planLimits.deployments, user.id, planLimits.deployments),
-    db.prepare(`INSERT INTO deployment_files (deployment_id, path, object_key, digest, bytes, ready)
-      SELECT d.id, item.key, f.object_key, item.value, coalesce(f.bytes,0), coalesce(f.ready,0)
-      FROM deployments d JOIN projects p ON p.id = d.project_id CROSS JOIN json_each(?) item
-      LEFT JOIN deployment_files f ON d.branch_slug IS NULL AND f.deployment_id = p.active_deployment_id
-        AND f.path = item.key AND f.digest = item.value AND f.ready = 1
-      WHERE d.id = ? RETURNING path, ready`).bind(JSON.stringify(body.files), deploymentId),
-    db.prepare(`UPDATE deployments SET total_size = (
-      SELECT coalesce(sum(bytes),0) FROM deployment_files WHERE deployment_id = ?),
-      redirects = (SELECT old.redirects FROM deployments old JOIN deployment_files f ON f.deployment_id = old.id
-        JOIN deployment_files copy ON copy.object_key = f.object_key
-        WHERE copy.deployment_id = ? AND copy.path = '_redirects' LIMIT 1)
-      WHERE id = ?`).bind(deploymentId, deploymentId, deploymentId),
-  ]);
-  if (!created.meta.changes) return c.json({ error: "Monthly deployment limit reached" }, 403);
-  const needed = files.results.filter(file => !file.ready).map(file => file.path);
+  const snapshot = await startSnapshot(db, body, {
+    userId: user.id, projectId: project.id, monthlyLimit: planLimits.deployments, branchSlug, expiresAt,
+  });
+  if (!snapshot) return c.json({ error: "Monthly deployment or upload attempt limit reached" }, 403);
+  const { deploymentId, needed } = snapshot;
 
   return c.json({
     deploymentId,
@@ -226,8 +200,8 @@ deploy.post("/upload", async (c) => {
   if (!deployment || !isProjectSlug(deployment.slug)) {
     return c.json({ error: "Deployment not found" }, 404);
   }
-  if (deployment.display_status !== "uploading") {
-    return c.json({ error: "Invalid or finalized deployment" }, 400);
+  if (!["uploading", "live", "previous"].includes(deployment.display_status)) {
+    return c.json({ error: "Deployment no longer available" }, 400);
   }
 
   const body = await c.req.arrayBuffer();
@@ -239,52 +213,13 @@ deploy.post("/upload", async (c) => {
   if (filePath === "_redirects" && body.byteLength > 256 * 1024) {
     return c.json({ error: "Redirects exceed 256 KB" }, 413);
   }
-  const prefix = deployment.branch_slug ? sitePrefix(deployment.slug, deployment.id)
-    : `releases/${deployment.project_id}/${deployment.id}`;
-  const key = prefix + "/" + filePath;
-  const db = c.env.TOME_DB;
   const user = c.get("user");
   const limit = (PLAN_LIMITS[user.plan] ?? PLAN_LIMITS.community).storage * 1024 * 1024;
-  // Reserve the path and its bytes before writing. A second upload cannot
-  // overwrite it, even if the first request stalls until after finalize.
-  const [reservation] = await db.batch([
-    db.prepare(`UPDATE deployment_files SET object_key = ?3, bytes = ?4, digest = ?5
-      WHERE deployment_id = ?6 AND path = ?7 AND object_key IS NULL AND (length(digest) != 64 OR lower(digest) = ?5)
-      AND EXISTS (SELECT 1 FROM deployments WHERE id = ?6 AND status = 'uploading' AND datetime(created_at) > datetime('now','-1 hour'))
-      AND (${storageSql}) + ?4 <= ?8`)
-      .bind(user.id, new Date().toISOString(), key, body.byteLength, digest, deploymentId, filePath, limit),
-    db.prepare("UPDATE deployments SET total_size = total_size + ? WHERE id = ? AND changes() = 1")
-      .bind(body.byteLength, deploymentId),
-  ]);
-  if (!reservation.meta.changes) {
-    const pending = await db.prepare(`SELECT digest FROM deployment_files
-      WHERE deployment_id = ? AND path = ? AND object_key IS NULL`).bind(deploymentId, filePath).first<{ digest: string }>();
-    if (pending?.digest.length === 64 && pending.digest.toLowerCase() !== digest) {
-      return c.json({ error: "Content does not match deployment manifest" }, 400);
-    }
-    return pending ? c.json({ error: "Storage limit reached" }, 403)
-      : c.json({ error: "Unexpected or already uploaded file" }, 409);
-  }
-
-  try {
-    await c.env.TOME_BUCKET.put(key, body);
-  } catch (error) {
-    await db.prepare("UPDATE deployments SET status = 'failed' WHERE id = ? AND status = 'uploading'")
-      .bind(deploymentId).run();
-    throw error;
-  }
-  const [saved] = await db.batch([
-    db.prepare(`UPDATE deployment_files SET ready = 1 WHERE deployment_id = ? AND path = ?
-      AND EXISTS (SELECT 1 FROM deployments WHERE id = ? AND status = 'uploading')`)
-      .bind(deploymentId, filePath, deploymentId),
-    ...(filePath === "_redirects" ? [db.prepare(`UPDATE deployments SET redirects = ?
-      WHERE id = ? AND changes() = 1 AND status = 'uploading'`).bind(new TextDecoder().decode(body), deploymentId)] : []),
-  ]);
-  if (!saved.meta.changes) {
-    // The upload was removed or timed out while R2 was writing.
-    await c.env.TOME_BUCKET.delete(key);
-    return c.json({ error: "Deployment no longer uploading" }, 409);
-  }
+  const result = await saveFile(c.env, deployment, user.id, filePath, body, digest, limit);
+  if (result === "mismatch") return c.json({ error: "Content does not match deployment manifest" }, 400);
+  if (result === "unavailable") return c.json({ error: "File upload interrupted. Retry this file." }, 503);
+  if (result === "full") return c.json({ error: "Storage limit reached" }, 403);
+  if (result === "conflict") return c.json({ error: "Unexpected file or different content" }, 409);
   return c.json({ ok: true, path: filePath, size: body.byteLength });
 });
 
@@ -310,7 +245,9 @@ deploy.post("/finalize", async (c) => {
 
   const { slug, branch_slug, project_id } = deployment;
   const url = siteUrl(slug, branch_slug);
-  if (!await publishSnapshot(c.env, deployment, url)) {
+  const user = c.get("user");
+  const limits = PLAN_LIMITS[user.plan] ?? PLAN_LIMITS.community;
+  if (!await publishSnapshot(c.env, deployment, url, user.id, limits.deployments, limits.storage * 1024 * 1024)) {
     return c.json({ error: "Deployment incomplete, expired or already finalized" }, 400);
   }
   if (branch_slug && deployment.pr_number && deployment.commit_sha) {
@@ -322,7 +259,6 @@ deploy.post("/finalize", async (c) => {
   }
   try {
     await drainRetired(c.env);
-    if (!branch_slug) await pruneLegacy(c.env, project_id);
   } catch (error) {
     console.error("Could not clean up old deployment files", error);
   }

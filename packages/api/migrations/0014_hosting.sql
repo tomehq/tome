@@ -1,7 +1,45 @@
 -- Old deployments have no snapshot. Keep serving their existing prefixes.
 ALTER TABLE deployments ADD COLUMN snapshot INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE deployments ADD COLUMN redirects TEXT;
-ALTER TABLE projects ADD COLUMN legacy_bytes INTEGER;
+ALTER TABLE projects ADD COLUMN switched_at TEXT;
+ALTER TABLE deployments ADD COLUMN live_order INTEGER;
+
+-- A restore can happen in the same millisecond as a publish.
+CREATE TRIGGER record_live AFTER UPDATE OF status ON deployments
+WHEN NEW.status = 'live' AND NEW.branch_slug IS NULL AND NEW.snapshot = 1
+BEGIN
+  UPDATE deployments SET live_order = (
+    SELECT coalesce(max(live_order), 0) + 1 FROM deployments WHERE project_id = NEW.project_id
+  ) WHERE id = NEW.id;
+END;
+
+-- Keep quota usage even when a deployment is deleted. A restore doesn't
+-- change finalized_at and never consumes another deployment.
+CREATE TABLE deployment_usage (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  started INTEGER NOT NULL DEFAULT 0,
+  published INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, month)
+);
+INSERT INTO deployment_usage (user_id, month, started, published)
+  SELECT user_id, date('now','start of month'), count(*), count(finalized_at)
+  FROM deployments WHERE created_at >= datetime('now','start of month') GROUP BY user_id;
+
+CREATE TRIGGER count_start AFTER INSERT ON deployments
+BEGIN
+  INSERT INTO deployment_usage(user_id, month, started) VALUES (NEW.user_id, date('now','start of month'), 1)
+    ON CONFLICT(user_id, month) DO UPDATE SET started = started + 1;
+END;
+CREATE TRIGGER count_publish AFTER UPDATE OF finalized_at ON deployments
+WHEN OLD.finalized_at IS NULL AND NEW.finalized_at IS NOT NULL
+BEGIN
+  INSERT INTO deployment_usage(user_id, month, published) VALUES (NEW.user_id, date('now','start of month'), 1)
+    ON CONFLICT(user_id, month) DO UPDATE SET published = published + 1;
+END;
+
+-- Every upload adds up the account's live versions.
+CREATE INDEX live_deployments ON deployments(user_id) WHERE status = 'live';
 
 CREATE TABLE deployment_files (
   deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,

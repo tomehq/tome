@@ -16,6 +16,11 @@ interface Props {
   formatBytes(bytes: number): string;
 }
 
+const statusLabels: Record<string, string> = {
+  live: "Live", previous: "Previous", preview: "Preview", expired: "Expired",
+  uploading: "Uploading", failed: "Failed", archived: "Older", superseded: "Older",
+};
+
 function date(value: string) {
   const utc = value.includes("T") ? value : value.replace(" ", "T") + "Z";
   return new Date(utc).toLocaleString();
@@ -42,7 +47,7 @@ export function DeploymentHistory({ deployments, onChange, formatBytes }: Props)
     }
   }
 
-  const grid = { gridTemplateColumns: "1.5fr 1fr .6fr 1fr 2fr 165px", minWidth: 800 };
+  const grid = { gridTemplateColumns: "1.5fr 108px .6fr 1fr 2fr 165px", minWidth: 800 };
   return <>
     <p style={{ color: "var(--txM)", marginBottom: 12 }}>
       To delete the live deployment, restore or publish another version first.
@@ -55,8 +60,8 @@ export function DeploymentHistory({ deployments, onChange, formatBytes }: Props)
       {deployments.map(d => (
         <div key={d.id} className="table-row" style={grid}>
           <code>{d.id.slice(0, 12)}</code>
-          <span className={"status-" + d.status}>
-            {d.status === "preview" && d.url ? <a href={d.url}>PREVIEW</a> : d.status.toUpperCase()}
+          <span className={"deploy-status status-" + d.status}>
+            {d.status === "preview" && d.url ? <a href={d.url}>Preview</a> : statusLabels[d.status] ?? "Older"}
           </span>
           <span>{d.fileCount.toLocaleString()}</span>
           <span>{formatBytes(d.totalSize)}</span>

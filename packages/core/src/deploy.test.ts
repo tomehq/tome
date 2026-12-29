@@ -39,9 +39,9 @@ describe("collectBuildFiles", () => {
 
     expect(files.size).toBe(2);
     expect(files.has("index.html")).toBe(true);
-    expect(files.has(join("assets", "style.css"))).toBe(true);
+    expect(files.has("assets/style.css")).toBe(true);
     expect(files.get("index.html")!.toString()).toBe("<html></html>");
-    expect(files.get(join("assets", "style.css"))!.toString()).toBe("body {}");
+    expect(files.get("assets/style.css")!.toString()).toBe("body {}");
   });
 
   it("returns empty map for non-existent directory", async () => {
@@ -303,6 +303,27 @@ describe("deployToCloud", () => {
     ).rejects.toThrow("Deploy failed: Unauthorized");
   });
 
+  it("retries the same upload after a network error, 429 and 503", async () => {
+    writeFileSync(join(tmpDir, "page.html"), "hello");
+    mockFetchSequence(["page.html"]);
+    fetchSpy.mockResolvedValueOnce(Response.json({ deploymentId: "retry", needed: ["page.html"] }))
+      .mockRejectedValueOnce(new TypeError("connection reset"))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await deployToCloud({ apiUrl: "https://api.tome.center", token: "tok", slug: "retry" }, tmpDir);
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+    for (const call of fetchSpy.mock.calls.slice(2, 5)) expect(call).toEqual(fetchSpy.mock.calls[1]);
+  });
+
+  it("stops on a conflicting upload", async () => {
+    writeFileSync(join(tmpDir, "page.html"), "hello");
+    fetchSpy.mockResolvedValueOnce(Response.json({ deploymentId: "test", needed: ["page.html"] }))
+      .mockResolvedValueOnce(Response.json({ error: "conflict" }, { status: 409 }));
+    await expect(deployToCloud({ apiUrl: "https://api.tome.center", token: "tok", slug: "test" }, tmpDir))
+      .rejects.toThrow("Upload failed for page.html: conflict");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("throws on upload error", async () => {
     writeFileSync(join(tmpDir, "index.html"), "<html></html>");
 
@@ -328,5 +349,6 @@ describe("deployToCloud", () => {
         tmpDir,
       ),
     ).rejects.toThrow("Upload failed for index.html: Storage full");
+    expect(fetchSpy).toHaveBeenCalledTimes(5);
   });
 });

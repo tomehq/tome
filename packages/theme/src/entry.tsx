@@ -9,6 +9,7 @@ import {
 } from "./routing.js";
 import {
   loadPage,
+  PageLoadError,
   computeEditUrl,
   resolveInitialPageId,
   detectCurrentVersion,
@@ -305,7 +306,10 @@ const _initialPageId = resolveInitialPageId(
   basePath,
   _pathnameToPageId,
 );
-const _initialPagePromise = loadPage(_initialPageId, routes, loadPageModule);
+const _initialPagePromise = loadPage(_initialPageId, routes, loadPageModule).catch(error => {
+  console.error("[tome] Initial page load failed", error);
+  return null;
+});
 
 // ── APP ──────────────────────────────────────────────────
 function App() {
@@ -324,13 +328,21 @@ function App() {
 
     setLoading(true);
 
-    // Load the page BEFORE updating any state — on failure or cancellation, nothing changes
+    const { search = "", hash = "" } = opts;
+    const fullPath = pageIdToPath(id) + search + hash;
     let data: LoadedPage | null;
     try {
       data = await loadPage(id, routes, loadPageModule);
     } catch (err) {
       // If a newer navigation started while we were loading, bail silently
       if (navCounterRef.current !== navId) return;
+      // An open tab may still request code from the previous build. Only
+      // client navigation retries, so a failed initial load cannot loop.
+      if (err instanceof PageLoadError) {
+        if (opts.replace) window.location.reload();
+        else window.location.assign(fullPath);
+        return;
+      }
       console.error(`[tome] Navigation failed for page: ${id}`, err);
       data = null;
     }
@@ -339,8 +351,6 @@ function App() {
     if (navCounterRef.current !== navId) return;
 
     // Only update state and push history after successful page load
-    const { search = "", hash = "" } = opts;
-    const fullPath = pageIdToPath(id) + search + hash;
     if (opts.replace) {
       window.history.replaceState(null, "", fullPath);
     } else {

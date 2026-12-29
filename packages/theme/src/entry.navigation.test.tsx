@@ -12,14 +12,14 @@ vi.mock("virtual:tome/routes", () => ({
   navigation: [], versions: null, i18n: null,
 }));
 vi.mock("virtual:tome/page-loader", () => ({
-  default: async (id: string) => ({
+  default: vi.fn(async (id: string) => ({
     default: {
       frontmatter: { title: id }, headings: [],
       html: id === "guide"
         ? '<h2 id="install">Install</h2><h2 id="café">Café</h2><h2 id="bad%">Malformed</h2>'
         : '<h2 id="home">Home</h2><a href="/docs/guide?os=mac#install">Read guide</a>',
     },
-  }),
+  })),
 }));
 
 const scroll = vi.fn();
@@ -96,5 +96,32 @@ it("restores the page, query and heading on back and forward", async () => {
     });
     await waitFor(() => expect(scroll).toHaveBeenCalledWith(heading));
     expect(locationPath()).toBe(path);
+  }
+});
+
+it("loads the destination once when an open tab requests an old chunk", async () => {
+  const app = await visit("/docs/");
+  const link = await screen.findByText("Read guide");
+  const loader = await import("virtual:tome/page-loader");
+  const assign = vi.fn();
+  const path = "/docs/guide?os=mac#install";
+  vi.mocked(loader.default).mockRejectedValue(new Error("chunk missing"));
+  const browser = window;
+  try {
+    vi.stubGlobal("window", new Proxy(browser, {
+      get(target, key) {
+        return key === "location" ? { ...target.location, assign } : Reflect.get(target, key);
+      },
+    }));
+    fireEvent.click(link);
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(path));
+    app.unmount();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await visit(path);
+    await screen.findByText("Page not found");
+    expect(assign).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.mocked(loader.default).mockReset();
   }
 });

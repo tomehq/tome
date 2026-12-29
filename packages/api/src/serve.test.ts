@@ -124,12 +124,12 @@ describe("serveFromR2", () => {
     expect(await res.text()).toBe("<h1>Hi</h1>");
   });
 
-  it("serves root index.html for unknown paths with HTTP 404", async () => {
+  it("serves root index.html for unknown paths with HTTP 200 when there is no 404.html", async () => {
     const bucket = mockBucket({
       "sites/my-docs/index.html": { body: "<html>root</html>" },
     });
     const res = await serveFromR2("sites/my-docs", "/unknown/path", bucket);
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(200);
     expect(await res.text()).toBe("<html>root</html>");
   });
 

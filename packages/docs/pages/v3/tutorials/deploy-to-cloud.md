@@ -32,7 +32,11 @@ npx @tomehq/cli build
 npx @tomehq/cli deploy
 ```
 
-`tome build` writes the site to `out/`. `tome deploy` uploads the last build. The first deployment after the hosting upgrade uploads a full copy. Later production deployments upload only new or changed files. The current version stays online until all files are ready. A page missing from the new build returns HTTP 404 unless you redirect it.
+`tome build` writes the site to `out/`. `tome deploy` uploads the last build. The first deployment after the hosting upgrade uploads a full copy. Later production deployments upload only new or changed files. The current version stays online until all files are ready. The CLI retries an interrupted file upload up to three times.
+
+If your build includes `404.html`, Tome serves that file with HTTP 404 for unknown paths. Without it, Tome serves `index.html` with HTTP 200 so the browser can open pages without their own HTML file, such as API references and hidden pages.
+
+After your first successful deployment on the new hosting system, Tome also reads `_redirects`. Use one rule per line, such as `/old /guide 302`. The status defaults to 301. Tome supports 301, 302, 303, 307 and 308. It keeps the visitor’s query string unless the destination has one. Tome ignores comments, rewrites, wildcards, placeholders, forced redirects and conditions.
 
 After deployment, your site is live at:
 
@@ -187,7 +191,7 @@ Add `TOME_TOKEN` in **Repository settings → Pipelines → Variables**.
 
 Open **Deployments** in the dashboard. Choose **Restore** beside a previous production version and confirm. The site switches to that version, including its chat setting and search index. You can switch back the same way. Restoring uses no monthly deployments. Publish or restore another version before deleting the live one.
 
-Tome keeps the latest ten successful production snapshots, including the live version. You cannot restore versions from before the hosting upgrade. Shared files count once toward storage. New uploads and previews also use storage. An unfinished upload counts as failed after one hour.
+Tome keeps the ten production versions that were live most recently. Restoring a version moves it to the front of that list. You cannot restore versions from before the hosting upgrade. Your live site and active previews count toward your plan’s storage. The earlier versions don’t. An unfinished upload counts as failed after one hour. Only successful deployments, including previews, count toward the Community plan’s monthly limit of 10. You can start up to 100 deployments each month. Both limits reset at midnight UTC on the first day of the month.
 
 Browsers can cache public pages for one minute and shared caches for ten minutes. You may see a cached page during that time after a deploy or restore.
 

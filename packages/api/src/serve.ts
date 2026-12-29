@@ -99,9 +99,9 @@ function guessContentType(path: string): string {
 
 export const PRIVATE_CACHE_CONTROL = "private, no-store";
 
-export function candidates(path: string) {
+export function candidates(path: string, fallbacks = ["404.html", "index.html"]) {
   const clean = path.replace(/^\/+|\/+$/g, "") || "index.html";
-  return [...new Set([clean, clean + "/index.html", clean + ".html", "404.html", "index.html"])];
+  return [...new Set([clean, clean + "/index.html", clean + ".html", ...fallbacks])];
 }
 
 export interface Snapshot {
@@ -111,30 +111,24 @@ export interface Snapshot {
   redirects: string | null;
 }
 
-// Old releases have no D1 redirect data. Cache only immutable deployment
-// IDs and cap both the number and the size of entries in each isolate.
-const legacyRules = new Map<string, string>();
-async function legacyRedirects(bucket: R2Bucket, prefix: string, id?: string | null) {
-  if (id && legacyRules.has(id)) return legacyRules.get(id);
-  const object = await bucket.get(prefix + "/_redirects");
-  const rules = object ? await object.text() : "";
-  if (id && rules.length <= 128 * 1024) {
-    if (legacyRules.size >= 32) legacyRules.delete(legacyRules.keys().next().value!);
-    legacyRules.set(id, rules);
-  }
-  return rules;
+function normalizePath(path: string) {
+  return path.replace(/\/+$/, "") || "/";
 }
 
 // Tome also emits a meta-refresh sibling for each rule. Block that sibling
 // too when a rule is unsafe, or the browser could still follow it.
-function redirect(rules: string, path: string, origin: string, headers: Headers) {
-  const destinations = new Map<string, string>();
+function redirect(rules: string, path: string, origin: string, search: string, headers: Headers) {
+  const destinations = new Map<string, { target: string; status: number }>();
   for (const line of rules.split("\n")) {
-    const [from, to, status] = line.trim().split(/\s+/);
-    if (!from.startsWith("/")) continue;
-    const target = status === "301" ? to : "";
-    destinations.set(from, target);
-    destinations.set(from === "/" ? "/index.html" : from + ".html", target);
+    const [from, target, status = "301", condition] = line.trim().split(/\s+/);
+    if (!from.startsWith("/") || !target || condition || !/^(301|302|303|307|308)$/.test(status)) continue;
+    if (from.includes("*") || target.includes("*") || /\/:\w/.test(from) || /[\/=]:\w/.test(target)) continue;
+    const source = normalizePath(from);
+    if (target.startsWith("/") && !target.startsWith("//") && normalizePath(target) === source) continue;
+    for (const path of [source, source === "/" ? "/index.html" : source + ".html"]) {
+      // The first matching rule wins, as on other hosts.
+      if (!destinations.has(path)) destinations.set(path, { target, status: Number(status) });
+    }
   }
   const seen = new Set<string>();
   let current = path;
@@ -142,19 +136,20 @@ function redirect(rules: string, path: string, origin: string, headers: Headers)
   while (destinations.has(current)) {
     if (seen.has(current)) return blocked();
     seen.add(current);
-    const to = destinations.get(current)!;
+    const to = destinations.get(current)!.target;
     if (!/^(?:\/(?!\/)|https?:\/\/)/i.test(to) || /[\\\x00-\x1f]/.test(to)) return blocked();
     let url: URL;
     try { url = new URL(to, origin); } catch { return blocked(); }
     if (url.pathname.startsWith("//")) return blocked();
     if (url.origin !== origin) break;
-    current = url.pathname.replace(/\/+$/, '') || '/';
+    current = normalizePath(url.pathname);
   }
   if (!seen.size) return null;
-  const target = destinations.get(path)!;
+  const { target, status } = destinations.get(path)!;
   const url = new URL(target, origin);
+  if (!url.search) url.search = search;
   headers.set("Location", target.startsWith("/") ? url.pathname + url.search + url.hash : url.href);
-  return new Response(null, { status: 301, headers });
+  return new Response(null, { status, headers });
 }
 
 export async function serveFromR2(
@@ -164,23 +159,25 @@ export async function serveFromR2(
   isPrivate = false,
   deployment?: Snapshot,
   origin = "https://localhost",
+  search = "",
 ): Promise<Response> {
   const headers = new Headers();
   if (isPrivate) headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
   if (path.includes("..")) return new Response("Bad request", { status: 400, headers });
   const files = deployment?.snapshot ? JSON.parse(deployment.files) : null;
-  const rules = files ? deployment?.redirects : await legacyRedirects(bucket, prefix, deployment?.deployment_id);
+  const rules = files && deployment?.redirects;
   if (!isPrivate) headers.set("Cache-Control", "public, max-age=60, s-maxage=600");
   if (rules) {
-    const result = redirect(rules, "/" + path.replace(/^\/+|\/+$/g, ""), origin, headers);
+    const result = redirect(rules, "/" + path.replace(/^\/+|\/+$/g, ""), origin, search, headers);
     if (result) return result;
   }
-  const paths = candidates(path);
+  // Sites on the old layout keep opening unknown paths in the app.
+  const paths = files ? candidates(path) : candidates(path, ["index.html", "404.html"]);
   for (const file of paths) {
     if (files && !Object.hasOwn(files, file)) continue;
     const object = await bucket.get(files ? files[file] : prefix + "/" + file);
     if (!object) continue;
-    const fallback = file !== paths[0] && (file === "404.html" || file === "index.html");
+    const fallback = file !== paths[0] && file === "404.html";
     const metadata = object.httpMetadata?.contentType;
     headers.set("Content-Type", metadata && metadata !== "application/octet-stream" ? metadata : guessContentType(file));
     headers.set("ETag", object.etag);

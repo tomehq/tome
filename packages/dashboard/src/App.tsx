@@ -296,9 +296,14 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 }
 .action-link-white:hover{transform:scale(1.04);letter-spacing:0.2px}
 
-.status-live{color:var(--green)}
-.status-uploading{color:var(--yellow)}
-.status-failed{color:var(--red)}
+.deploy-status{
+  font:600 11px Inter,sans-serif;text-transform:uppercase;letter-spacing:.5px;
+  padding:3px 10px;border-radius:4px;justify-self:start;
+  background:var(--coralD);color:var(--txM)
+}
+.deploy-status.status-live{background:rgba(21,128,61,.1);color:var(--green)}
+.deploy-status.status-failed{background:rgba(185,28,28,.1);color:var(--red)}
+.deploy-status a{color:inherit}
 
 .card{
   background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:24px;
@@ -1081,13 +1086,7 @@ function ProjectsPage({ token }: { token: string }) {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                   <span style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 22, color: "var(--tx)" }}>{p.slug}</span>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{
-                      fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
-                      textTransform: "uppercase", letterSpacing: "0.5px",
-                      padding: "3px 10px", borderRadius: 4,
-                      background: p.deployStatus === "live" ? "rgba(21,128,61,0.1)" : p.deployStatus === "failed" ? "rgba(185,28,28,0.1)" : "var(--coralD)",
-                      color: p.deployStatus === "live" ? "var(--green)" : p.deployStatus === "failed" ? "var(--red)" : "var(--txM)",
-                    }}>
+                    <span className={"deploy-status status-" + p.deployStatus}>
                       {p.deployStatus ?? "No deploys"}
                     </span>
                     <button

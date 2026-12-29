@@ -43,7 +43,7 @@ function mockDb(overrides: {
     prepare: vi.fn().mockImplementation((sql: string) => ({
       bind: vi.fn().mockReturnValue({
         first: vi.fn().mockImplementation(() => {
-          if (sql.includes("COUNT(*)") && sql.includes("deployments")) {
+          if (sql.includes("published AS count FROM deployment_usage")) {
             return Promise.resolve({ count: deployCount });
           }
           if (sql.includes("SUM") && sql.includes("total_size")) {

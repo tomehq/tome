@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { readdir, readFile, stat } from "fs/promises";
 import { homedir } from "os";
-import { join, relative } from "path";
+import { join, relative, sep } from "path";
 
 // ── TYPES ───────────────────────────────────────────────
 
@@ -82,7 +82,7 @@ async function walkDir(dir: string, base: string): Promise<Map<string, Buffer>> 
         files.set(k, v);
       }
     } else if (st.isFile()) {
-      const relPath = relative(base, fullPath);
+      const relPath = relative(base, fullPath).split(sep).join("/");
       const content = await readFile(fullPath);
       files.set(relPath, content);
     }
@@ -117,6 +117,43 @@ export function computeFileHashes(files: Map<string, Buffer>): Map<string, strin
   }
 
   return hashes;
+}
+
+export async function uploadFiles(config: DeployConfig, deploymentId: string,
+  files: Map<string, Buffer>, manifest: Record<string, string>, needed: string[]) {
+  if (!needed.length) return;
+  console.log(`  Uploading ${needed.length} files...`);
+  for (const filePath of needed) {
+    const content = files.get(filePath);
+    if (!content) throw new Error(`Missing upload file: ${filePath}`);
+    for (let attempt = 0; ; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 200 * 2 ** (attempt - 1)));
+      let response: Response;
+      try {
+        response = await fetch(`${config.apiUrl}/api/deploy/upload`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.token}`,
+            "X-Deployment-Id": deploymentId,
+            "X-File-Path": filePath,
+            "X-File-Hash": manifest[filePath],
+            "Content-Type": "application/octet-stream",
+          },
+          body: content,
+        });
+      } catch (error) {
+        if (attempt < 3) continue;
+        throw new Error(`Upload failed for ${filePath}: ${error}`, { cause: error });
+      }
+      if (response.ok) break;
+      if (attempt < 3 && (response.status === 429 || response.status >= 500)) {
+        await response.body?.cancel();
+        continue;
+      }
+      const err = await response.json().catch(() => ({ error: response.statusText }));
+      throw new Error(`Upload failed for ${filePath}: ${(err as { error: string }).error}`);
+    }
+  }
 }
 
 // ── DEPLOY ──────────────────────────────────────────────
@@ -177,31 +214,7 @@ export async function deployToCloud(config: DeployConfig, outDir: string): Promi
     console.log(`  Skipping ${skipped} unchanged files`);
   }
 
-  // Step 2: Upload each needed file
-  if (needed.length > 0) {
-    console.log(`  Uploading ${needed.length} files...`);
-    for (const filePath of needed) {
-      const content = files.get(filePath);
-      if (!content) continue;
-
-      const uploadRes = await fetch(`${config.apiUrl}/api/deploy/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${config.token}`,
-          "X-Deployment-Id": deploymentId,
-          "X-File-Path": filePath,
-          "X-File-Hash": manifest[filePath],
-          "Content-Type": "application/octet-stream",
-        },
-        body: content,
-      });
-
-      if (!uploadRes.ok) {
-        const err = await uploadRes.json().catch(() => ({ error: uploadRes.statusText }));
-        throw new Error(`Upload failed for ${filePath}: ${(err as { error: string }).error}`);
-      }
-    }
-  }
+  await uploadFiles(config, deploymentId, files, manifest, needed);
 
   // Step 3: Finalize deployment
   console.log("  Finalizing...");

@@ -103,7 +103,7 @@ app.use("*", async (c, next) => {
           }
         }
 
-        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare);
+        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare, new URL(c.req.url).search);
       }
     }
 
@@ -125,7 +125,7 @@ app.use("*", async (c, next) => {
     }
   }
 
-  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare);
+  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare, new URL(c.req.url).search);
 });
 
 // ── Analytics CORS (permissive — public endpoint, any site can send events) ──
