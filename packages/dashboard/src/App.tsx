@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import EditorPage from "./EditorPage";
+import ChatPage from "./ChatPage";
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -80,6 +81,7 @@ const MOCK_DEPLOYMENTS: Deployment[] = [
 ];
 const MOCK_DATA: Record<string, unknown> = {
   "/api/auth/me": MOCK_USER,
+  "/api/chat/projects/": { enabled: true, used: 123, limit: 500, resetsAt: "2027-01-01T00:00:00Z", questions: [], next: null },
   "/api/deploy/projects": MOCK_PROJECTS,
   "/api/analytics": { totalPageViews: 12453, uniqueVisitors: 3891, avgTimeOnPage: 42, topPages: [{ url: "/quickstart", views: 2341 }, { url: "/guides/search", views: 1102 }, { url: "/reference/config", views: 890 }] },
 };
@@ -106,6 +108,7 @@ async function api<T>(
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error((err as { error: string }).error);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -187,8 +190,8 @@ const THEMES = {
 
 const PLANS: Record<string, { name: string; price: string; features: string[] }> = {
   community: { name: "Community", price: "Free", features: ["10 deploys/mo", "Pagefind search", "Community support"] },
-  cloud: { name: "Cloud", price: "$19.99/mo", features: ["Unlimited deploys", "1 custom domain", "Analytics", "Priority support"] },
-  team: { name: "Team", price: "$49.99/mo", features: ["Unlimited everything", "SSO", "AI chat", "Team collaboration"] },
+  cloud: { name: "Cloud", price: "$19.99/mo", features: ["Unlimited deploys", "AI chat (500 answers/month)", "1 custom domain", "Analytics", "Priority support"] },
+  team: { name: "Team", price: "$49.99/mo", features: ["Everything in Cloud", "AI chat (2,000 answers/month)", "SSO", "Team collaboration"] },
 };
 
 // ── CSS ────────────────────────────────────────────────────
@@ -210,6 +213,14 @@ const CSS = `
 
 /* Focus visible for keyboard navigation */
 a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offset:2px;border-radius:4px}
+.dash-sidebar a, .dash-sidebar button { min-height: 44px; }
+.chat-page :is(a,button) { min-width: 44px; min-height: 44px; touch-action: manipulation; scroll-margin-block: 84px; }
+.chat-page a { display: inline-flex; align-items: center; color: var(--coral); text-underline-offset: 3px; }
+.chat-page a.btn-primary { color: white; }
+.chat-page button:disabled { cursor: wait; }
+.chat-filter { padding: 0 16px; background: none; border: none; border-bottom: 2px solid transparent; font: inherit; color: var(--tx2); cursor: pointer; }
+.chat-filter[aria-pressed=true] { border-color: var(--coral); color: var(--coral); font-weight: 600; }
+@media (hover: hover) and (pointer: fine) { .chat-filter:hover { color: var(--coral); } }
 
 /* Reduced motion */
 @media(prefers-reduced-motion:reduce){
@@ -500,9 +511,9 @@ const BASE = "/dashboard";
 
 function matchRoute(path: string): { page: string; params: Record<string, string> } {
   const route = path.replace(BASE, "") || "/";
-  const editorMatch = route.match(/^\/project\/([^/]+)\/editor$/);
-  if (editorMatch) {
-    return { page: "editor", params: { slug: editorMatch[1] } };
+  const projectPage = route.match(/^\/project\/([^/]+)\/(editor|chat)$/);
+  if (projectPage) {
+    return { page: projectPage[2], params: { slug: projectPage[1] } };
   }
   if (route.startsWith("/project/")) {
     return { page: "project", params: { slug: route.slice(9) } };
@@ -830,13 +841,13 @@ function Shell({
 
         {/* Main nav */}
         <nav style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 24 }}>
-          <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={sidebarLinkStyle(page === "projects" || page === "project")}>
+          <a aria-label="Projects" href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={sidebarLinkStyle(page === "projects" || page === "project" || page === "chat")}>
             <ProjectsIcon /> <span>Projects</span>
           </a>
-          <a href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} style={sidebarLinkStyle(page === "billing")}>
+          <a aria-label="Billing" href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} style={sidebarLinkStyle(page === "billing")}>
             <BillingIcon /> <span>Billing</span>
           </a>
-          <a href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={sidebarLinkStyle(page === "settings")}>
+          <a aria-label="Settings" href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={sidebarLinkStyle(page === "settings")}>
             <SettingsIcon /> <span>Settings</span>
           </a>
         </nav>
@@ -864,7 +875,7 @@ function Shell({
               <img src={user.avatarUrl} alt="" style={{ width: 28, height: 28, borderRadius: "50%", border: "1px solid var(--bd)" }} />
             ) : (
               <div style={{
-                width: 28, height: 28, borderRadius: "50%", background: "var(--coral)",
+                width: 28, height: 28, borderRadius: "50%", background: "var(--coralBtn)",
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, color: "#fff",
               }}>
@@ -1386,16 +1397,20 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       </div>
 
       {/* Project Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 32 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, overflowWrap: "anywhere", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 32 }}>
         <div>
           <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 42, color: "var(--tx)", marginBottom: 8, letterSpacing: "-0.02em" }}>
             {slug}
           </h1>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <button className="btn-ghost" style={{ minHeight: 44, padding: "10px 20px", fontSize: 13 }}
+            onClick={() => navigate(`/project/${slug}/chat`)}>
+            AI chat
+          </button>
           <button
             className="btn-ghost"
-            style={{ whiteSpace: "nowrap", padding: "10px 20px", fontSize: 13, display: "flex", alignItems: "center", gap: 8, borderRadius: 6 }}
+            style={{ minHeight: 44, whiteSpace: "nowrap", padding: "10px 20px", fontSize: 13, display: "flex", alignItems: "center", gap: 8, borderRadius: 6 }}
             onClick={() => navigate(`/project/${slug}/editor`)}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
@@ -1407,7 +1422,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn-primary"
-                style={{ whiteSpace: "nowrap", textDecoration: "none", padding: "10px 20px", fontSize: 13, display: "flex", alignItems: "center", gap: 8, borderRadius: 6 }}
+                style={{ minHeight: 44, whiteSpace: "nowrap", textDecoration: "none", padding: "10px 20px", fontSize: 13, display: "flex", alignItems: "center", gap: 8, borderRadius: 6 }}
               >
                 Visit Site <ExternalLinkIcon />
               </a>
@@ -2413,6 +2428,9 @@ export function App() {
 
   let content: React.ReactNode;
   switch (page) {
+    case "chat":
+      content = <ChatPage key={params.slug} slug={params.slug} token={token} api={api} />;
+      break;
     case "editor":
       content = <EditorPage slug={params.slug} token={token} user={user} />;
       break;

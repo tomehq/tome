@@ -44,6 +44,10 @@ export async function streamChat(
       body: requestBody(scope, question, previous),
     });
     if (response.status === 404) scope.onUnavailable?.();
+    if (response.status === 429) {
+      update({ ...turn, state: "error", error: "Too many questions. Please try again later." });
+      return;
+    }
     if (!response.ok || !response.body) throw new Error("Chat unavailable");
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

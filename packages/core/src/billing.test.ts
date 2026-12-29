@@ -27,6 +27,12 @@ describe("PLANS", () => {
     expect(PLANS.team.price).toBe(4999);
   });
 
+  it("lists the monthly AI chat allowance only on paid plans", () => {
+    expect(PLANS.community.features.join(" ")).not.toContain("AI chat");
+    expect(PLANS.cloud.features).toContain("AI chat (500 answers/month)");
+    expect(PLANS.team.features).toContain("AI chat (2,000 answers/month)");
+  });
+
   it("all plans have features array", () => {
     for (const plan of Object.values(PLANS)) {
       expect(Array.isArray(plan.features)).toBe(true);

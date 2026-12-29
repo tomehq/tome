@@ -48,7 +48,7 @@ The entry point (`.tome/entry.tsx`) bootstraps the shell by importing `@tomehq/t
 
 ## Chat requests
 
-With `ai.enabled` on, `tome dev` serves chat locally and `tome build` writes public documentation sections to `_tome/chat-index.json`. Published sites need a server running `createChatHandler` from `@tomehq/core/chat-handler` to use that index. Static hosting alone supports keyword search.
+With `ai.enabled` on, `tome dev` serves chat locally and `tome build` writes public documentation sections to `_tome/chat-index.json`. Tome Cloud serves chat for public sites on Cloud and Team. On your own server, use `createChatHandler` from `@tomehq/core/chat-handler` to read the index. Static hosting alone supports keyword search.
 
 The server searches the index and sends the provider the question, the previous exchange when available, and matching sections. It streams the answer back to the browser with links from the index. The key stays on the server. See [AI chat and search](/guides/ai-search).
 

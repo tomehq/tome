@@ -37,6 +37,12 @@ After deployment, your site is live at:
 https://your-project.tome.center
 ```
 
+### Offer AI chat on a public site
+
+Add `ai: { enabled: true }` to `tome.config.js` and deploy again. Tome Cloud supplies the model and key. Cloud includes 500 answers a month across your account and Team includes 2,000. Previews and sites with passwords or SSO don’t offer chat.
+
+Open the project in your dashboard and choose **AI chat** to check usage and see [which questions your docs leave unanswered](/guides/ai-search).
+
 ## 3. Add a custom domain
 
 Register a custom domain for your docs:
