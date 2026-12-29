@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface CodeSample {
   language: string;
@@ -13,6 +13,8 @@ export interface CodeSamplesProps {
 export function CodeSamples({ samples }: CodeSamplesProps) {
   const [active, setActive] = useState(0);
 
+  const [notice, setNotice] = useState("");
+  useEffect(() => setNotice(""), [active, samples[active]?.code]);
   if (samples.length === 0) return null;
 
   return (
@@ -35,19 +37,19 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
       >
         {samples.map((s, i) => (
           <button
+            type="button"
+            aria-pressed={i === active}
             key={s.language}
             onClick={() => setActive(i)}
             style={{
+              minHeight: 44,
               padding: "8px 16px",
               fontSize: 13,
               fontWeight: 500,
               background: i === active ? "var(--cdBg)" : "transparent",
               color: i === active ? "var(--tx)" : "var(--tx2)",
               border: "none",
-              borderBottom:
-                i === active
-                  ? "2px solid var(--ac)"
-                  : "2px solid transparent",
+              borderBottom: i === active ? "2px solid var(--ac)" : "2px solid transparent",
               cursor: "pointer",
               fontFamily: "var(--font-body)",
               whiteSpace: "nowrap",
@@ -58,6 +60,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
         ))}
       </div>
       <pre
+        tabIndex={0}
         style={{
           margin: 0,
           padding: 16,
@@ -74,6 +77,28 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
           {samples[active]?.code}
         </code>
       </pre>
+      <button
+        type="button"
+        style={{
+          minHeight: 44,
+          background: "var(--sf)",
+          color: "var(--tx)",
+          border: 0,
+          padding: "8px 16px",
+          cursor: "pointer",
+        }}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(samples[active].code);
+            setNotice("Copied");
+          } catch {
+            setNotice("Select the code and copy it manually.");
+          }
+        }}
+      >
+        Copy {samples[active]?.label}
+      </button>
+      <span role="status">{notice}</span>
     </div>
   );
 }

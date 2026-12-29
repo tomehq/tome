@@ -365,6 +365,13 @@ export function buildNavigation(
       pages: resolvePages(group.pages as Array<string | { group: string; pages: Array<unknown> }>),
     }));
 
+    const reference = routes.find(r => r.filePath === "__api-reference__");
+    if (reference && !flattenNavItems(groups).some(item => item.id === reference.id)) {
+      groups.push({ section: "API", pages: [{
+        id: reference.id, title: reference.frontmatter.title, urlPath: reference.urlPath,
+      }] });
+    }
+
     // Append remote/content-source pages not listed in explicit navigation.
     // These come from githubSource, notionSource, etc. and won't be in the
     // user's config.navigation — group them under "External" by default.

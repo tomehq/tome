@@ -406,12 +406,12 @@ interface ShellProps {
   asyncApiManifest?: any;
   apiBaseUrl?: string;
   apiPlayground?: boolean;
-  apiAuth?: { type: "bearer" | "apiKey"; header?: string };
+  apiAuth?: { type?: "bearer" | "apiKey" | "oauth2"; header?: string };
   ApiReferenceComponent?: React.ComponentType<{
     manifest: any;
     baseUrl?: string;
     showPlayground?: boolean;
-    playgroundAuth?: { type: "bearer" | "apiKey"; header?: string };
+    playgroundAuth?: { type?: "bearer" | "apiKey" | "oauth2"; header?: string };
   }>;
   AsyncApiReferenceComponent?: React.ComponentType<{ manifest: any }>;
   onNavigate: (id: string, options?: NavigationOptions) => void;

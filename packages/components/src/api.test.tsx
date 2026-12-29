@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import {
   MethodBadge,
   EndpointCard,
@@ -121,6 +121,12 @@ describe("RequestBodyBlock", () => {
   it("does not show required badge when required is false", () => {
     render(<RequestBodyBlock requestBody={{ ...body, required: false }} />);
     expect(screen.queryByText("required")).not.toBeInTheDocument();
+  });
+
+  it("shows a false schema in request and response blocks", () => {
+    render(<RequestBodyBlock requestBody={{ ...body, schema: false }} />);
+    render(<ResponseBlock responses={[{ statusCode: "200", description: "OK", schema: false }]} />);
+    expect(screen.getAllByText("false")).toHaveLength(2);
   });
 
   it("renders description text and schema JSON", () => {
@@ -334,6 +340,29 @@ describe("ApiReference", () => {
     ],
   };
 
+  it("uses api.baseUrl ahead of operation and spec servers", () => {
+    const endpoint = { ...sampleEndpoint, servers: [{ url: "/first" }, { url: "/second" }] };
+    render(
+      <ApiReference
+        manifest={{ ...manifest, endpoints: [endpoint] }}
+        baseUrl="http://127.0.0.1/override"
+        showPlayground
+      />
+    );
+    fireEvent.click(within(screen.getByTestId("tag-section")).getByRole("button"));
+    expect(screen.getByTestId("code-samples")).toHaveTextContent("http://127.0.0.1/override/users/1");
+    expect(screen.queryByLabelText("Server")).toBeNull();
+  });
+
+  it("toggles the labelled endpoint menu", () => {
+    render(<ApiReference manifest={manifest} />);
+    const toggle = within(screen.getByTestId("api-toc")).getByText("Endpoints");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("renders the API title, version, and description", () => {
     render(<ApiReference manifest={manifest} />);
     expect(screen.getByText("Pet Store API")).toBeInTheDocument();
@@ -445,6 +474,18 @@ describe("ApiReference TOC anchor navigation", () => {
   beforeAll(() => {
     // jsdom does not implement scrollIntoView; stub it to avoid unhandled errors
     Element.prototype.scrollIntoView = () => {};
+  });
+
+  it("closes the endpoint menu and focuses the selected endpoint", async () => {
+    render(<ApiReference manifest={manifest} />);
+    const menu = within(screen.getByTestId("api-toc"));
+    const toggle = menu.getByText("Endpoints");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(menu.getByRole("link", { name: /users\/\{id\}/ }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const endpoint = within(screen.getByTestId("tag-section")).getByRole("button");
+    await waitFor(() => expect(endpoint).toHaveFocus());
   });
 
   it("TOC links use onClick handler (not bare href navigation)", () => {

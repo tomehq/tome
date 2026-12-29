@@ -49,40 +49,15 @@ Parameters are rendered in a table with type information:
 | `limit` | integer | query | no | Max results (default: 20) |
 | `offset` | integer | query | no | Pagination offset |
 
-## Schema display
+## Try an endpoint
 
-Request and response schemas are rendered recursively. Nested objects show their properties with types:
+Open an endpoint to see its schemas and code samples. Select **Try it out**. Check the server and edit the example before sending. These requests can change real data.
 
-```
-UserResponse {
-  id: string          — Unique identifier
-  name: string        — Display name
-  email: string       — Email address
-  created_at: string  — ISO 8601 timestamp
-  settings: {
-    theme: string     — "light" or "dark"
-    locale: string    — Language code
-  }
-}
-```
+1. Choose the server and enter any credentials. The spec supplies server variable defaults. Set `api.baseUrl` to direct all requests and samples to one server. A base URL ending in `/v2` keeps that prefix.
+2. Fill in required parameters. For a query array, enter a JSON array such as `["red","blue"]` or separate values with commas. For an object, enter JSON such as `{"status":"open"}`.
+3. Choose a content type if the endpoint offers several. Edit JSON or plain text, fill in form fields, or select a file for a multipart binary field. Tome uses the example from the spec or builds a starting value from the schema. Supply an explicit example for complex constraints. The playground cannot send XML or raw binary bodies.
+4. Select **Send Request**. **Cancel** stops the browser from waiting. It cannot undo a change on the server.
 
-Arrays, enums, and `oneOf`/`anyOf` unions are all supported.
+The response includes the status, elapsed time and headers the browser exposes. Tome formats JSON and shows the first 256 KiB of text. You can preview common raster images or download files up to 8 MiB. Use cURL for larger responses.
 
-## Interactive playground
-
-When `playground` is true in your config, each endpoint gets a "Try it" section where users can:
-
-- Fill in path and query parameters
-- Edit the request body as JSON
-- Set authentication headers
-- Send the request and view the response
-
-```javascript
-api: {
-  spec: "./openapi.yaml",
-  playground: true,
-  baseUrl: "https://api.example.com",  // Override base URL
-},
-```
-
-The playground uses `fetch` directly from the browser. CORS must be enabled on your API for cross-origin requests.
+The playground sends no cookies and does not follow redirects. For cross-origin requests, the API must allow the docs site's origin, method and headers through CORS. A browser error can mean the response was blocked after the server processed the request. Check for changes before retrying. To run a request outside the browser, select **cURL**, copy the command and replace the credential and file placeholders.

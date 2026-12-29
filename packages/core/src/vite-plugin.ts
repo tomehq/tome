@@ -364,8 +364,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     // Run routesResolved hook for Tome plugins
     routes = runPluginHook(tomePlugins, 'routesResolved', routes);
 
-    // In production, filter out draft pages from routes used for navigation and outputs
-    navigation = buildNavigation(siteRoutes(), config);
     pageCache.clear();
     passages.clear();
     devIndex = undefined;
@@ -382,7 +380,14 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     if (config.api?.spec) {
       const specPath = resolve(root, config.api.spec);
       try {
-        apiManifest = await parseOpenApiSpec(specPath);
+        apiManifest = await parseOpenApiSpec(specPath, config.api);
+        // The reference generates samples from the current inputs in the browser.
+        for (const endpoint of apiManifest.endpoints) {
+          delete endpoint.codeSamples;
+          // A single media type is already stored on the request body.
+          const body = endpoint.requestBody;
+          if (body?.content?.length === 1) delete body.content;
+        }
       } catch (err) {
         console.warn(`[tome] Failed to parse OpenAPI spec: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -413,25 +418,41 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       }
     }
 
+    buildSiteNavigation();
+  }
+
+  function buildSiteNavigation() {
     // Add synthetic API reference route (OpenAPI and/or AsyncAPI)
     if (apiManifest || asyncApiManifest) {
-      routes.push({
-        id: "api-reference",
-        filePath: "__api-reference__",
-        absolutePath: "__api-reference__",
-        urlPath: config.api?.path || "/api",
-        frontmatter: { title: "API Reference", hidden: false },
-        isMdx: false,
-      } as PageRoute);
+      const path = config.api?.path ?? "/api";
+      const pages = siteRoutes();
+      const existing = pages.find(r => r.id === "api-reference") ?? pages.find(r => r.urlPath === path);
+      if (existing) {
+        const reason = existing.id === "api-reference"
+          ? `Rename ${existing.filePath}. The API reference uses the page ID "api-reference".`
+          : `${existing.filePath} already uses ${path}. Set api.path to an unused route.`;
+        console.warn(`[tome] Skipping the API reference. ${reason}`);
+        apiManifest = null;
+        asyncApiManifest = null;
+      } else {
+        routes.push({
+          id: "api-reference",
+          filePath: "__api-reference__",
+          absolutePath: "__api-reference__",
+          urlPath: path,
+          frontmatter: { title: "API Reference", hidden: false },
+          isMdx: false,
+        });
+      }
     }
+    navigation = buildNavigation(siteRoutes(), config);
   }
 
   async function getPage(id: string): Promise<ProcessedPage | null> {
-    if (id === "api-reference") return null; // synthetic route — no file on disk
     if (pageCache.has(id)) return pageCache.get(id)!;
 
     const route = routes.find((r) => r.id === id);
-    if (!route) return null;
+    if (!route || route.filePath === "__api-reference__") return null;
 
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
@@ -689,7 +710,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
             ? { defaultLocale: config.i18n.defaultLocale, locales: config.i18n.locales, localeNames: config.i18n.localeNames, fallback: config.i18n.fallback }
             : undefined;
           routes = await discoverPages(pagesDir, config.versioning ?? undefined, i18nCfg);
-          navigation = buildNavigation(routes, config);
+          buildSiteNavigation();
           devIndex = undefined;
 
           // Trigger HMR
@@ -709,19 +730,18 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         }
       });
 
-      srv.watcher.on("add", async (file) => {
-        if (file.startsWith(pagesDir) && /\.(md|mdx)$/.test(file)) {
-          await loadAll();
-          srv.ws.send({ type: "full-reload" });
+      async function pagesChanged(file: string) {
+        if (!file.startsWith(pagesDir) || !/\.(md|mdx)$/.test(file)) return;
+        await loadAll();
+        // Adding or removing a page can also replace the generated reference.
+        for (const id of [RESOLVED_ROUTES, RESOLVED_PAGE_LOADER, RESOLVED_API, RESOLVED_PAGE_PREFIX + "api-reference"]) {
+          const mod = srv.moduleGraph.getModuleById(id);
+          if (mod) srv.moduleGraph.invalidateModule(mod);
         }
-      });
-
-      srv.watcher.on("unlink", async (file) => {
-        if (file.startsWith(pagesDir) && /\.(md|mdx)$/.test(file)) {
-          await loadAll();
-          srv.ws.send({ type: "full-reload" });
-        }
-      });
+        srv.ws.send({ type: "full-reload" });
+      }
+      srv.watcher.on("add", pagesChanged);
+      srv.watcher.on("unlink", pagesChanged);
     },
 
     resolveId(id) {
@@ -1048,7 +1068,6 @@ export default { ${exportNames.join(", ")} };
 
       const sharedHead = pageHead();
       for (const route of visibleRoutes) {
-        if (route.filePath === "__api-reference__") continue;
         // Skip root index — Vite already generates it
         if (route.urlPath === "/" || route.urlPath === "") continue;
 
@@ -1178,7 +1197,7 @@ export default { ${exportNames.join(", ")} };
         "### Capabilities",
         "",
         `- **Search provider**: ${config.search?.provider || "local (Pagefind)"}`,
-        ...(config.api ? [`- **API reference**: Available at ${bp}/api-reference`] : []),
+        ...(apiManifest || asyncApiManifest ? [`- **API reference**: Available at ${bp}${config.api?.path || "/api"}`] : []),
         ...(config.versioning ? [`- **Versioned docs**: ${config.versioning.versions.join(", ")} (current: ${config.versioning.current})`] : []),
         ...(config.i18n && config.i18n.locales.length > 1 ? [`- **Internationalization**: ${config.i18n.locales.join(", ")}`] : []),
         "",

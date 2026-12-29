@@ -4,7 +4,7 @@ description: Generate interactive API documentation from OpenAPI specs with Tome
 icon: code
 ---
 
-Tome generates a complete API reference from an OpenAPI 3.x specification. Point it at a spec file and get rendered endpoint documentation with an interactive playground — no manual writing required.
+Tome reads your OpenAPI spec and builds a reference page with endpoint documentation and an interactive playground.
 
 ## Setup
 
@@ -32,18 +32,20 @@ Tome parses the spec at build time and generates:
 | Format | Extension |
 |--------|-----------|
 | OpenAPI 3.0 | `.json`, `.yaml`, `.yml` |
-| OpenAPI 3.1 | `.json`, `.yaml`, `.yml` |
+| OpenAPI 3.1 (tested with nullable string parameters and multipart files using `contentMediaType`) | `.json`, `.yaml`, `.yml` |
 
 Swagger 2.x specs are not directly supported. Convert them first using tools like `swagger2openapi`.
 
-## What gets generated
+## Open the reference
 
-From a single spec file, Tome creates:
+Choose **API Reference** in the site navigation. Tome builds a single page at `/api` under the site's base path. Set `api.path` to change the route. Add `"api-reference"` to a navigation group's `pages` to choose where it appears.
 
-- **Endpoint pages** — Each operation (GET, POST, PUT, DELETE) gets its own section with method, path, description, and parameters.
+The reference includes
+
+- **Endpoints** — Each operation (GET, POST, PUT, DELETE) gets its own section with method, path, description, and parameters.
 - **Schema documentation** — Request bodies and response objects are rendered with type information.
 - **Tag grouping** — Operations are organized by their OpenAPI tags.
-- **Try it** — The playground lets users send real requests with custom parameters and see responses.
+- **Try it** — The playground lets readers send real requests and see responses. It cannot send XML or raw binary bodies.
 
 ## Spec organization
 

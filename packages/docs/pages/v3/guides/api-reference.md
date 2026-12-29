@@ -4,7 +4,7 @@ description: How to generate an interactive API reference from an OpenAPI specif
 icon: code
 ---
 
-Tome can generate a full API reference from an OpenAPI 3.x specification. The reference includes endpoint documentation, request/response schemas, and an interactive playground for testing endpoints.
+Tome generates an API reference from an OpenAPI specification. The reference includes endpoint documentation, request/response schemas, and an interactive playground for testing endpoints.
 
 ## 1. Add your OpenAPI spec
 
@@ -27,11 +27,6 @@ export default {
   api: {
     spec: "./openapi.yaml",
     playground: true,
-    baseUrl: "https://api.example.com",
-    auth: {
-      type: "bearer",
-      header: "Authorization",
-    },
   },
 };
 ```
@@ -42,30 +37,27 @@ export default {
 |-------|------|---------|-------------|
 | `spec` | string | — | Path to your OpenAPI spec file (required) |
 | `playground` | boolean | `true` | Enable the interactive API playground |
-| `baseUrl` | string | — | Base URL for playground requests |
-| `auth.type` | string | — | Auth type: `"bearer"`, `"apiKey"`, or `"oauth2"` |
+| `path` | string | `/api` | Reference page route |
+| `baseUrl` | string | Spec servers | Override the server for all requests and samples |
+| `auth.type` | string | — | Fallback when the spec omits security requirements. Use `"apiKey"` for a header key or `"bearer"` and `"oauth2"` for a pasted token. |
 | `auth.header` | string | — | Header name for the auth token |
 
 ## 3. View the reference
 
-Start the dev server and navigate to `/api`. Tome parses the spec and renders:
+Open **API Reference** in the navigation. To place it in a specific group, add `"api-reference"` to that group's `pages`. If a docs page already uses the reference route, Tome keeps that page and warns you to set `api.path` to a different route. The build includes an HTML file for the route and lists it in the sitemap when the site has a base URL.
 
-- **Endpoint groups** organized by OpenAPI tags
-- **Request parameters** with types, descriptions, and required markers
-- **Response schemas** with expandable nested objects
-- **Code examples** for `curl`, JavaScript, and Python
+If a page already has the ID `api-reference`, rename the page file. Changing `api.path` only changes the URL.
 
-## 4. Interactive playground
+Tome shortens deeply nested schemas and schemas with many references. A field may show only its type or `{}`. Check the original spec for the full schema.
 
-When `playground: true`, each endpoint includes a "Try It" panel where users can:
+## 4. Send a request
 
-- Set path parameters and query strings
-- Edit the request body with JSON validation
-- Add authentication headers
-- Send requests and view formatted responses
+Expand an endpoint and select **Try it out**. Check the server, parameters and request body. Enter any credentials, then select **Send Request**. Requests go directly to the API. The playground omits cookies and stops at redirects. For cross-origin requests, configure CORS on the API server.
 
-The playground sends requests directly from the browser, so CORS must be configured on your API server.
+You can send JSON, plain text, URL-encoded forms and multipart forms with files. The playground cannot send XML or raw binary bodies. For unsupported body types, samples show the URL and headers only.
 
-## Supported spec formats
+Tome reads security requirements from the spec. For OAuth 2 and OpenID Connect, paste an access token obtained elsewhere. Tome does not run a sign-in flow.
 
-Tome supports OpenAPI 3.0 and 3.1 specifications in JSON or YAML format. Swagger 2.x specs are not supported — convert them with tools like `swagger2openapi`.
+Code samples follow your edits and use placeholders for credentials. Choose cURL, JavaScript, Python, Go, Java or C#. Python samples use Requests. File uploads use Node.js in JavaScript and OkHttp in Java.
+
+Use OpenAPI 3.0 or 3.1 in JSON or YAML. Tome handles nullable parameters and multipart files with `contentMediaType` in OpenAPI 3.1. Convert Swagger 2.x specs to OpenAPI 3 first.
