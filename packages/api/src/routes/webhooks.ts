@@ -4,33 +4,19 @@ import type { Env } from "../types.js";
 
 const webhooks = new Hono<{ Bindings: Env }>();
 
-/**
- * Resolve a Stripe price ID to a Tome plan name using price metadata.
- * Falls back to subscription metadata, then defaults to "community".
- */
-async function resolvePlan(
-  stripe: Stripe,
-  priceId: string | undefined,
-  sub?: Stripe.Subscription,
-): Promise<string> {
-  // Try price metadata first
-  if (priceId) {
-    try {
-      const price = await stripe.prices.retrieve(priceId);
-      if (price.metadata?.tome_plan) {
-        return price.metadata.tome_plan;
-      }
-    } catch {
-      // Price may not exist — fall through
+// Stripe can deliver subscription events out of order. Read the current prices
+// because subscription metadata can still refer to the original plan.
+async function customerPlan(stripe: Stripe, customer: string) {
+  let plan = "community";
+  for await (const sub of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
+    if (sub.status !== "active" && sub.status !== "trialing") continue;
+    for (const item of sub.items.data) {
+      const itemPlan = item.price.metadata.tome_plan ?? sub.metadata.tome_plan;
+      if (itemPlan === "team") return "team";
+      if (itemPlan === "cloud") plan = "cloud";
     }
   }
-
-  // Try subscription metadata
-  if (sub?.metadata?.tome_plan) {
-    return sub.metadata.tome_plan;
-  }
-
-  return "community";
+  return plan;
 }
 
 // ── POST /stripe — receive Stripe webhook events ───────
@@ -55,68 +41,38 @@ webhooks.post("/stripe", async (c) => {
     return c.json({ error: "Invalid webhook signature" }, 400);
   }
 
+  let customer: string | Stripe.Customer | Stripe.DeletedCustomer | null = null;
   switch (event.type) {
-    case "checkout.session.completed": {
-      const session = event.data.object as Stripe.Checkout.Session;
-      if (session.customer && session.subscription) {
-        const sub = await stripe.subscriptions.retrieve(
-          session.subscription as string
-        );
-        const priceId = sub.items.data[0]?.price?.id;
-        const plan = await resolvePlan(stripe, priceId, sub);
-        const customerId = session.customer as string;
-        const userId = sub.metadata?.tome_user_id;
-
-        // Try multiple lookup strategies: user ID (most reliable), then customer ID, then email
-        let updated = false;
-
-        if (userId) {
-          const r = await c.env.TOME_DB.prepare(
-            "UPDATE users SET plan = ?, stripe_customer_id = ?, updated_at = datetime('now') WHERE id = ?"
-          ).bind(plan, customerId, userId).run();
-          updated = (r.meta?.changes ?? 0) > 0;
-        }
-
-        if (!updated) {
-          const r = await c.env.TOME_DB.prepare(
-            "UPDATE users SET plan = ?, stripe_customer_id = ?, updated_at = datetime('now') WHERE stripe_customer_id = ?"
-          ).bind(plan, customerId, customerId).run();
-          updated = (r.meta?.changes ?? 0) > 0;
-        }
-
-        if (!updated && session.customer_email) {
-          await c.env.TOME_DB.prepare(
-            "UPDATE users SET plan = ?, stripe_customer_id = ?, updated_at = datetime('now') WHERE email = ?"
-          ).bind(plan, customerId, session.customer_email).run();
-        }
-      }
+    case "checkout.session.completed":
+      if (event.data.object.subscription) customer = event.data.object.customer;
       break;
-    }
+    case "customer.subscription.created":
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+      customer = event.data.object.customer;
+      break;
+  }
 
-    case "customer.subscription.updated": {
-      const sub = event.data.object as Stripe.Subscription;
-      const priceId = sub.items.data[0]?.price?.id;
-      const plan = await resolvePlan(stripe, priceId, sub);
-
-      // If subscription is not active (past_due, canceled, etc.), revert to community
-      const activePlan = sub.status === "active" || sub.status === "trialing" ? plan : "community";
-
-      await c.env.TOME_DB.prepare(
+  if (customer) {
+    const customerId = typeof customer === "string" ? customer : customer.id;
+    let step = "list Stripe subscriptions";
+    try {
+      const plan = await customerPlan(stripe, customerId).catch((err) => {
+        if (err?.code === "resource_missing") return "community";
+        throw err;
+      });
+      // Checkout stores the customer ID before it creates a session.
+      step = "save subscription plan";
+      const result = await c.env.TOME_DB.prepare(
         "UPDATE users SET plan = ?, updated_at = datetime('now') WHERE stripe_customer_id = ?"
-      )
-        .bind(activePlan, sub.customer as string)
-        .run();
-      break;
-    }
-
-    case "customer.subscription.deleted": {
-      const sub = event.data.object as Stripe.Subscription;
-      await c.env.TOME_DB.prepare(
-        "UPDATE users SET plan = 'community', updated_at = datetime('now') WHERE stripe_customer_id = ?"
-      )
-        .bind(sub.customer as string)
-        .run();
-      break;
+      ).bind(plan, customerId).run();
+      if (plan !== "community" && result.meta.changes === 0) {
+        console.error("No account for paid Stripe customer", customerId);
+      }
+    } catch (err) {
+      const error = err as Stripe.errors.StripeError;
+      console.error(`Failed to ${step}`, { customerId, name: error?.name, code: error?.code, requestId: error?.requestId });
+      return c.json({ error: "Could not sync subscription status" }, 500);
     }
   }
 

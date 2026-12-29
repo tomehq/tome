@@ -58,7 +58,7 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
     }
     if (method === "GET" && path === "/api/auth/me") {
       if (overrides.authFail) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
-      return Response.json(mockUser);
+      return Response.json(overrides.user ?? mockUser);
     }
     if (method === "GET" && path === "/api/deploy/projects") {
       return Response.json(overrides.projects ?? mockProjects);
@@ -79,7 +79,7 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
       return Response.json({ url: "https://checkout.stripe.com/test", sessionId: "cs_test" });
     }
     if (method === "POST" && path === "/api/billing/portal") {
-      return Response.json({ url: "https://billing.stripe.com/test" });
+      return Response.json({ url: overrides.portalUrl ?? "https://billing.stripe.com/test" });
     }
     return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
   }) as typeof fetch;
@@ -455,6 +455,20 @@ describe("Billing", () => {
       // Community appears in current plan card and all plans list
       expect(screen.getAllByText("Community").length).toBeGreaterThanOrEqual(1);
     });
+    expect(screen.queryByRole("button", { name: /Manage Billing/ })).toBeNull();
+  });
+
+  it("lets a Community user with a billing account open the portal", async () => {
+    vi.stubGlobal("fetch", mockFetch({
+      user: { ...mockUser, hasBillingAccount: true }, portalUrl: "#portal",
+    }));
+    render(<App />);
+    const returnUrl = window.location.href;
+    await userEvent.click(await screen.findByRole("button", { name: /Manage Billing/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#portal"));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/billing/portal"), expect.objectContaining({
+      method: "POST", body: JSON.stringify({ returnUrl }),
+    }));
   });
 
   it("shows billing page heading", async () => {

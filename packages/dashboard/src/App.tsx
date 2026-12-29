@@ -9,6 +9,7 @@ interface User {
   name: string | null;
   avatarUrl: string | null;
   plan: string;
+  hasBillingAccount: boolean;
   createdAt: string;
 }
 
@@ -67,7 +68,7 @@ const DEV_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK === "1";
 
 const MOCK_USER: User = {
   id: "usr_1", email: "dev@tome.center", name: "Dev User",
-  plan: "cloud", avatarUrl: null, createdAt: "2025-01-15T00:00:00Z",
+  plan: "cloud", hasBillingAccount: true, avatarUrl: null, createdAt: "2025-01-15T00:00:00Z",
 };
 const MOCK_PROJECTS: Project[] = [
   { id: "prj_1", slug: "acme-docs", name: "Acme Docs", deployStatus: "live", lastDeployAt: "2026-03-14T12:00:00Z", fileCount: 42, totalSize: 1048576, url: "https://acme-docs.tome.sh", createdAt: "2025-06-01T00:00:00Z" },
@@ -2072,8 +2073,7 @@ function BillingPage({ token, user }: { token: string; user: User }) {
             ))}
           </div>
 
-          {/* Manage billing button for paid plans */}
-          {user.plan !== "community" && (
+          {user.hasBillingAccount && (
             <div style={{ marginTop: 24, paddingTop: 20, borderTop: "1px solid var(--bd)" }}>
               <button className="btn-ghost" onClick={handlePortal} disabled={loading} style={{ fontSize: 13, padding: "10px 20px", borderRadius: 6 }}>
                 {loading ? "Redirecting..." : "Manage Billing →"}

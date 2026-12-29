@@ -147,6 +147,17 @@ describe("auth routes", () => {
       const body = await res.json() as any;
       expect(body.email).toBe("test@example.com");
       expect(body.plan).toBe("community");
+      expect(body.hasBillingAccount).toBe(false);
+    });
+
+    it("reports a linked billing account on Community without exposing the customer ID", async () => {
+      const user = { ...testUser, stripe_customer_id: "cus_existing" };
+      const res = await makeApp().request("/me", {
+        headers: { Authorization: "Bearer tome_abc123" },
+      }, makeEnv(mockDb({ user })));
+      const body = await res.json();
+      expect(body).toMatchObject({ plan: "community", hasBillingAccount: true });
+      expect(JSON.stringify(body)).not.toContain("cus_existing");
     });
 
     it("returns 401 when not authenticated", async () => {

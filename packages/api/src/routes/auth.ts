@@ -258,6 +258,7 @@ authRoutes.get("/me", async (c) => {
     name: user.name,
     avatarUrl: user.avatar_url,
     plan: user.plan,
+    hasBillingAccount: Boolean(user.stripe_customer_id),
     createdAt: user.created_at,
   });
 });
