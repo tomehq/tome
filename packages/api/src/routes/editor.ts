@@ -216,6 +216,7 @@ editor.post("/pages/:id/publish", async (c) => {
   ).bind(pageId, user.id).first<{
     id: string; project_id: string; path: string; title: string;
     content: string; frontmatter: string; project_slug: string; proj_id: string;
+    github_blob_sha: string | null;
   }>();
 
   if (!page) {
@@ -257,15 +258,22 @@ editor.post("/pages/:id/publish", async (c) => {
       grant: access.grant,
       branch: ghInfo.github_branch || "main",
       filePath,
+      lastPublishedSha: page.github_blob_sha,
       content: markdown,
       commitMessage: `docs: update ${page.path} via Tome editor`,
     });
 
-    if (!result) {
-      return c.json({ error: "Failed to commit to GitHub. Check your repository connection." }, 500);
+    if (result.status === "conflict") {
+      return c.json({ error: result.message }, 409);
+    }
+    if (result.status === "error") {
+      return c.json({ error: "GitHub did not accept the change. Check your repository connection and the rules for the branch." }, 500);
     }
 
-    commitSha = result.sha;
+    commitSha = result.commitSha;
+    await c.env.TOME_DB.prepare(
+      "UPDATE editor_pages SET status = 'published', github_blob_sha = ?, updated_at = datetime('now') WHERE id = ?",
+    ).bind(result.blobSha, pageId).run();
     // NOTE: We do NOT write to R2 here. The GitHub webhook will trigger
     // a full rebuild from the repo, which deploys all files including this one.
     // This prevents the dual source of truth problem.
@@ -279,12 +287,10 @@ editor.post("/pages/:id/publish", async (c) => {
       customMetadata: { deploymentId: "editor", hash: "" },
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     });
+    await c.env.TOME_DB.prepare(
+      "UPDATE editor_pages SET status = 'published', updated_at = datetime('now') WHERE id = ?",
+    ).bind(pageId).run();
   }
-
-  // Update page status in D1
-  await c.env.TOME_DB.prepare(
-    "UPDATE editor_pages SET status = 'published', updated_at = datetime('now') WHERE id = ?",
-  ).bind(pageId).run();
 
   return c.json({
     ok: true,

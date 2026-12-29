@@ -6,7 +6,9 @@ import "@tomehq/editor/editor.css";
 // ── Types ──────────────────────────────────────────────────
 interface User { id: string; email: string; name: string | null; avatarUrl: string | null; plan: string; createdAt: string; }
 interface PageEntry { id: string; path: string; title: string; description: string; status: "draft" | "published" | "changed"; content: string; updatedAt: string; }
-type SaveStatus = "idle" | "saving" | "saved" | "unsaved";
+const saveLabels = { idle: "", saving: "Saving...", saved: "Saved", unsaved: "Unsaved changes" };
+type SaveStatus = keyof typeof saveLabels | { published: string };
+type PendingSave = { pageId: string; content: string; title: string; description: string };
 
 // ── API helper (mirrors App.tsx pattern) ──────────────────
 const API_URL = import.meta.env.VITE_API_URL ?? "https://api.tome.center";
@@ -88,6 +90,8 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
   const [editDescription, setEditDescription] = useState("");
   const [editorContent, setEditorContent] = useState("");
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef<PendingSave | null>(null);
+  const runningSave = useRef<Promise<boolean> | null>(null);
   const selectedPage = pages.find((p) => p.id === selectedId) ?? null;
 
   // Load pages list
@@ -118,21 +122,43 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
   }, [selectedId, token]);
 
   // Auto-save with 2s debounce
-  const saveContent = useCallback(async (content: string, title: string, description: string) => {
-    if (!selectedId) return;
+  const saveContent = useCallback(async (draft: PendingSave) => {
+    const { pageId, content, title, description } = draft;
     setSaveStatus("saving");
     try {
-      await api(`/api/editor/pages/${selectedId}`, { method: "PUT", body: { content: sanitizeEditorContent(content), title, description }, token });
-      setSaveStatus("saved");
-      setPages((prev) => prev.map((p) => p.id === selectedId ? { ...p, status: p.status === "published" ? "changed" : p.status, title, description } : p));
-    } catch { setSaveStatus("unsaved"); }
-  }, [selectedId, token]);
+      await api(`/api/editor/pages/${pageId}`, { method: "PUT", body: { content: sanitizeEditorContent(content), title, description }, token });
+      if (pendingSave.current === draft) {
+        pendingSave.current = null;
+        setSaveStatus("saved");
+      }
+      setPages((prev) => prev.map((p) => p.id === pageId ? { ...p, status: p.status === "published" ? "changed" : p.status, title, description } : p));
+      return true;
+    } catch {
+      setSaveStatus("unsaved");
+      return false;
+    }
+  }, [token]);
+
+  // Share any running save, then check for edits made while it was in flight.
+  const flushSave = useCallback(async (forPublish = false) => {
+    while (pendingSave.current?.pageId === selectedId) {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      runningSave.current ??= saveContent(pendingSave.current).finally(() => { runningSave.current = null; });
+      if (!(await runningSave.current)) return false;
+      // Only Publish should skip the debounce for a newer edit.
+      if (!forPublish && saveTimerRef.current) break;
+    }
+    return true;
+  }, [saveContent, selectedId]);
 
   const debouncedSave = useCallback((content: string, title: string, description: string) => {
+    if (!selectedId) return;
     setSaveStatus("unsaved");
+    pendingSave.current = { pageId: selectedId, content, title, description };
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => saveContent(content, title, description), 2000);
-  }, [saveContent]);
+    saveTimerRef.current = setTimeout(flushSave, 2000);
+  }, [flushSave, selectedId]);
   useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); }, []);
 
   // Handlers
@@ -142,18 +168,21 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
 
   const handlePublish = async () => {
     if (!selectedId) return;
+    setError(null);
     setPublishing(true);
     try {
+      if (!(await flushSave(true))) {
+        setError("Could not save your changes. Try publishing again.");
+        return;
+      }
       const result = await api<{ ok: boolean; method?: string; commitSha?: string }>(`/api/editor/pages/${selectedId}/publish`, { method: "POST", token });
       setPages((prev) => prev.map((p) => p.id === selectedId ? { ...p, status: "published" } : p));
-      if (result.method === "github" && result.commitSha) {
-        setSaveStatus(`Published & committed to GitHub (${result.commitSha.slice(0, 7)})`);
-      } else {
-        setSaveStatus("Published");
-      }
+      const published = result.method === "github"
+        ? "Published & committed to GitHub" + (result.commitSha ? ` (${result.commitSha.slice(0, 7)})` : "")
+        : "Published";
+      setSaveStatus({ published });
     } catch (err) {
-      setSaveStatus("Publish failed");
-      console.error("Publish failed:", err);
+      setError(err instanceof Error && err.message ? err.message : "Publish failed");
     } finally { setPublishing(false); }
   };
 
@@ -173,8 +202,8 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
     } catch { /* silently fail */ }
   };
 
-  const saveLabel = saveStatus === "saving" ? "Saving..." : saveStatus === "saved" ? "Saved" : saveStatus === "unsaved" ? "Unsaved changes" : "";
-  const saveDot = saveStatus === "saved" ? "var(--green, #15803d)" : saveStatus === "unsaved" ? "var(--yellow, #a16207)" : saveStatus === "saving" ? "var(--txM)" : "transparent";
+  const saveLabel = typeof saveStatus === "string" ? saveLabels[saveStatus] : saveStatus.published;
+  const saveDot = saveStatus === "unsaved" ? "var(--yellow, #a16207)" : saveStatus === "saving" ? "var(--txM)" : "var(--green, #15803d)";
   const sortedPages = [...pages].sort((a, b) => a.path.localeCompare(b.path));
 
   return (
@@ -198,7 +227,7 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {saveLabel && (
-            <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--txM)" }}>
+            <span role="status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--txM)" }}>
               <span style={{ width: 6, height: 6, borderRadius: "50%", background: saveDot, display: "inline-block" }} />{saveLabel}
             </span>
           )}
@@ -211,7 +240,7 @@ export default function EditorPage({ slug, token }: { slug: string; token: strin
       </div>
 
       {/* Error banner */}
-      {error && <div style={{ padding: "10px 16px", background: "rgba(185,28,28,0.08)", border: "1px solid rgba(185,28,28,0.2)", borderRadius: 6, color: "var(--red, #b91c1c)", fontSize: 13, marginBottom: 16 }}>{error}</div>}
+      {error && <div role="alert" style={{ padding: "10px 16px", background: "rgba(185,28,28,0.08)", border: "1px solid rgba(185,28,28,0.2)", borderRadius: 6, color: "var(--red, #b91c1c)", fontSize: 13, marginBottom: 16 }}>{error}</div>}
 
       {/* Two-panel layout */}
       <div style={{ display: "flex", gap: 20, minHeight: "calc(100vh - 220px)" }}>

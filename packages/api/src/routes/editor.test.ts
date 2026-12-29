@@ -214,7 +214,7 @@ describe("editor pages with local D1 and R2", () => {
   }
 
   /** Answers with the response shapes in GitHub's REST docs and records each request. */
-  function stubGitHub(permission?: string, fileResponse?: Response) {
+  function stubGitHub(permission?: string, fileResponse?: Response | Response[], writeResponse?: Response) {
     const requests: Array<{ method: string; path: string; body: string }> = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       const path = new URL(url).pathname;
@@ -230,9 +230,10 @@ describe("editor pages with local D1 and R2", () => {
         return Response.json({ permission, role_name: permission, user: { id: GITHUB_ID, login: "owner" } });
       }
       if (method === "GET" && path.startsWith(`/repos/${REPO}/contents/`) && fileResponse) {
-        return fileResponse;
+        return Array.isArray(fileResponse) ? fileResponse.shift() : fileResponse.clone();
       }
       if (method === "PUT") {
+        if (writeResponse) return writeResponse;
         return Response.json({ content: { sha: "file-sha" }, commit: { sha: "commit-sha" } }, { status: 201 });
       }
       return Response.json({ message: "Not Found", status: "404" }, { status: 404 });
@@ -252,6 +253,7 @@ describe("editor pages with local D1 and R2", () => {
   }
 
   const publish = () => editorRequest("POST", "/pages/pg1/publish");
+  const pageRow = () => env.TOME_DB.prepare("SELECT * FROM editor_pages WHERE id = 'pg1'").first();
   const pageStatus = () => env.TOME_DB.prepare("SELECT status FROM editor_pages WHERE id = 'pg1'").first("status");
 
   describe("legacy project with a slash in its slug", () => {
@@ -289,15 +291,99 @@ describe("editor pages with local D1 and R2", () => {
     const res = await publish();
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ status: "published", method: "github" });
+    expect(await res.json()).toMatchObject({ status: "published", method: "github", commitSha: "commit-sha" });
     expect(github.commits().map((r) => r.path)).toEqual([
       `/repos/${REPO}/contents/pages/guides/quick%20start.md`,
     ]);
     const commit = JSON.parse(github.commits()[0].body);
     expect(commit.branch).toBe("main");
+    expect(commit).not.toHaveProperty("sha");
+    expect(await pageRow()).toMatchObject({ github_blob_sha: "file-sha" });
     expect(atob(commit.content)).toContain("Get started.");
     expect(await pageStatus()).toBe("published");
     expect((await env.TOME_BUCKET.list()).objects).toEqual([]);
+  });
+
+  it("uses the previous blob SHA for an update and stores the new blob SHA", async () => {
+    stubGitHub("write");
+    expect((await publish()).status).toBe(200);
+    const github = stubGitHub("write", Response.json({ type: "file", sha: "file-sha" }),
+      Response.json({ content: { sha: "new-blob" }, commit: { sha: "new-commit" } }));
+
+    const res = await publish();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ commitSha: "new-commit" });
+    expect(JSON.parse(github.commits()[0].body).sha).toBe("file-sha");
+    expect(await pageRow()).toMatchObject({ status: "published", github_blob_sha: "new-blob" });
+  });
+
+  it("publishes without a commit SHA when GitHub returns only the blob", async () => {
+    stubGitHub("write", undefined, Response.json({ content: { sha: "file-sha" } }, { status: 201 }));
+
+    const res = await publish();
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, status: "published", method: "github" });
+    expect(body).not.toHaveProperty("commitSha");
+    expect(await pageRow()).toMatchObject({ status: "published", github_blob_sha: "file-sha" });
+  });
+
+  it.each([
+    { reason: "existing file", stored: null, entry: { type: "file", sha: "manual" }, message: "This editor did not create it" },
+    { reason: "external edit", stored: "old", entry: { type: "file", sha: "manual" }, message: "changed in GitHub since you last published" },
+    { reason: "directory", stored: null, entry: [], message: "another path" },
+  ])("leaves the row unchanged and sends no PUT for $reason", async ({ stored, entry, message }) => {
+    await env.TOME_DB.prepare(
+      "UPDATE editor_pages SET updated_at = '2025-01-01', status = ?, github_blob_sha = ? WHERE id = 'pg1'",
+    ).bind(stored ? "published" : "draft", stored).run();
+    const before = await pageRow();
+    const github = stubGitHub("write", Response.json(entry));
+
+    const res = await publish();
+
+    expect.soft(github.commits()).toEqual([]);
+    expect.soft(await pageRow()).toEqual(before);
+    expect.soft(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toContain(message);
+  });
+
+  it("keeps the draft when GitHub rejects a concurrent write", async () => {
+    const github = stubGitHub("write", [
+      new Response(null, { status: 404 }),
+      Response.json({ type: "file", sha: "someone-else" }),
+    ], new Response(null, { status: 409 }));
+    const before = await pageRow();
+
+    const res = await publish();
+
+    expect(res.status).toBe(409);
+    expect(github.commits()).toHaveLength(1);
+    expect(await pageRow()).toEqual(before);
+  });
+
+  it("returns a generic error and keeps the draft when a branch rule blocks creation", async () => {
+    const message = "Could not update file: Changes must be made through a pull request";
+    const github = stubGitHub("write", undefined, Response.json({ message }, { status: 409 }));
+    const before = await pageRow();
+
+    const res = await publish();
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: "GitHub did not accept the change. Check your repository connection and the rules for the branch.",
+    });
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(message));
+    expect(github.commits()).toHaveLength(1);
+    expect(await pageRow()).toEqual(before);
+  });
+
+  it("keeps the draft when GitHub returns only a commit SHA without a blob SHA", async () => {
+    stubGitHub("write", undefined, Response.json({ commit: { sha: "commit-sha" } }, { status: 201 }));
+    const before = await pageRow();
+
+    expect((await publish()).status).toBe(500);
+    expect(await pageRow()).toEqual(before);
   });
 
   it("keeps the draft and sends no write when GitHub cannot read the file", async () => {
