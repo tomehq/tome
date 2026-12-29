@@ -49,7 +49,7 @@ The file contains your site name, a one-line description, and a list of all page
 
 ## llms-full.txt
 
-For agents that want the complete content, `llms-full.txt` concatenates the raw markdown of every page into a single file:
+`llms-full.txt` combines Markdown from public pages in one file. For MDX pages, Tome includes text and code examples. It also reads tab labels, type fields, and code samples written as literals in `Tabs`, `TypeTable`, and `CodeSamples`. It skips imports, JSX tags, and dynamic expressions.
 
 ```
 https://docs.example.com/llms-full.txt
@@ -59,7 +59,7 @@ Pages are separated by `---` dividers. MDX pages and the API reference page are 
 
 ## Additional machine-readable files
 
-Tome also generates these files automatically during every build:
+Tome also generates these files at build time:
 
 | File | Description |
 |------|-------------|
@@ -67,6 +67,6 @@ Tome also generates these files automatically during every build:
 | `mcp.json` | Machine-readable metadata for MCP-compatible agents |
 | `skill.md` | Agent capabilities document describing how to use the site |
 | `robots.txt` | Crawler directives with AI agent permissions |
-| `sitemap.xml` | Standard sitemap for search engines |
+| `sitemap.xml` | Lists public pages for search engines. Requires `baseUrl`. |
 
-No configuration is needed. All files are generated at build time and included in the output.
+Set `baseUrl` to your site's full URL to include the sitemap. Tome leaves hidden pages and drafts out of the sitemap.

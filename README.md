@@ -42,7 +42,7 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 - **Theming** — Full CSS control, dark/light mode, 6 built-in presets
 - **Content sources** — Pull docs from GitHub repos, Notion databases, or custom APIs
 - **Deploy anywhere** — Static output for Vercel, Netlify, S3, or self-host
-- **AI chat** — Embedded AI assistant with BYOK (OpenAI + Anthropic)
+- **AI chat** — Use your own OpenAI or Anthropic key in local development only
 - **MCP server** — Machine-readable output for AI tools
 - **TypeDoc** — Generate API reference pages from TypeScript source
 - **i18n** — Multi-language support with locale directories

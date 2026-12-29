@@ -1,11 +1,15 @@
-import { resolve, join } from "path";
+import { basename, resolve, join } from "path";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from "fs";
 import { createRequire } from "module";
 import type { Plugin } from "vite";
 
 const _require = createRequire(import.meta.url);
 import { loadConfig, type TomeConfig, type TomePlugin } from "./config.js";
-import { discoverPages, buildNavigation, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
+import { getSiteAddress } from "./site-address.js";
+import { discoverPages, buildNavigation, versionPrefixFor, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
+import { collectPageLinks, type LinkCheckData } from "./link-checker.js";
+import type { Root } from "hast";
+import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
 import { processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
@@ -15,6 +19,23 @@ import { generateAnalyticsScript } from "./analytics.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
+import { extractMdxText } from "./mdx-text.js";
+
+function escapeHtml(text: string) {
+  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+function readMdxText(route: PageRoute) {
+  try {
+    const source = readFileSync(route.absolutePath, "utf-8");
+    const page = extractMdxText(source);
+    // Route discovery may have inferred the title from an H1 containing JSX.
+    const title = matter(source).data.title || page.title || basename(route.filePath, ".mdx");
+    return { ...page, title };
+  } catch (error) {
+    throw new Error(`[tome] Failed to read MDX page ${route.filePath}: ${error instanceof Error ? error.message : error}`, { cause: error });
+  }
+}
 
 // ── VIRTUAL MODULE IDS ───────────────────────────────────
 const VIRTUAL_CONFIG = "virtual:tome/config";
@@ -34,6 +55,45 @@ const RESOLVED_API = "\0" + VIRTUAL_API;
 const RESOLVED_ANALYTICS = "\0" + VIRTUAL_ANALYTICS;
 const RESOLVED_DOC_CONTEXT = "\0" + VIRTUAL_DOC_CONTEXT;
 const RESOLVED_OVERRIDES = "\0" + VIRTUAL_OVERRIDES;
+
+function websiteSchema(config: TomeConfig, siteUrl: string) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: config.name,
+    url: siteUrl || undefined,
+    description: config.branding?.powered !== false
+      ? "Documentation site powered by Tome"
+      : `Documentation for ${config.name}`,
+    potentialAction: {
+      "@type": "SearchAction",
+      target: siteUrl ? `${siteUrl}/search?q={search_term_string}` : undefined,
+      "query-input": "required name=search_term_string",
+    },
+  };
+}
+
+function generateSitemap(siteUrl: string, routes: PageRoute[]) {
+  const entries = routes.map(({ urlPath }) => {
+    const path = urlPath.split("/").map(encodeURIComponent).join("/");
+    const loc = new URL(siteUrl + path).href.replaceAll("&", "&amp;").replaceAll("'", "&apos;");
+    return `  <url><loc>${loc}</loc></url>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries,
+    "</urlset>",
+  ].join("\n");
+}
+
+function getBrowserConfig(config: TomeConfig) {
+  const { webhooks, contentSources, tomePlugins, plugins, ai, ...browserConfig } = config;
+  if (!ai) return browserConfig;
+
+  const { apiKeyEnv, ...publicAi } = ai;
+  return { ...browserConfig, ai: publicAi };
+}
 
 // ── TOME PLUGIN HOOK RUNNER ──────────────────────────────
 function runPluginHook<T>(plugins: TomePlugin[], hook: keyof NonNullable<TomePlugin['hooks']>, arg?: T): T {
@@ -73,9 +133,14 @@ export interface TomePluginOptions {
   root?: string;
   /** Pages directory relative to root (default: "pages") */
   pagesDir?: string;
+  /** Collect links during rendering for the CLI's post-build check. */
+  linkCheck?: LinkCheckData;
+  /** The resolved site, including remote pages and the generated API reference. */
+  onSiteResolved?: (config: TomeConfig, routes: PageRoute[]) => void;
 }
 
 export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
+  const { linkCheck } = options;
   const root = options.root || process.cwd();
   const pagesDir = resolve(root, options.pagesDir || "pages");
 
@@ -92,6 +157,10 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   const gitDates = new Map<string, string>();
   // TOM-57: Resolved markdown plugins
   let resolvedPlugins: MarkdownPluginOptions | undefined;
+
+  function siteRoutes() {
+    return isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
+  }
 
   async function loadAll() {
     config = await loadConfig(root);
@@ -236,9 +305,15 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     routes = runPluginHook(tomePlugins, 'routesResolved', routes);
 
     // In production, filter out draft pages from routes used for navigation and outputs
-    const navRoutes = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-    navigation = buildNavigation(navRoutes, config);
+    navigation = buildNavigation(siteRoutes(), config);
     pageCache.clear();
+    if (linkCheck) {
+      linkCheck.pages.clear();
+      linkCheck.draftIds.clear();
+      for (const route of routes) {
+        if (route.frontmatter.draft) linkCheck.draftIds.add(route.id);
+      }
+    }
 
     // TOM-19: Parse OpenAPI spec if configured
     apiManifest = null;
@@ -298,7 +373,13 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
-    const processed = await processMarkdown(source, route.absolutePath, resolvedPlugins, mathOpts);
+    // MDX also passes through here for raw downloads. Its JSX is rendered by Rollup.
+    const collect = linkCheck && !route.isMdx
+      ? (tree: Root, offset: number) => {
+          linkCheck.pages.set(route.absolutePath, collectPageLinks(tree, offset));
+        }
+      : undefined;
+    const processed = await processMarkdown(source, route.absolutePath, resolvedPlugins, mathOpts, collect);
 
     // Resolve relative `./pageId` links to bare page IDs.
     // Vite's import analysis scans module source for "./" and "/" patterns and rewrites
@@ -307,7 +388,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     // link interceptor resolves them to the correct URL at runtime.
     // For versioned pages, prefix with the version directory so the Shell can resolve
     // cross-version links correctly (e.g. "v2/quickstart").
-    const versionPrefix = route.version && route.version !== (config.versioning?.current || "") ? `${route.version}/` : "";
+    const versionPrefix = versionPrefixFor(route, config);
     processed.html = processed.html.replace(
       /href="\.\/([^"]+)"/g,
       (_match, relPath) => `href="${versionPrefix}${relPath}"`
@@ -356,7 +437,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     name: "vite-plugin-tome",
     enforce: "pre",
 
-    async config() {
+    async config(_config, { command }) {
       const cfg = await loadConfig(root);
       const result: Record<string, unknown> = {};
 
@@ -376,10 +457,14 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         "__TOME_VERSION__": JSON.stringify(tomeVersion),
       };
 
-      // Inject AI API key from environment at build time
-      if (cfg.ai?.enabled && cfg.ai?.apiKeyEnv) {
+      if (cfg.ai?.enabled) {
         const key = process.env[cfg.ai.apiKeyEnv] ?? "";
-        defines["__TOME_AI_API_KEY__"] = JSON.stringify(key);
+        if (command === "serve") {
+          // An empty dev key lets the theme show local setup instructions.
+          defines["__TOME_AI_API_KEY__"] = JSON.stringify(key);
+        } else if (key) {
+          console.warn("[tome] Tome omitted the AI provider key because the build output is public. AI chat and AI search are off in the built site.");
+        }
       }
 
       result.define = defines;
@@ -390,6 +475,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     async configResolved(resolvedConfig: any) {
       isDevMode = resolvedConfig?.command === "serve";
       await loadAll();
+      options.onSiteResolved?.(config, siteRoutes());
     },
 
     // Sandbox CSP: inject Content-Security-Policy meta tag when sandbox is enabled
@@ -413,28 +499,14 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       }
 
       // Content negotiation: link to llms.txt for AI agent discovery
-      const llmsLink = `<link rel="alternate" type="text/markdown" href="/llms.txt" title="LLM-optimized documentation" />`;
+      const { basePath, siteUrl } = getSiteAddress(config);
+      const llmsLink = `<link rel="alternate" type="text/markdown" href="${basePath}/llms.txt" title="LLM-optimized documentation" />`;
       result = result.replace('</head>', `${llmsLink}\n</head>`);
 
       // Inject WebSite JSON-LD schema into the main index.html
-      const siteUrlForJsonLd = (config.baseUrl || "").replace(/\/$/, "");
-      const websiteSchema = {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: config.name,
-        url: siteUrlForJsonLd || undefined,
-        description: config.branding?.powered !== false
-          ? `Documentation site powered by Tome`
-          : `Documentation for ${config.name}`,
-        potentialAction: {
-          "@type": "SearchAction",
-          target: siteUrlForJsonLd ? `${siteUrlForJsonLd}/search?q={search_term_string}` : undefined,
-          "query-input": "required name=search_term_string",
-        },
-      };
       result = result.replace(
         "</head>",
-        `<script type="application/ld+json">${JSON.stringify(websiteSchema)}</script>\n</head>`
+        `<script type="application/ld+json">${JSON.stringify(websiteSchema(config, siteUrl))}</script>\n</head>`
       );
 
       if (!config?.sandbox?.enabled) return result;
@@ -588,13 +660,12 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     async load(id) {
       // Serve config as virtual module
       if (id === RESOLVED_CONFIG) {
-        return `export default ${JSON.stringify(config)};`;
+        return `export default ${JSON.stringify(getBrowserConfig(config))};`;
       }
 
       // Serve route manifest as virtual module
       if (id === RESOLVED_ROUTES) {
-        const routesSrc = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-        const routeData = routesSrc.map((r) => ({
+        const routeData = siteRoutes().map((r) => ({
           id: r.id,
           filePath: r.filePath,
           urlPath: r.urlPath,
@@ -639,8 +710,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
       // Page loader — enumerates all pages with explicit imports so Vite can bundle them
       if (id === RESOLVED_PAGE_LOADER) {
-        const loaderRoutes = isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
-        const entries = loaderRoutes.map((r) => {
+        const entries = siteRoutes().map((r) => {
           // Validate route ID contains only safe path characters to prevent code injection
           if (!/^[\w.\/\-]+$/.test(r.id)) {
             throw new Error(`Invalid route id: ${r.id}`);
@@ -667,19 +737,15 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         for (const route of routes) {
           if (route.frontmatter.hidden || route.frontmatter.draft || route.filePath === "__api-reference__") continue;
           if (totalChars >= MAX_CHARS) break;
-          try {
-            const source = readFileSync(route.absolutePath, "utf-8");
-            const { content } = matter(source);
-            const trimmed = content.slice(0, MAX_CHARS - totalChars);
-            docs.push({
-              id: route.id,
-              title: route.frontmatter.title || route.id,
-              content: trimmed,
-            });
-            totalChars += trimmed.length;
-          } catch {
-            // Skip unreadable files
-          }
+          const mdx = route.isMdx ? readMdxText(route) : null;
+          const content = mdx?.markdown ?? matter(readFileSync(route.absolutePath, "utf-8")).content;
+          const trimmed = content.slice(0, MAX_CHARS - totalChars);
+          docs.push({
+            id: route.id,
+            title: mdx?.title || route.frontmatter.title || route.id,
+            content: trimmed,
+          });
+          totalChars += trimmed.length;
         }
 
         return `export default ${JSON.stringify(docs)};`;
@@ -769,30 +835,38 @@ export default { ${exportNames.join(", ")} };
 
       // TOM-24: Analytics injection moved to transformIndexHtml
 
+      const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
+      const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
+      const visibleRoutes = await Promise.all(routes
+        .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
+        .map(async route => {
+          if (route.isMdx) {
+            const page = readMdxText(route);
+            return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
+          }
+          const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
+          const markdown = processed?.raw ?? "";
+          const headings = processed?.headings.map(h => h.text) ?? [];
+          return { ...route, page: { markdown, text: markdown.trim(), headings } };
+        }));
+
       // Generate MCP manifest at build time (TOM-33)
       if (config.mcp?.enabled !== false) {
         const manifest = {
           name: config.name,
           version: "1.0.0",
-          pages: await Promise.all(
-            routes
-              .filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft)
-              .filter((r) => r.filePath !== "__api-reference__")
-              .filter((r) => !config.mcp?.excludePages?.includes(r.id))
-              .map(async (r) => {
-                const page = r.isMdx ? null : await getPage(r.id);
-                return {
-                  url: r.urlPath,
-                  title: r.frontmatter.title,
-                  description: r.frontmatter.description || "",
-                  headings: page?.headings.map((h) => h.text) || [],
-                  tags: r.frontmatter.tags || [],
-                  ...(config.mcp?.includeContent !== false
-                    ? { content: page?.raw || "" }
-                    : {}),
-                };
-              })
-          ),
+          searchEndpoint,
+          pages: visibleRoutes
+            .filter((r) => r.filePath !== "__api-reference__")
+            .filter((r) => !config.mcp?.excludePages?.includes(r.id))
+            .map((r) => ({
+              url: bp + r.urlPath,
+              title: r.frontmatter.title,
+              description: r.frontmatter.description || "",
+              headings: r.page.headings,
+              tags: r.frontmatter.tags || [],
+              ...(config.mcp?.includeContent !== false ? { content: r.page.markdown } : {}),
+            })),
         };
 
         this.emitFile({
@@ -802,10 +876,13 @@ export default { ${exportNames.join(", ")} };
         });
       }
 
-      // ── llms.txt generation ─────────────────────────────────
-      // In production builds (generateBundle), always filter out drafts
-      const visibleRoutes = routes.filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft);
-      const baseUrl = config.baseUrl || "";
+      if (hasBaseUrl) {
+        this.emitFile({
+          type: "asset",
+          fileName: "sitemap.xml",
+          source: generateSitemap(siteUrl, visibleRoutes),
+        });
+      }
 
       // llms.txt — page index with titles, descriptions, URLs
       const llmsTxtLines = [
@@ -816,7 +893,7 @@ export default { ${exportNames.join(", ")} };
           : `> ${config.name} documentation`,
         "",
         ...visibleRoutes.map((r) => {
-          const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}${r.urlPath}` : r.urlPath;
+          const url = siteUrl + r.urlPath;
           const desc = r.frontmatter.description ? ` - ${r.frontmatter.description}` : "";
           return `- [${r.frontmatter.title}](${url})${desc}`;
         }),
@@ -828,16 +905,12 @@ export default { ${exportNames.join(", ")} };
         source: llmsTxtLines.join("\n"),
       });
 
-      // llms-full.txt — full raw markdown of all non-hidden pages
+      // llms-full.txt — Markdown for all visible pages
       const fullParts: string[] = [`# ${config.name}\n`];
       for (const r of visibleRoutes) {
-        if (r.isMdx || r.filePath === "__api-reference__") continue;
-        try {
-          const page = await getPage(r.id);
-          if (page?.raw) {
-            fullParts.push(`## ${r.frontmatter.title}\n\n${page.raw.trim()}\n`);
-          }
-        } catch {}
+        if (r.page.markdown) {
+          fullParts.push(`## ${r.frontmatter.title}\n\n${r.page.markdown.trim()}\n`);
+        }
       }
 
       this.emitFile({
@@ -884,7 +957,7 @@ export default { ${exportNames.join(", ")} };
       for (const r of routes) {
         if (r.frontmatter.redirect_from) {
           for (const from of r.frontmatter.redirect_from) {
-            allRedirects.push({ from, to: r.urlPath });
+            allRedirects.push({ from, to: bp + r.urlPath });
           }
         }
       }
@@ -914,7 +987,6 @@ export default { ${exportNames.join(", ")} };
       // Each page gets a lightweight HTML file that:
       // 1. Contains page text in data-pagefind-body for search indexing
       // 2. Loads the SPA entry point so client-side routing takes over
-      const bp = (config.basePath || "/").replace(/\/$/, "");
 
       // Find the main entry JS + CSS assets from the bundle
       let entryJs = "";
@@ -931,27 +1003,15 @@ export default { ${exportNames.join(", ")} };
         }
       }
 
-      for (const route of routes) {
-        if (route.frontmatter.hidden || route.frontmatter.draft) continue;
+      for (const route of visibleRoutes) {
         if (route.filePath === "__api-reference__") continue;
         // Skip root index — Vite already generates it
         if (route.urlPath === "/" || route.urlPath === "") continue;
 
-        const title = route.frontmatter.title || "Untitled";
-        const description = route.frontmatter.description || "";
-        const canonical = `${bp}${route.urlPath}`;
-
-        // Get page text content for Pagefind indexing
-        let textContent = "";
-        if (!route.isMdx) {
-          try {
-            const page = await getPage(route.id);
-            if (page?.raw) {
-              // Use raw markdown (strip frontmatter) — plain text for search
-              textContent = page.raw.trim();
-            }
-          } catch {}
-        }
+        const title = escapeHtml(route.frontmatter.title || "Untitled");
+        const description = escapeHtml(route.frontmatter.description || "");
+        const canonical = siteUrl + route.urlPath;
+        const textContent = escapeHtml(route.page.text);
 
         // Build the HTML shell
         const htmlParts = [
@@ -960,8 +1020,8 @@ export default { ${exportNames.join(", ")} };
           `<head>`,
           `<meta charset="utf-8">`,
           `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
-          `<title>${title} | ${config.name}</title>`,
-          description ? `<meta name="description" content="${description.replace(/"/g, "&quot;")}">` : "",
+          `<title>${title} | ${escapeHtml(config.name)}</title>`,
+          description ? `<meta name="description" content="${description}">` : "",
           `<link rel="canonical" href="${canonical}">`,
           entryCss ? `<link rel="stylesheet" href="${bp}/${entryCss}">` : "",
           entryJs ? `<script type="module" src="${bp}/${entryJs}"></script>` : "",
@@ -983,25 +1043,6 @@ export default { ${exportNames.join(", ")} };
       }
 
       // ── JSON-LD schema markup injection ──────────────────────
-      // Inject structured data into every HTML file in the bundle
-      const siteUrl = (baseUrl || "").replace(/\/$/, "");
-
-      // WebSite schema for the main index.html
-      const websiteJsonLd = {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: config.name,
-        url: siteUrl || undefined,
-        description: config.branding?.powered !== false
-          ? `Documentation site powered by Tome`
-          : `Documentation for ${config.name}`,
-        potentialAction: {
-          "@type": "SearchAction",
-          target: siteUrl ? `${siteUrl}/search?q={search_term_string}` : undefined,
-          "query-input": "required name=search_term_string",
-        },
-      };
-
       // Inject JSON-LD into all HTML assets in the bundle
       for (const fileName of Object.keys(bundle || {})) {
         const chunk = bundle[fileName];
@@ -1019,11 +1060,11 @@ export default { ${exportNames.join(", ")} };
           const schemas: any[] = [];
 
           if (fileName === "index.html") {
-            schemas.push(websiteJsonLd);
+            schemas.push(websiteSchema(config, siteUrl));
           }
 
           if (routeMatch) {
-            const articleUrl = siteUrl ? `${siteUrl}${routeMatch.urlPath}` : routeMatch.urlPath;
+            const articleUrl = siteUrl + routeMatch.urlPath;
             schemas.push({
               "@context": "https://schema.org",
               "@type": "TechArticle",
@@ -1062,19 +1103,19 @@ export default { ${exportNames.join(", ")} };
         "",
         "| Resource | Path | Description |",
         "|----------|------|-------------|",
-        "| llms.txt | /llms.txt | Lightweight page index with titles, descriptions, and URLs |",
-        "| llms-full.txt | /llms-full.txt | Full raw markdown content of all pages |",
-        "| MCP manifest | /mcp.json | Machine-readable page metadata with headings and tags |",
-        "| skill.md | /skill.md | This file — agent capabilities and site structure |",
-        "| robots.txt | /robots.txt | Crawler directives with AI agent permissions |",
-        "| Search API | /search.json | Pagefind search index metadata for programmatic search |",
+        `| llms.txt | ${bp}/llms.txt | Lightweight page index with titles, descriptions, and URLs |`,
+        `| llms-full.txt | ${bp}/llms-full.txt | Full raw markdown content of all pages |`,
+        `| MCP manifest | ${bp}/mcp.json | Machine-readable page metadata with headings and tags |`,
+        `| skill.md | ${bp}/skill.md | This file — agent capabilities and site structure |`,
+        `| robots.txt | ${bp}/robots.txt | Crawler directives with AI agent permissions |`,
+        `| Search API | ${bp}/search.json | Pagefind search index metadata for programmatic search |`,
         "",
         "## Site Structure",
         "",
         "### Pages",
         "",
         ...visibleRoutes.map((r) => {
-          const url = siteUrl ? `${siteUrl}${r.urlPath}` : r.urlPath;
+          const url = siteUrl + r.urlPath;
           const desc = r.frontmatter.description ? ` — ${r.frontmatter.description}` : "";
           return `- **[${r.frontmatter.title}](${url})**${desc}`;
         }),
@@ -1083,16 +1124,15 @@ export default { ${exportNames.join(", ")} };
         "",
         "### For AI Agents",
         "",
-        "1. **Quick overview**: Read `/llms.txt` for a page index with titles and URLs",
-        "2. **Full content**: Read `/llms-full.txt` for complete raw markdown of all pages",
-        "3. **Structured data**: Parse `/mcp.json` for machine-readable metadata including headings, tags, and content",
-        "4. **Search**: Use Pagefind search at `/pagefind/pagefind.js` or check `/search.json` for index metadata",
+        `1. **Quick overview**: Read \`${bp}/llms.txt\` for a page index with titles and URLs`,
+        `2. **Full content**: Read \`${bp}/llms-full.txt\` for complete raw markdown of all pages`,
+        `3. **Structured data**: Parse \`${bp}/mcp.json\` for machine-readable metadata including headings, tags, and content`,
+        `4. **Search**: Use Pagefind search at \`${searchEndpoint}\` or check \`${bp}/search.json\` for index metadata`,
         "",
         "### Capabilities",
         "",
         `- **Search provider**: ${config.search?.provider || "local (Pagefind)"}`,
-        ...(config.api ? [`- **API reference**: Available at /api-reference`] : []),
-        ...(config.ai?.enabled ? [`- **AI chat**: Built-in AI assistant available`] : []),
+        ...(config.api ? [`- **API reference**: Available at ${bp}/api-reference`] : []),
         ...(config.versioning ? [`- **Versioned docs**: ${config.versioning.versions.join(", ")} (current: ${config.versioning.current})`] : []),
         ...(config.i18n && config.i18n.locales.length > 1 ? [`- **Internationalization**: ${config.i18n.locales.join(", ")}`] : []),
         "",
@@ -1142,13 +1182,13 @@ export default { ${exportNames.join(", ")} };
         "Allow: /",
         "",
         "# Machine-readable resources",
-        ...(siteUrl ? [`Sitemap: ${siteUrl}/sitemap.xml`] : []),
+        ...(hasBaseUrl ? [`Sitemap: ${siteUrl}/sitemap.xml`] : []),
         "",
         "# AI/LLM Resources",
-        `# llms.txt: ${siteUrl ? siteUrl + "/llms.txt" : "/llms.txt"}`,
-        `# llms-full.txt: ${siteUrl ? siteUrl + "/llms-full.txt" : "/llms-full.txt"}`,
-        `# skill.md: ${siteUrl ? siteUrl + "/skill.md" : "/skill.md"}`,
-        `# MCP manifest: ${siteUrl ? siteUrl + "/mcp.json" : "/mcp.json"}`,
+        `# llms.txt: ${siteUrl}/llms.txt`,
+        `# llms-full.txt: ${siteUrl}/llms-full.txt`,
+        `# skill.md: ${siteUrl}/skill.md`,
+        `# MCP manifest: ${siteUrl}/mcp.json`,
         "",
       ];
 
@@ -1166,34 +1206,16 @@ export default { ${exportNames.join(", ")} };
         generator: "tome",
         site: config.name,
         totalPages: visibleRoutes.length,
-        searchEndpoint: "/pagefind/pagefind.js",
-        pages: await Promise.all(
-          visibleRoutes.map(async (r) => {
-            const url = siteUrl ? `${siteUrl}${r.urlPath}` : r.urlPath;
-            let headings: string[] = [];
-            let wordCount = 0;
-
-            if (!r.isMdx && r.filePath !== "__api-reference__") {
-              try {
-                const page = await getPage(r.id);
-                if (page) {
-                  headings = page.headings.map((h) => h.text);
-                  wordCount = (page.raw || "").split(/\s+/).filter(Boolean).length;
-                }
-              } catch {}
-            }
-
-            return {
-              id: r.id,
-              url,
-              title: r.frontmatter.title,
-              description: r.frontmatter.description || "",
-              headings,
-              tags: r.frontmatter.tags || [],
-              wordCount,
-            };
-          })
-        ),
+        searchEndpoint,
+        pages: visibleRoutes.map((r) => ({
+          id: r.id,
+          url: siteUrl + r.urlPath,
+          title: r.frontmatter.title,
+          description: r.frontmatter.description || "",
+          headings: r.page.headings,
+          tags: r.frontmatter.tags || [],
+          wordCount: r.page.text.split(/\s+/).filter(Boolean).length,
+        })),
       };
 
       this.emitFile({
@@ -1278,7 +1300,12 @@ export default { ${exportNames.join(", ")} };
 
     // Build remark/rehype plugin arrays
     const remarkPlugins: any[] = [remarkGfm, [remarkFrontmatter, ["yaml"]], remarkMermaid, remarkMathToJsx];
-    const rehypePlugins: any[] = [];
+    const rehypePlugins: any[] = [rehypeSlug];
+    if (linkCheck) {
+      rehypePlugins.push(() => (tree: Root, file: { path: string }) => {
+        linkCheck.pages.set(file.path, collectPageLinks(tree));
+      });
+    }
 
     mdxPlugin = createMdxPlugin({
       remarkPlugins,

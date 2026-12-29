@@ -1,8 +1,15 @@
-import { readFileSync } from "fs";
-import type { PageRoute } from "./routes.js";
+import { accessSync, readFileSync, statSync } from "fs";
+import { join } from "path";
+import type { Root, RootContent } from "hast";
+import { unified } from "unified";
+import remarkMdx from "remark-mdx";
+import remarkRehype from "remark-rehype";
+import rehypeSlug from "rehype-slug";
+import rehypeRaw from "rehype-raw";
+import { EXIT, visit } from "unist-util-visit";
+import { createMarkdownProcessor, createRemarkParser } from "./markdown.js";
+import { versionPrefixFor, type PageRoute } from "./routes.js";
 import type { TomeConfig } from "./config.js";
-import { extractHeadingsFromSource } from "./markdown.js";
-import matter from "gray-matter";
 
 // ── TYPES ────────────────────────────────────────────────
 export interface BrokenLink {
@@ -27,63 +34,73 @@ export interface LinkCheckResult {
 
 // ── LINK EXTRACTION ──────────────────────────────────────
 
-/**
- * Extract internal links from markdown/MDX source.
- * Finds both `[text](url)` markdown links and `<a href="url">` HTML links.
- * Ignores external URLs (http/https), mailto:, tel:, and anchors-only (#).
- */
-export function extractInternalLinks(
-  source: string
-): Array<{ href: string; line: number }> {
-  const links: Array<{ href: string; line: number }> = [];
-  const lines = source.split("\n");
-
-  // Markdown links: [text](url) — ignore images ![alt](url)
-  const mdLinkRegex = /(?<!!)\[(?:[^\]]*)\]\(([^)]+)\)/g;
-  // HTML href: <a href="url"> or href='url'
-  const htmlLinkRegex = /href=["']([^"']+)["']/g;
-
-  for (let i = 0; i < lines.length; i++) {
-    const lineText = lines[i];
-    const lineNum = i + 1;
-
-    let match;
-    // Markdown links
-    mdLinkRegex.lastIndex = 0;
-    while ((match = mdLinkRegex.exec(lineText)) !== null) {
-      const href = match[1].trim();
-      if (isInternalLink(href)) {
-        links.push({ href, line: lineNum });
-      }
-    }
-
-    // HTML links
-    htmlLinkRegex.lastIndex = 0;
-    while ((match = htmlLinkRegex.exec(lineText)) !== null) {
-      const href = match[1].trim();
-      if (isInternalLink(href)) {
-        links.push({ href, line: lineNum });
-      }
-    }
-  }
-
-  return links;
+interface PageLinks {
+  links: Array<{ href: string; line: number }>;
+  anchors: Set<string>;
 }
 
-/**
- * Determine if a URL is an internal link (not external, mailto, tel, or pure anchor).
- */
-function isInternalLink(href: string): boolean {
-  if (!href) return false;
-  // External
-  if (href.startsWith("http://") || href.startsWith("https://")) return false;
-  // Mailto / Tel
-  if (href.startsWith("mailto:") || href.startsWith("tel:")) return false;
-  // Pure anchor link (handled separately)
-  if (href.startsWith("#")) return false;
-  // Protocol-relative
-  if (href.startsWith("//")) return false;
-  return true;
+export interface LinkCheckData {
+  /** Absolute source path, shared by a page and its locale fallbacks. */
+  pages: Map<string, PageLinks>;
+  draftIds: Set<string>;
+}
+
+type JsxElement = Extract<RootContent, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
+
+function staticAttribute(node: JsxElement, name: string) {
+  const attr = node.attributes.find(a => a.type === "mdxJsxAttribute" && a.name === name);
+  if (attr?.type !== "mdxJsxAttribute" || !attr.value) return;
+  if (typeof attr.value === "string") return attr.value;
+  // Only inspect literal expressions. Never evaluate user code.
+  const statement = attr.value.data?.estree?.body[0];
+  if (statement?.type === "ExpressionStatement" && statement.expression.type === "Literal") {
+    return statement.expression.value;
+  }
+}
+
+const rawHtml = unified().use(rehypeRaw);
+
+export function collectPageLinks(tree: Root, lineOffset = 0): PageLinks {
+  const links: PageLinks["links"] = [];
+  const anchors = new Set<string>();
+  let hasRaw = false;
+  visit(tree, "raw", () => { hasRaw = true; return EXIT; });
+  const parsed = hasRaw ? rawHtml.runSync(tree) : tree;
+
+  visit(parsed, node => {
+    let href: unknown;
+    let id: unknown;
+    if (node.type === "element") {
+      ({ href, id } = node.properties);
+    } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+      href = staticAttribute(node, "href");
+      id = staticAttribute(node, "id");
+    } else return;
+
+    if (typeof id === "string") anchors.add(id);
+    if (typeof href !== "string") return;
+    const target = href.trim();
+    if (!target || /^(?:#|\/\/|[a-z][\w+.-]*:)/i.test(target)) return;
+    links.push({ href: target, line: (node.position?.start.line ?? 1) + lineOffset });
+  });
+  return { links, anchors };
+}
+
+// Standalone checks and sites with no page imports have no Rollup tree.
+const mdxParser = createRemarkParser()
+  .use(remarkMdx)
+  .use(remarkRehype, {
+    passThrough: ["mdxJsxFlowElement", "mdxJsxTextElement", "mdxFlowExpression", "mdxTextExpression", "mdxjsEsm"],
+  })
+  .use(rehypeSlug);
+
+function parsePage(source: string, isMdx = false) {
+  const parser = isMdx ? mdxParser : createMarkdownProcessor();
+  return collectPageLinks(parser.runSync(parser.parse(source)));
+}
+
+export function extractInternalLinks(source: string) {
+  return parsePage(source).links;
 }
 
 // ── NAVIGATION LINK EXTRACTION ───────────────────────────
@@ -115,112 +132,75 @@ function extractNavigationPageIds(
 
 // ── LINK RESOLUTION ──────────────────────────────────────
 
-/**
- * Resolve a relative link to a page ID.
- * Handles:
- *  - "/quickstart" → "quickstart"
- *  - "quickstart" → "quickstart"
- *  - "./getting-started" → "getting-started"
- *  - "../api/endpoints" → "api/endpoints"
- *  - "quickstart#section" → page "quickstart", anchor "section"
- *  - "/docs/quickstart" → "quickstart" (strips basePath)
- */
-function resolveLink(href: string, basePath?: string): { pageId: string; anchor?: string } {
-  // Split off anchor
-  const [path, anchor] = href.split("#", 2);
-
-  // Normalize the path to a page ID
-  let pageId = path
-    .replace(/^\.\//, "")        // strip leading ./
-    .replace(/^\//, "")          // strip leading /
-    .replace(/\.mdx?$/, "")      // strip .md / .mdx extension
-    .replace(/\/index$/, "")     // /index → root
-    .replace(/\/$/, "");         // trailing slash
-
-  // Strip basePath prefix (e.g. "docs/" from "/docs/quickstart")
-  if (basePath) {
-    const normalized = basePath.replace(/^\//, "").replace(/\/$/, "");
-    if (normalized && pageId.startsWith(normalized + "/")) {
-      pageId = pageId.slice(normalized.length + 1);
-    } else if (normalized && pageId === normalized) {
-      pageId = "index";
-    }
+function decode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
-
-  // Handle relative paths with ../ — simplistic but works for flat structures
-  pageId = pageId.replace(/^(\.\.\/)+/, "");
-
-  if (!pageId) pageId = "index";
-
-  return { pageId, anchor: anchor || undefined };
 }
 
-// ── MAIN CHECKER ─────────────────────────────────────────
+// Like the theme, resolve links from the site root and prefer IDs over URL paths.
+function resolveLink(href: string, basePath = "") {
+  const url = new URL(href, "https://tome.invalid/");
+  const base = basePath.replace(/\/$/, "");
+  const path = url.pathname === base || url.pathname.startsWith(base + "/")
+    ? url.pathname.slice(base.length)
+    : url.pathname;
+  const file = decode(path).replace(/^\//, "");
+  const pageId = file.replace(/\/+$/, "")
+    .replace(/\/index\.html$/, "")
+    .replace(/\.(?:html|mdx?)$/, "") || "index";
+  return { pageId, file, anchor: decode(url.hash.slice(1)) };
+}
 
-/**
- * Check all internal links across documentation pages and navigation config.
- */
+function isStaticFile(file: string, outDir?: string) {
+  if (!outDir) return /\.(?:png|jpe?g|gif|webp|svg|ico|avif|pdf|zip|mp4|mp3)$/i.test(file);
+  if (file.includes("\0") || file.split(/[\\/]/).includes("..")) return false;
+  return statSync(join(outDir, file), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+/** Check page links and navigation. Pass the build directory to verify static files. */
 export function checkLinks(
   routes: PageRoute[],
-  config: TomeConfig
+  config: TomeConfig,
+  outDir?: string,
+  build?: LinkCheckData,
 ): LinkCheckResult {
   const broken: BrokenLink[] = [];
   let totalLinks = 0;
-
-  // Build set of known page IDs
-  const knownPageIds = new Set(routes.map((r) => r.id));
-
-  // Build map of page ID → heading IDs (for anchor validation)
-  const headingsByPage = new Map<string, Set<string>>();
+  const byId = new Map(routes.map(route => [route.id, route]));
+  const byPath = new Map(routes.map(route => [route.urlPath.replace(/\/$/, ""), route]));
+  const pages = new Map<string, PageLinks>();
   for (const route of routes) {
-    try {
-      const source = readFileSync(route.absolutePath, "utf-8");
-      const { content } = matter(source);
-      const headings = extractHeadingsFromSource(content);
-      headingsByPage.set(route.id, new Set(headings.map((h) => h.id)));
-    } catch {
-      // Skip unreadable files
-      headingsByPage.set(route.id, new Set());
-    }
+    if (route.filePath === "__api-reference__") continue;
+    const rendered = build?.pages.get(route.absolutePath);
+    // A buildEnd hook may have removed a source after rendering.
+    if (rendered) accessSync(route.absolutePath);
+    pages.set(route.id, rendered ?? parsePage(readFileSync(route.absolutePath, "utf-8"), route.isMdx));
   }
 
-  // Check links in each page's source
-  for (const route of routes) {
-    try {
-      const source = readFileSync(route.absolutePath, "utf-8");
-      const { content } = matter(source);
-      const links = extractInternalLinks(content);
-
-      for (const link of links) {
-        totalLinks++;
-        const { pageId, anchor } = resolveLink(link.href, config.basePath);
-
-        // Check if page exists
-        if (!knownPageIds.has(pageId)) {
-          broken.push({
-            file: route.filePath,
-            line: link.line,
-            href: link.href,
-            reason: `Page "${pageId}" does not exist`,
-          });
-          continue;
-        }
-
-        // Check if anchor exists on the target page
-        if (anchor) {
-          const pageHeadings = headingsByPage.get(pageId);
-          if (pageHeadings && !pageHeadings.has(anchor)) {
-            broken.push({
-              file: route.filePath,
-              line: link.line,
-              href: link.href,
-              reason: `Anchor "#${anchor}" not found on page "${pageId}"`,
-            });
-          }
-        }
+  for (const [id, page] of pages) {
+    const source = byId.get(id)!;
+    const file = source.filePath;
+    const prefix = source.isMdx ? "" : versionPrefixFor(source, config);
+    for (const link of page.links) {
+      totalLinks++;
+      const target = resolveLink(link.href.replace(/^\.\//, prefix), config.basePath);
+      const route = byId.get(target.pageId) ?? byPath.get("/" + target.pageId);
+      if (!route) {
+        if (isStaticFile(target.file, outDir)) continue;
+        broken.push({ file, ...link, reason: `Page "${target.pageId}" does not exist` });
+        continue;
       }
-    } catch {
-      // Skip unreadable files
+
+      const destination = pages.get(route.id);
+      if (target.anchor && destination && !destination.anchors.has(target.anchor)) {
+        broken.push({
+          file, ...link,
+          reason: `Anchor "#${target.anchor}" not found on page "${target.pageId}"`,
+        });
+      }
     }
   }
 
@@ -228,8 +208,9 @@ export function checkLinks(
   if (config.navigation.length > 0) {
     const navPageIds = extractNavigationPageIds(config.navigation);
     for (const navId of navPageIds) {
+      if (build?.draftIds.has(navId)) continue;
       totalLinks++;
-      if (!knownPageIds.has(navId)) {
+      if (!byId.has(navId)) {
         broken.push({
           file: "tome.config.js",
           line: 0,

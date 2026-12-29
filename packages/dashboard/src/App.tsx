@@ -9,6 +9,7 @@ interface User {
   name: string | null;
   avatarUrl: string | null;
   plan: string;
+  hasBillingAccount: boolean;
   createdAt: string;
 }
 
@@ -67,7 +68,7 @@ const DEV_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK === "1";
 
 const MOCK_USER: User = {
   id: "usr_1", email: "dev@tome.center", name: "Dev User",
-  plan: "cloud", avatarUrl: null, createdAt: "2025-01-15T00:00:00Z",
+  plan: "cloud", hasBillingAccount: true, avatarUrl: null, createdAt: "2025-01-15T00:00:00Z",
 };
 const MOCK_PROJECTS: Project[] = [
   { id: "prj_1", slug: "acme-docs", name: "Acme Docs", deployStatus: "live", lastDeployAt: "2026-03-14T12:00:00Z", fileCount: 42, totalSize: 1048576, url: "https://acme-docs.tome.sh", createdAt: "2025-06-01T00:00:00Z" },
@@ -523,11 +524,41 @@ function navigate(to: string) {
 
 // ── Login Page ─────────────────────────────────────────────
 
+const OAUTH_SESSION_KEY = "tome_oauth";
+
+function consumeOAuthProvider(state: string | null): string | null {
+  try {
+    const stored = sessionStorage.getItem(OAUTH_SESSION_KEY);
+    sessionStorage.removeItem(OAUTH_SESSION_KEY);
+    if (!stored || !state) return null;
+
+    const pending = JSON.parse(stored);
+    if (pending?.state !== state) return null;
+    return pending.provider === "github" || pending.provider === "google" ? pending.provider : null;
+  } catch {
+    // Block the exchange if storage is unavailable or the saved request is corrupt.
+    return null;
+  }
+}
+
 function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }) {
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [providers, setProviders] = useState<OAuthProvider[]>([]);
   const [providersLoaded, setProvidersLoaded] = useState(false);
+
+  function startSignIn(event: React.MouseEvent<HTMLAnchorElement>, provider: OAuthProvider) {
+    try {
+      const url = new URL(provider.authorizeUrl);
+      const state = crypto.randomUUID();
+      url.searchParams.set("state", state);
+      sessionStorage.setItem(OAUTH_SESSION_KEY, JSON.stringify({ state, provider: provider.id }));
+      event.currentTarget.href = url.href;
+    } catch {
+      event.preventDefault();
+      setError("Could not start sign-in. Check your browser settings and try again.");
+    }
+  }
 
   // Fetch available OAuth providers
   useEffect(() => {
@@ -540,19 +571,22 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
-    const state = params.get("state"); // "github" or "google"
+    if (code) {
+      window.history.replaceState({}, "", window.location.pathname);
+      const states = params.getAll("state");
+      const provider = consumeOAuthProvider(states.length === 1 ? states[0] : null);
+      if (!provider) {
+        setError("We couldn't verify this sign-in request. Please sign in again.");
+        return;
+      }
 
-    if (code && state) {
       setOauthLoading(true);
       setError(null);
-
-      // Clean URL
-      window.history.replaceState({}, "", window.location.pathname);
 
       const redirectUri = `${window.location.origin}/dashboard`;
       api<{ token: string; userId: string; email: string }>("/api/auth/oauth/callback", {
         method: "POST",
-        body: { provider: state, code, redirectUri },
+        body: { provider, code, redirectUri },
       })
         .then(async (data) => {
           const user = await api<User>("/api/auth/me", { token: data.token });
@@ -596,7 +630,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
           </p>
 
           {error && (
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginBottom: 16 }}>{error}</p>
+            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginBottom: 16 }}>{error}</p>
           )}
 
           {/* OAuth Providers */}
@@ -608,7 +642,12 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {providers.map((p) => (
                 <LiquidRing key={p.id} block radius={6} bg="var(--sf)">
-                  <a href={p.authorizeUrl} className="btn-oauth" style={{ borderRadius: 6, width: "100%" }}>
+                  <a
+                    href={p.authorizeUrl}
+                    onClick={(event) => startSignIn(event, p)}
+                    className="btn-oauth"
+                    style={{ borderRadius: 6, width: "100%" }}
+                  >
                     {p.id === "github" && <GitHubIcon />}
                     {p.id === "google" && <GoogleIcon />}
                     Continue with {p.name}
@@ -1109,12 +1148,13 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   const [githubRepo, setGithubRepo] = useState("");
   const [githubBranch, setGithubBranch] = useState("main");
   const [githubRepoInput, setGithubRepoInput] = useState("");
-  const [githubInstallId, setGithubInstallId] = useState("");
+  const [githubConnecting, setGithubConnecting] = useState(false);
+  const [githubError, setGithubError] = useState<string | null>(null);
   // SSO
-  const [ssoConfig, setSsoConfig] = useState<any>(null);
-  const [ssoType, setSsoType] = useState<"saml" | "oidc">("oidc");
+  const [ssoType, setSsoType] = useState<"saml" | "oidc" | null>(null);
+  const [ssoError, setSsoError] = useState("");
   const [ssoSaving, setSsoSaving] = useState(false);
-  const [ssoFields, setSsoFields] = useState({ idpSsoUrl: "", idpCert: "", entityId: "", issuer: "", clientId: "", clientSecret: "", allowedDomains: "" });
+  const [ssoFields, setSsoFields] = useState({ issuer: "", clientId: "", clientSecret: "", allowedDomains: "" });
   // RBAC
   const [roles, setRoles] = useState<Array<{ email: string; role: string }>>([]);
   const [newRoleEmail, setNewRoleEmail] = useState("");
@@ -1150,9 +1190,22 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         .catch(() => {});
 
       // Load SSO config
-      api<any>(`/api/sso/config/${slug}`, { token })
-        .then(setSsoConfig)
-        .catch(() => setSsoConfig(null));
+      api<{
+        ssoType: "saml" | "oidc";
+        oidcIssuer: string | null;
+        oidcClientId: string | null;
+        allowedDomains: string[];
+      }>(`/api/sso/config/${slug}`, { token })
+        .then(config => {
+          setSsoType(config.ssoType);
+          setSsoFields({
+            issuer: config.oidcIssuer ?? "",
+            clientId: config.oidcClientId ?? "",
+            clientSecret: "",
+            allowedDomains: config.allowedDomains.join(", "),
+          });
+        })
+        .catch(() => setSsoType(null));
 
       // Load roles
       api<any[]>(`/api/roles/${slug}`, { token })
@@ -1166,21 +1219,6 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   }, [slug, token]);
 
   useEffect(() => { loadData(); }, [loadData]);
-
-  // Capture GitHub App installation callback
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const installId = params.get("installation_id");
-    const setupAction = params.get("setup_action");
-    if (installId && setupAction === "install") {
-      setGithubInstallId(installId);
-      // Clean URL params so they don't persist on refresh
-      const url = new URL(window.location.href);
-      url.searchParams.delete("installation_id");
-      url.searchParams.delete("setup_action");
-      window.history.replaceState({}, "", url.pathname);
-    }
-  }, []);
 
   const addDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1260,34 +1298,53 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   };
 
   // ── GitHub handlers ──
-  const connectGithub = async () => {
-    if (!githubRepoInput.trim()) return;
+  const connectGithub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const repository = githubRepoInput.trim();
+    if (!repository || githubConnecting) return;
+    setGithubConnecting(true);
+    setGithubError(null);
     try {
-      await api(`/api/github/connect`, { method: "POST", body: { slug, repository: githubRepoInput, branch: githubBranch, installationId: githubInstallId }, token });
+      await api(`/api/github/connect`, { method: "POST", body: { slug, repository, branch: githubBranch }, token });
       setGithubConnected(true);
-      setGithubRepo(githubRepoInput);
+      setGithubRepo(repository);
       setGithubRepoInput("");
-      setGithubInstallId("");
-    } catch { /* silently fail */ }
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : "Failed to connect the repository");
+    } finally { setGithubConnecting(false); }
   };
   const disconnectGithub = async () => {
+    setGithubError(null);
     try {
-      await api(`/api/github/disconnect/${slug}`, { method: "POST", token });
+      await api("/api/github/connect", { method: "DELETE", body: { slug }, token });
       setGithubConnected(false);
       setGithubRepo("");
-    } catch { /* silently fail */ }
+    } catch (err) {
+      setGithubError(err instanceof Error && err.message ? err.message : "Failed to disconnect the repository");
+    }
   };
 
   // ── SSO handlers ──
   const saveSso = async () => {
     setSsoSaving(true);
+    setSsoError("");
     try {
-      const body = ssoType === "saml"
-        ? { type: "saml", idpSsoUrl: ssoFields.idpSsoUrl, idpCert: ssoFields.idpCert, entityId: ssoFields.entityId, allowedDomains: ssoFields.allowedDomains }
-        : { type: "oidc", issuer: ssoFields.issuer, clientId: ssoFields.clientId, clientSecret: ssoFields.clientSecret, allowedDomains: ssoFields.allowedDomains };
-      const config = await api<any>(`/api/sso/config/${slug}`, { method: "POST", body, token });
-      setSsoConfig(config);
-    } catch { /* silently fail */ } finally { setSsoSaving(false); }
+      const body = {
+        projectSlug: slug,
+        ssoType: "oidc",
+        oidcIssuer: ssoFields.issuer.trim(),
+        oidcClientId: ssoFields.clientId.trim(),
+        oidcClientSecret: ssoFields.clientSecret,
+        allowedDomains: ssoFields.allowedDomains.split(",").map(domain => domain.trim()).filter(Boolean),
+      };
+      await api("/api/sso/config", { method: "POST", body, token });
+      setSsoType("oidc");
+      setSsoFields({ ...ssoFields, clientSecret: "" });
+    } catch (err) {
+      setSsoError(err instanceof Error ? err.message : "Could not save the OIDC settings.");
+    } finally {
+      setSsoSaving(false);
+    }
   };
 
   // ── Role management handlers ──
@@ -1698,42 +1755,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                 </div>
               </div>
             </div>
-          ) : githubInstallId ? (
-            /* Step 2: Installation detected — enter repo details */
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-                <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--green)", display: "inline-block" }} />
-                <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--green)", fontWeight: 600 }}>
-                  GitHub App installed (ID: {githubInstallId})
-                </p>
-              </div>
-              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 12 }}>
-                Enter the repository you want to connect for auto-deploy.
-              </p>
-              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <input
-                  className="input-field"
-                  placeholder="owner/repository"
-                  value={githubRepoInput}
-                  onChange={(e) => setGithubRepoInput(e.target.value)}
-                  style={{ flex: 1 }}
-                  aria-label="GitHub repository"
-                />
-                <input
-                  className="input-field"
-                  placeholder="main"
-                  value={githubBranch}
-                  onChange={(e) => setGithubBranch(e.target.value)}
-                  style={{ width: 120 }}
-                  aria-label="Branch name"
-                />
-                <button className="btn-primary" onClick={connectGithub} disabled={!githubRepoInput.trim()} style={{ padding: "10px 24px", fontSize: 13 }}>
-                  Connect
-                </button>
-              </div>
-            </div>
           ) : (
-            /* Step 1: No installation — show install button */
             <div>
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 16 }}>
                 Install the Tome Deploy GitHub App to enable automatic deployments on push and PR previews.
@@ -1750,7 +1772,34 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   Install Tome Deploy on GitHub
                 </span>
               </a>
+              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginTop: 20, marginBottom: 12 }}>
+                After you install the app, enter the repository you want to connect.
+              </p>
+              <form onSubmit={connectGithub} style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <input
+                  className="input-field"
+                  placeholder="owner/repository"
+                  value={githubRepoInput}
+                  onChange={(e) => setGithubRepoInput(e.target.value)}
+                  style={{ flex: 1 }}
+                  aria-label="GitHub repository"
+                />
+                <input
+                  className="input-field"
+                  placeholder="main"
+                  value={githubBranch}
+                  onChange={(e) => setGithubBranch(e.target.value)}
+                  style={{ width: 120 }}
+                  aria-label="Branch name"
+                />
+                <button className="btn-primary" type="submit" disabled={!githubRepoInput.trim() || githubConnecting} style={{ padding: "10px 24px", fontSize: 13 }}>
+                  {githubConnecting ? "Connecting…" : "Connect"}
+                </button>
+              </form>
             </div>
+          )}
+          {githubError && (
+            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{githubError}</p>
           )}
         </div>
       </div>
@@ -1760,59 +1809,25 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Single Sign-On (SSO)</h3>
           <div className="card" style={{ padding: 24 }}>
-            {/* Provider radio */}
-            <div style={{ display: "flex", gap: 16, marginBottom: 20 }}>
-              {(["saml", "oidc"] as const).map((type) => (
-                <label key={type} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontFamily: "Inter, sans-serif", fontSize: 14, color: ssoType === type ? "var(--coral)" : "var(--tx2)" }}>
-                  <input
-                    type="radio"
-                    name="sso-type"
-                    checked={ssoType === type}
-                    onChange={() => setSsoType(type)}
-                    style={{ accentColor: "var(--coral)" }}
-                  />
-                  {type === "saml" ? "SAML 2.0" : "OIDC"}
-                </label>
-              ))}
+            {ssoType === "saml" && (
+              <p>SAML sign-in is disabled. The site remains private. Configure OIDC to restore sign-in.</p>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Issuer URL</div>
+                <input className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })} aria-label="OIDC issuer URL" />
+              </div>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client ID</div>
+                <input className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })} aria-label="Client ID" />
+              </div>
+              <div>
+                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client Secret</div>
+                <input className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })} aria-label="Client secret" />
+              </div>
             </div>
 
-            {/* SAML fields */}
-            {ssoType === "saml" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>IdP SSO URL</div>
-                  <input className="input-field" placeholder="https://idp.example.com/sso" value={ssoFields.idpSsoUrl} onChange={(e) => setSsoFields({ ...ssoFields, idpSsoUrl: e.target.value })} aria-label="IdP SSO URL" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>IdP Certificate</div>
-                  <textarea className="input-field" placeholder="Paste X.509 certificate here" value={ssoFields.idpCert} onChange={(e) => setSsoFields({ ...ssoFields, idpCert: e.target.value })} rows={3} style={{ resize: "vertical", fontFamily: '"Fira Code", monospace', fontSize: 12 }} aria-label="IdP certificate" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Entity ID</div>
-                  <input className="input-field" placeholder="urn:example:sp" value={ssoFields.entityId} onChange={(e) => setSsoFields({ ...ssoFields, entityId: e.target.value })} aria-label="Entity ID" />
-                </div>
-              </div>
-            )}
-
-            {/* OIDC fields */}
-            {ssoType === "oidc" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Issuer URL</div>
-                  <input className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })} aria-label="OIDC issuer URL" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client ID</div>
-                  <input className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })} aria-label="Client ID" />
-                </div>
-                <div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client Secret</div>
-                  <input className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })} aria-label="Client secret" />
-                </div>
-              </div>
-            )}
-
-            {/* Allowed domains (shared) */}
+            {/* Allowed domains */}
             <div style={{ marginTop: 12 }}>
               <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Allowed Email Domains</div>
               <input className="input-field" placeholder="example.com, corp.io" value={ssoFields.allowedDomains} onChange={(e) => setSsoFields({ ...ssoFields, allowedDomains: e.target.value })} aria-label="Allowed email domains" />
@@ -1820,36 +1835,23 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
             {/* Save button */}
             <div style={{ marginTop: 20, display: "flex", alignItems: "center", gap: 12 }}>
-              <button className="btn-primary" onClick={saveSso} disabled={ssoSaving} style={{ padding: "10px 24px", fontSize: 13 }}>
+              <button className="btn-primary" onClick={saveSso} disabled={ssoSaving || !ssoFields.issuer.trim() || !ssoFields.clientId.trim() || !ssoFields.clientSecret} style={{ padding: "10px 24px", fontSize: 13 }}>
                 {ssoSaving ? "Saving..." : "Save SSO Configuration"}
               </button>
-              {ssoConfig && (
+              {ssoType === "oidc" && (
                 <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--green)" }}>
                   SSO is active
                 </span>
               )}
             </div>
 
-            {/* SP Metadata URL */}
-            <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--bd)" }}>
-              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>SP Metadata URL</div>
-              <div className="token-box">
-                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {`${API_URL}/api/sso/metadata/${slug}`}
-                </span>
-                <button className="nav-link" onClick={() => navigator.clipboard.writeText(`${API_URL}/api/sso/metadata/${slug}`)} style={{ fontSize: 12, padding: "4px 8px" }} aria-label="Copy SP metadata URL">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                    <rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </div>
-            </div>
+            {ssoError && <p role="alert">{ssoError}</p>}
           </div>
         </div>
       )}
 
       {/* Role Management (only if SSO configured) */}
-      {ssoConfig && (
+      {ssoType && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
           <div className="card" style={{ padding: 24 }}>
@@ -2071,8 +2073,7 @@ function BillingPage({ token, user }: { token: string; user: User }) {
             ))}
           </div>
 
-          {/* Manage billing button for paid plans */}
-          {user.plan !== "community" && (
+          {user.hasBillingAccount && (
             <div style={{ marginTop: 24, paddingTop: 20, borderTop: "1px solid var(--bd)" }}>
               <button className="btn-ghost" onClick={handlePortal} disabled={loading} style={{ fontSize: 13, padding: "10px 20px", borderRadius: 6 }}>
                 {loading ? "Redirecting..." : "Manage Billing →"}

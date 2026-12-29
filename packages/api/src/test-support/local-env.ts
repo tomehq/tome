@@ -1,0 +1,44 @@
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath, URL } from "node:url";
+import { getPlatformProxy, unstable_splitSqlQuery as splitSqlQuery } from "wrangler";
+import type { Env } from "../types.js";
+
+export async function createLocalEnv(): Promise<{ env: Env; dispose: () => Promise<void> }> {
+  const { env: bindings, dispose } = await getPlatformProxy<Pick<Env, "TOME_DB" | "TOME_BUCKET">>({
+    configPath: fileURLToPath(new URL("../../wrangler.toml", import.meta.url)),
+    persist: false,
+    remoteBindings: false,
+  });
+
+  const env: Env = {
+    TOME_DB: bindings.TOME_DB,
+    TOME_BUCKET: bindings.TOME_BUCKET,
+    ENVIRONMENT: "test",
+    STRIPE_SECRET_KEY: "fake",
+    STRIPE_WEBHOOK_SECRET: "fake",
+    CLOUDFLARE_API_TOKEN: "fake",
+    CLOUDFLARE_ZONE_ID: "fake",
+    GITHUB_CLIENT_ID: "fake",
+    GITHUB_CLIENT_SECRET: "fake",
+    GOOGLE_CLIENT_ID: "fake",
+    GOOGLE_CLIENT_SECRET: "fake",
+    GITHUB_APP_ID: "fake",
+    GITHUB_APP_PRIVATE_KEY: "fake",
+    GITHUB_APP_WEBHOOK_SECRET: "fake",
+    SSO_SESSION_SECRET: "fake",
+  };
+
+  try {
+    const migrations = new URL("../../migrations/", import.meta.url);
+    for (const file of (await readdir(migrations)).sort()) {
+      if (!file.endsWith(".sql")) continue;
+      const sql = await readFile(new URL(file, migrations), "utf8");
+      const statements = splitSqlQuery(sql);
+      await env.TOME_DB.batch(statements.map((s) => env.TOME_DB.prepare(s)));
+    }
+    return { env, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}

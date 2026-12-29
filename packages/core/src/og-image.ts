@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { PageRoute } from "./routes.js";
 import type { TomeConfig } from "./config.js";
+import { getSiteAddress } from "./site-address.js";
 
 // ── TYPES ────────────────────────────────────────────────
 
@@ -337,23 +338,22 @@ export function generateOgMetaTags(
   format: "png" | "svg" = "png",
 ): string {
   const fm = route.frontmatter as Record<string, unknown>;
-  const baseUrl = (config.baseUrl || "").replace(/\/$/, "");
-  const basePath = (config.basePath || "").replace(/\/$/, "");
+  const { siteUrl } = getSiteAddress(config);
 
   // Use custom ogImage if set
   let ogImageUrl: string;
   if (fm.ogImage) {
     ogImageUrl = String(fm.ogImage).startsWith("http")
       ? String(fm.ogImage)
-      : `${baseUrl}${basePath}${String(fm.ogImage)}`;
+      : `${siteUrl}${String(fm.ogImage)}`;
   } else {
     const slug = route.id === "index" ? "index" : route.id.replace(/\//g, "-");
-    ogImageUrl = `${baseUrl}${basePath}/og/${slug}.${format}`;
+    ogImageUrl = `${siteUrl}/og/${slug}.${format}`;
   }
 
   const title = route.frontmatter.title;
   const description = route.frontmatter.description || "";
-  const pageUrl = `${baseUrl}${basePath}${route.urlPath}`;
+  const pageUrl = `${siteUrl}${route.urlPath}`;
 
   const tags: string[] = [
     `<meta property="og:title" content="${escapeHtml(title)}" />`,

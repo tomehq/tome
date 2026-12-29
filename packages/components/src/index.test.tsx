@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { Callout, Tabs, Card, CardGroup, Steps, Accordion, PackageManager, TypeTable, FileTree, LinkCard, CardGrid } from "./index.js";
+import { Callout, Tabs, Tab, Card, CardGroup, Steps, Step, Accordion, PackageManager, TypeTable, FileTree, LinkCard, CardGrid } from "./index.js";
 
 // ── Callout ───────────────────────────────────────────────
 
@@ -51,6 +51,25 @@ describe("Tabs", () => {
       </Tabs>
     );
   }
+
+  it("shows the content of a single Tab", () => {
+    render(<Tabs items={["npm"]}><Tab>npm install</Tab></Tabs>);
+    expect(screen.getByText("npm install")).toBeVisible();
+  });
+
+  it("ignores whitespace between Tab elements when matching labels to panels", () => {
+    render(
+      <Tabs items={["npm", "yarn"]}>
+        <Tab>npm install</Tab>{" \n "}
+        <Tab>yarn add</Tab>
+      </Tabs>
+    );
+    expect(screen.getByText("npm install")).toBeVisible();
+    expect(screen.queryByText("yarn add")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "yarn" }));
+    expect(screen.getByText("yarn add")).toBeVisible();
+    expect(screen.queryByText("npm install")).not.toBeInTheDocument();
+  });
 
   it("renders all tab labels", () => {
     renderTabs();
@@ -148,6 +167,30 @@ describe("CardGroup", () => {
 // ── Steps ─────────────────────────────────────────────────
 
 describe("Steps", () => {
+  it("shows the title before the step content without adding a heading", () => {
+    render(
+      <Steps>
+        <Step title="Create project">Run <code>tome init</code>.</Step>
+      </Steps>
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent(/Create project\s*Run tome init\./);
+    expect(screen.getByText("Create project")).toBeVisible();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("skips whitespace when numbering steps with or without titles", () => {
+    render(
+      <Steps>
+        <Step title="Install">Run npm install</Step>{" \n "}
+        <Step>Start the server</Step>
+      </Steps>
+    );
+    const steps = screen.getAllByRole("listitem");
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toHaveTextContent(/^1\s*Install/);
+    expect(steps[1]).toHaveTextContent(/^2\s*Start the server/);
+  });
+
   it("renders step numbers starting at 1", () => {
     render(
       <Steps>

@@ -1,5 +1,177 @@
 import { describe, it, expect, vi } from "vitest";
-import { extractHeadingsFromSource, processMarkdown, parseCodeMeta, enhanceCodeBlock } from "./markdown.js";
+import { createRemarkParser, extractHeadingsFromSource, processMarkdown, parseCodeMeta, enhanceCodeBlock } from "./markdown.js";
+import { extractMdxText } from "./mdx-text.js";
+
+describe("extractMdxText", () => {
+  it("keeps fenced code, nested lists and following headings intact across tabs", () => {
+    const page = extractMdxText([
+      "# Install", "",
+      '<Tabs items={["npm", "yarn"]}>',
+      "  <Tab>",
+      "    ```bash",
+      "    npm install tome",
+      "      echo done",
+      "    ```",
+      "  </Tab>",
+      "  <Tab>",
+      "    - one",
+      "      - nested",
+      "    - two",
+      "  </Tab>",
+      "</Tabs>", "",
+      "## After",
+    ].join("\n"));
+    expect(createRemarkParser().parse(page.markdown).children).toMatchObject([
+      { type: "heading", depth: 1, children: [{ value: "Install" }] },
+      { type: "paragraph", children: [{ value: "npm" }] },
+      { type: "code", lang: "bash", value: "npm install tome\n  echo done" },
+      { type: "paragraph", children: [{ value: "yarn" }] },
+      { type: "list", children: [
+        { type: "listItem", children: [
+          { type: "paragraph", children: [{ value: "one" }] },
+          { type: "list", children: [{ children: [{ children: [{ value: "nested" }] }] }] },
+        ] },
+        { type: "listItem", children: [{ children: [{ value: "two" }] }] },
+      ] },
+      { type: "heading", depth: 2, children: [{ value: "After" }] },
+    ]);
+    expect(page.text).toContain("npm\n\nnpm install tome\n  echo done\n\nyarn");
+  });
+
+  it("keeps the title and both callout paragraphs in the same list item", () => {
+    const { markdown } = extractMdxText([
+      "1. First", "",
+      '   <Callout title="Heads up">', "",
+      "     Take care.", "",
+      "     Read this.", "",
+      "   </Callout>", "",
+      "2. Second",
+    ].join("\n"));
+    expect(createRemarkParser().parse(markdown).children).toMatchObject([
+      { type: "list", ordered: true, children: [
+        { children: ["First", "Heads up", "Take care.", "Read this."].map(value => ({
+          type: "paragraph", children: [{ value }],
+        })) },
+        { children: [{ children: [{ value: "Second" }] }] },
+      ] },
+    ]);
+  });
+
+  it("keeps a component's code and title together inside a blockquote", () => {
+    const { markdown } = extractMdxText([
+      '> <Callout title="Example">',
+      ">   ```js",
+      ">     example()",
+      ">   ```",
+      "> </Callout>",
+    ].join("\n"));
+    expect(createRemarkParser().parse(markdown).children).toMatchObject([
+      { type: "blockquote", children: [
+        { type: "paragraph", children: [{ value: "Example" }] },
+        { type: "code", lang: "js", value: "  example()" },
+      ] },
+    ]);
+  });
+
+  it("pairs inline tab children with their original label positions", () => {
+    const page = extractMdxText([
+      '<Tabs items={["npm", privateName, `yarn`]}>',
+      "  <div>npm install tome</div>",
+      "  <div>other command</div>",
+      "  <div>yarn add tome</div>",
+      "</Tabs>",
+    ].join("\n"));
+    for (const content of [page.markdown, page.text]) {
+      expect(content).toBe("npm\n\nnpm install tome\n\nother command\n\nyarn\n\nyarn add tome");
+    }
+  });
+
+  it("keeps literal field details on one line and skips dynamic properties and spreads", () => {
+    const page = extractMdxText([
+      '<TypeTable name="Options" fields={[',
+      '  { "name": "mode", type: "A | B", required: true, description: `Pick one` },',
+      '  { name: "delay", type: privateData.type, default: 0, description: privateCall() },',
+      '  { name: "verbose", default: false, description: `hide ${privateValue}`, ...privateProps },',
+      '  { [privateKey]: "private", description: "Still visible", required: privateFlag },',
+      '  ...privateFields, privateField, getPrivateField()',
+      "]} />",
+    ].join("\n"));
+    expect(createRemarkParser().parse(page.markdown).children).toMatchObject([
+      { type: "paragraph", children: [{ value: "Options" }] },
+      { type: "list", children: Array.from({ length: 4 }, () => ({ type: "listItem" })) },
+    ]);
+    for (const content of [page.markdown, page.text]) {
+      expect(content).toMatch(/mode.*A \| B.*required.*Pick one/);
+      expect(content).toMatch(/delay.*default.*0/);
+      expect(content).toMatch(/verbose.*default.*false/);
+      expect(content).toContain("Still visible");
+      expect(content).not.toMatch(/private|hide/i);
+    }
+  });
+
+  it("fences samples containing backticks and keeps only static sample content", () => {
+    const page = extractMdxText([
+      "<CodeSamples samples={[",
+      '  { label: "Example", language: "md", code: "```js\\n  x()\\n```" },',
+      '  { label: "Dynamic", code: privateCode(), language: privateLanguage },',
+      '  { label: privateLabel, language: "sh", code: `echo hi` },',
+      "]} />", "",
+      '<Widget samples={[{ code: "private" }]} items={["private"]} fields={[{ name: "private" }]} />', "",
+      "## Next",
+    ].join("\n"));
+    expect(createRemarkParser().parse(page.markdown).children).toMatchObject([
+      { type: "paragraph", children: [{ value: "Example" }] },
+      { type: "code", lang: "md", value: "```js\n  x()\n```" },
+      { type: "paragraph", children: [{ value: "Dynamic" }] },
+      { type: "code", lang: "sh", value: "echo hi" },
+      { type: "heading", children: [{ value: "Next" }] },
+    ]);
+    expect(page.text).toBe("Example\n\n```js\n  x()\n```\n\nDynamic\n\necho hi\n\nNext");
+  });
+
+  it("keeps Markdown inside nested components and reads only static labels", () => {
+    const source = [
+      "---", "title: private metadata", "---",
+      'import Widget from "./private.js"', "",
+      'export const ignored = "private export"', "",
+      "# Getting <em>started</em>", "",
+      "## Choose **one**", "",
+      '<Tabs items={["A", "B"]}>',
+      '<Card title="First card" href="/private" className="private">',
+      "<Steps>", "",
+      "- Read [the guide](/guide)",
+      "- Run `start`", "",
+      "</Steps>",
+      "</Card>",
+      '<Accordion title="More options">', "",
+      "| Option | Value |", "| --- | --- |", "| delay | 20 |", "",
+      "```tsx", "<Example value={test} />", "```", "",
+      "</Accordion>",
+      "</Tabs>", "",
+      '<LinkCard title="Next" description="More details" icon="private" href="/private" />', "",
+      '<Widget label="Visible" title={privateTitle}>Hello {privateValue}world</Widget>', "",
+      "{/* private comment */}", "",
+      '<FileTree.File name="config.js" />', "",
+      '<PackageManager command="npm install demo" />',
+    ].join("\n");
+    const page = extractMdxText(source);
+    expect(page.title).toBe("Getting started");
+    expect(page.headings).toEqual(["Choose one"]);
+    expect(page.markdown).toContain("## Choose **one**");
+    expect(page.markdown).toContain("- Read [the guide](/guide)\n- Run `start`");
+    expect(page.markdown).toContain("| Option | Value |\n| --- | --- |\n| delay | 20 |");
+    expect(page.markdown).toContain("```tsx\n<Example value={test} />\n```");
+    for (const content of [page.markdown, page.text]) {
+      for (const value of ["First card", "More options", "Next", "More details", "Visible", "Hello world", "config.js", "npm install demo"]) {
+        expect(content).toContain(value);
+      }
+      expect(content).not.toMatch(/private|<Tabs|<Card|<Widget|<Steps|<Accordion|className/);
+    }
+    expect(page.text).toContain("Read the guide");
+    expect(page.text).toContain("<Example value={test} />");
+    expect(page.text).not.toMatch(/##|\*\*|\||`|\/guide/);
+  });
+});
 
 describe("extractHeadingsFromSource", () => {
   it("returns empty array for empty source", () => {

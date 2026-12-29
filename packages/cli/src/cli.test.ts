@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   mkdtempSync,
   rmSync,
+  symlinkSync,
   existsSync,
   readFileSync,
   writeFileSync,
@@ -9,13 +10,184 @@ import {
 } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
-import { execSync, spawn } from "child_process";
+import { execSync, spawn, spawnSync } from "child_process";
 import { fileURLToPath } from "url";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = join(__dir, "cli.ts");
 const ROOT = join(__dir, "..", "..", "..");
 const TSX = join(ROOT, "node_modules", ".bin", "tsx");
+
+describe("built CLI link checks", () => {
+  let site: string;
+
+  beforeEach(() => {
+    site = mkdtempSync(join(tmpdir(), "tome-build-"));
+    mkdirSync(join(site, "pages"));
+    mkdirSync(join(site, "public"));
+    writeFileSync(join(site, "index.html"), "<html><head></head><body></body></html>");
+  });
+
+  afterEach(() => rmSync(site, { recursive: true, force: true }));
+
+  function build() {
+    const result = spawnSync(process.execPath, [join(__dir, "../dist/cli.js"), "build"], {
+      cwd: site,
+      encoding: "utf8",
+      // Keep npx pagefind and git off PATH for this isolated build.
+      env: { ...process.env, PATH: "", NO_COLOR: "1" },
+    });
+    if (result.error) throw result.error;
+    return { status: result.status, output: result.stdout + result.stderr };
+  }
+
+  it("checks static MDX links and headings inside JSX, ignoring comments and computed targets", () => {
+    // Import the page through Rollup with the same React runtime as the docs site.
+    symlinkSync(join(ROOT, "packages/docs/node_modules"), join(site, "node_modules"), "junction");
+    writeFileSync(join(site, "index.html"), `
+      <script type="module">
+        import Guide from "virtual:tome/page/guide";
+        console.log(Guide);
+      </script>
+    `);
+    writeFileSync(join(site, "tome.config.mjs"), 'export default { name: "Docs", strictLinks: true }');
+    writeFileSync(join(site, "pages/index.md"), "[nested](/guide#install-1) [explicit](/guide#custom)");
+    writeFileSync(join(site, "pages/guide.mdx"), [
+      "---", "title: Guide", "---",
+      'export const url = "/dynamic"', "",
+      '<a href={url}>computed</a>',
+      '{/* <a href="/commented-out">comment</a> */}', "",
+      "<section>", "", "## Install", "", "## Install", "",
+      '<h3 id={"custom"}>Heading</h3>',
+      '<a href={"/guide"}>literal</a>', "",
+      "[nested](/absent)", "", '<a href={"/missing"}>missing</a>', "</section>",
+    ].join("\n"));
+    const { status, output } = build();
+    expect(output).toContain("2 broken links found (5 total checked)");
+    expect(output).toMatch(/guide.mdx:18\s+→ \/absent/);
+    expect(output).toMatch(/guide.mdx:20\s+→ \/missing/);
+    expect(status).toBe(1);
+  });
+
+  it("omits drafts from navigation and checks remote pages and locale fallbacks", () => {
+    writeFileSync(join(site, "tome.config.mjs"), `
+      export default {
+        name: "Docs", strictLinks: true, math: true,
+        navigation: [{ group: "Docs", pages: ["index", "draft", "remote"] }],
+        i18n: { defaultLocale: "en", locales: ["en", "fr"], fallback: true },
+        contentSources: [{ name: "test", async fetchPages() {
+          return [{ id: "remote", format: "md", content: "## News\\n\\n[fallback](/fr/guide#setup-1)" }];
+        } }],
+      };
+    `);
+    mkdirSync(join(site, "pages/en"));
+    writeFileSync(join(site, "pages/en/index.md"), "[remote](/remote#news)");
+    writeFileSync(join(site, "pages/en/draft.md"), "---\ndraft: true\n---\n# Draft");
+    writeFileSync(join(site, "pages/en/guide.md"), "## Setup\n\n$x^2$\n\n## Setup");
+    const { status, output } = build();
+    expect(output).toContain("5 internal links checked — all valid");
+    expect(status).toBe(0);
+  });
+
+  it("reports links to drafts in content and unknown navigation entries", () => {
+    writeFileSync(join(site, "tome.config.mjs"), `
+      export default { name: "Docs", strictLinks: true,
+        navigation: [{ group: "Docs", pages: ["draft", "unknown"] }] };
+    `);
+    writeFileSync(join(site, "pages/draft.md"), "---\ndraft: true\n---\n# Draft");
+    writeFileSync(join(site, "pages/index.md"), "[draft](/draft)");
+    const { status, output } = build();
+    expect(output).toContain("2 broken links found (2 total checked)");
+    expect(output).toContain('Page "draft" does not exist');
+    expect(output).toContain('Navigation references page "unknown"');
+    expect(status).toBe(1);
+  });
+
+  it("checks snippet and plugin output with line numbers in the original page", () => {
+    mkdirSync(join(site, "snippets"));
+    writeFileSync(join(site, "snippets/shared.md"), "## Included\n\n[bad](/from-snippet)");
+    writeFileSync(join(site, "remark.mjs"), `
+      export default () => async tree => {
+        tree.children.push({ type: "heading", depth: 2, children: [{type: "text", value: "Inserted"}] });
+      };
+    `);
+    writeFileSync(join(site, "rehype.mjs"), `
+      export default () => tree => {
+        tree.children.find(node => node.properties?.id === "original").properties.id = "renamed";
+        tree.children.push({ type: "element", tagName: "a", properties: { href: "/from-plugin" }, children: [] });
+      };
+    `);
+    writeFileSync(join(site, "tome.config.mjs"), `
+      export default { name: "Docs", strictLinks: true, plugins: {
+        remark: [new URL("./remark.mjs", import.meta.url).href],
+        rehype: [new URL("./rehype.mjs", import.meta.url).href],
+      }};
+    `);
+    writeFileSync(join(site, "pages/index.md"), [
+      "---", "title: Test", "---", "## Original", "",
+      '::snippet{file="shared.md"}', "",
+      "[a](/#included) [b](/#inserted) [c](/#renamed) [d](/#original)",
+    ].join("\n"));
+    const { status, output } = build();
+    expect(output).toContain("3 broken links found (6 total checked)");
+    expect(output).toMatch(/index.md:6\s+→ \/from-snippet/);
+    expect(output).toMatch(/index.md:8\s+→ \/#original/);
+    expect(output).toContain("/from-plugin");
+    expect(status).toBe(1);
+  });
+
+  it("checks relative old-version links and absolute links across versions", () => {
+    writeFileSync(join(site, "tome.config.mjs"), `
+      export default { name: "Docs", strictLinks: true,
+        versioning: { current: "v2", versions: ["v2", "v1"] } };
+    `);
+    mkdirSync(join(site, "pages/v1"));
+    mkdirSync(join(site, "pages/v2"));
+    writeFileSync(join(site, "pages/v1/index.md"), "[old](./guide#old) [latest](/guide#new)");
+    writeFileSync(join(site, "pages/v1/guide.md"), "## Old");
+    writeFileSync(join(site, "pages/v2/guide.md"), "## New\n\n[archive](/v1/guide#old)");
+    const { status, output } = build();
+    expect(output).toContain("3 internal links checked — all valid");
+    expect(status).toBe(0);
+  });
+
+  it.each([false, true])("reports post-build errors with strictLinks=%s", strict => {
+    writeFileSync(join(site, "pages/index.md"), "# Home");
+    // Block creation of the image directory and remove the source after bundling.
+    writeFileSync(join(site, "public/og"), "file");
+    writeFileSync(join(site, "tome.config.mjs"), `
+      import { unlinkSync } from "node:fs";
+      export default {
+        name: "Docs",
+        strictLinks: ${strict},
+        tomePlugins: [{ hooks: { buildEnd() { unlinkSync("pages/index.md"); } } }],
+      };
+    `);
+    const { status, output } = build();
+    expect(output).toMatch(/OG image generation skipped\s+Reason: .*og/);
+    expect(output).toMatch(/Link check could not run: .*ENOENT.*index.md/);
+    expect(status).toBe(strict ? 1 : 0);
+  });
+
+  it.each([false, true])("checks generated API routes and static files with strictLinks=%s", strict => {
+    writeFileSync(join(site, "tome.config.mjs"), `
+      export default {
+        name: "Docs", strictLinks: ${strict}, basePath: "/docs/",
+        api: { spec: "api.json", path: "/events" },
+      };
+    `);
+    writeFileSync(join(site, "api.json"), JSON.stringify({
+      openapi: "3.0.0", info: { title: "Events", version: "1" }, paths: {},
+    }));
+    writeFileSync(join(site, "public/file name.pdf"), "contents");
+    writeFileSync(join(site, "pages/index.md"),
+      "[api](/docs/events) [file](/docs/file%20name.pdf#page=2) [missing](/docs/missing.pdf)");
+    const { status, output } = build();
+    expect(output).toContain("1 broken link found (3 total checked)");
+    expect(output).toContain("/docs/missing.pdf");
+    expect(status).toBe(strict ? 1 : 0);
+  });
+});
 
 describe("CLI init command", () => {
   let tmpDir: string;

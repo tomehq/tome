@@ -31,9 +31,9 @@ Present content variants — useful for multiple languages or platform-specific 
 
 ```mdx
 <Tabs items={["npm", "yarn", "pnpm"]}>
-  <div>npm install @tomehq/cli</div>
-  <div>yarn add @tomehq/cli</div>
-  <div>pnpm add @tomehq/cli</div>
+  <Tab>npm install @tomehq/cli</Tab>
+  <Tab>yarn add @tomehq/cli</Tab>
+  <Tab>pnpm add @tomehq/cli</Tab>
 </Tabs>
 ```
 
@@ -41,7 +41,7 @@ Present content variants — useful for multiple languages or platform-specific 
 |------|------|-------------|
 | `items` | `string[]` | Tab labels (required) |
 
-Each child `<div>` maps to a tab in order.
+Each `<Tab>` matches a label in `items`, in order. You can also use other elements, such as `<div>`, for the tab content.
 
 ---
 
@@ -83,22 +83,16 @@ Arranges cards in a responsive grid.
 
 ## Steps
 
-Sequential instructions with numbered indicators.
+`<Steps>` numbers each child in order. You can use `<Step>` or other elements such as `<div>`.
 
 ```mdx
 <Steps>
-  <div>
-    **Create a project**
-    Run `tome init my-docs`.
-  </div>
-  <div>
-    **Install dependencies**
-    Run `npm install`.
-  </div>
+  <Step title="Create a project">Run `tome init my-docs`.</Step>
+  <Step title="Install dependencies">Run `npm install` in `my-docs`.</Step>
 </Steps>
 ```
 
-Each child `<div>` becomes a numbered step. Use bold text on the first line for the step title.
+The optional `title` prop on `<Step>` takes a string. It appears above the content and stays out of the table of contents.
 
 ---
 

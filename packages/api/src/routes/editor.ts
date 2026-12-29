@@ -15,9 +15,17 @@
 
 import { Hono } from "hono";
 import type { Env, User } from "../types.js";
+import { checkRepoAccess, isDotSegment } from "../github-app.js";
+import { isProjectSlug } from "../site-address.js";
 import { syncToGitHub } from "./editor-github.js";
 
 const editor = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+
+const INVALID_PATH_ERROR = 'Page path cannot contain "." or ".." segments';
+
+function isValidPagePath(path: string): boolean {
+  return !path.split("/").some(isDotSegment);
+}
 
 async function getProjectBySlug(db: D1Database, slug: string, userId: string): Promise<{ id: string } | null> {
   return db.prepare(
@@ -85,6 +93,9 @@ editor.post("/pages", async (c) => {
 
   // Normalize path: strip leading/trailing slashes, lowercase
   const path = body.path.replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (!isValidPagePath(path)) {
+    return c.json({ error: INVALID_PATH_ERROR }, 400);
+  }
 
   const project = await getProjectBySlug(c.env.TOME_DB, body.projectSlug, user.id);
   if (!project) {
@@ -211,6 +222,11 @@ editor.post("/pages/:id/publish", async (c) => {
     return c.json({ error: "Page not found" }, 404);
   }
 
+  // Pages saved before paths were validated can still hold such a path.
+  if (!isValidPagePath(page.path)) {
+    return c.json({ error: INVALID_PATH_ERROR }, 400);
+  }
+
   // Build the markdown file with frontmatter
   const fm = JSON.parse(page.frontmatter || "{}");
   fm.title = page.title;
@@ -222,26 +238,24 @@ editor.post("/pages/:id/publish", async (c) => {
 
   // Check if project has a connected GitHub repo
   const ghInfo = await c.env.TOME_DB.prepare(
-    "SELECT github_repo, github_installation_id, github_branch FROM projects WHERE id = ?",
+    "SELECT github_repo, github_branch FROM projects WHERE id = ?",
   ).bind(page.project_id).first<{
     github_repo: string | null;
-    github_installation_id: number | null;
     github_branch: string | null;
   }>();
 
-  const isGitConnected = !!(ghInfo?.github_repo && ghInfo.github_installation_id);
-
   let commitSha: string | undefined;
 
-  if (isGitConnected) {
+  if (ghInfo?.github_repo) {
     // ── Git-connected: commit to GitHub, let webhook handle deploy ──
-    const [owner, repo] = ghInfo!.github_repo!.split("/");
+    const access = await checkRepoAccess(c.env, user.github_user_id, ghInfo.github_repo);
+    if (!access.allowed) {
+      return c.json({ error: access.reason }, 403);
+    }
+
     const result = await syncToGitHub({
-      env: c.env,
-      owner,
-      repo,
-      branch: ghInfo!.github_branch || "main",
-      installationId: ghInfo!.github_installation_id!,
+      grant: access.grant,
+      branch: ghInfo.github_branch || "main",
       filePath,
       content: markdown,
       commitMessage: `docs: update ${page.path} via Tome editor`,
@@ -257,6 +271,9 @@ editor.post("/pages/:id/publish", async (c) => {
     // This prevents the dual source of truth problem.
   } else {
     // ── Non-Git: write directly to R2 for immediate deploy ──
+    if (!isProjectSlug(page.project_slug)) {
+      return c.json({ error: "Invalid project slug" }, 400);
+    }
     const r2Key = `sites/${page.project_slug}/${filePath}`;
     await c.env.TOME_BUCKET.put(r2Key, markdown, {
       customMetadata: { deploymentId: "editor", hash: "" },
@@ -272,7 +289,7 @@ editor.post("/pages/:id/publish", async (c) => {
   return c.json({
     ok: true,
     status: "published",
-    method: isGitConnected ? "github" : "direct",
+    method: ghInfo?.github_repo ? "github" : "direct",
     url: `https://${page.project_slug}.tome.center/${page.path}`,
     commitSha,
   });
@@ -319,9 +336,13 @@ editor.delete("/pages/:id", async (c) => {
     return c.json({ error: "Page not found" }, 404);
   }
 
-  // Delete from R2
-  const r2Key = `sites/${page.project_slug}/pages/${page.path}.md`;
-  await c.env.TOME_BUCKET.delete(r2Key).catch(() => {});
+  // Legacy slugs can point inside another site's R2 prefix.
+  if (isProjectSlug(page.project_slug) && isValidPagePath(page.path)) {
+    const r2Key = `sites/${page.project_slug}/pages/${page.path}.md`;
+    await c.env.TOME_BUCKET.delete(r2Key).catch((err) => {
+      console.error("Failed to delete the editor page from R2:", err);
+    });
+  }
 
   // Delete versions first (FK constraint)
   await c.env.TOME_DB.prepare(

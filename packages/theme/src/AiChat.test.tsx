@@ -19,7 +19,7 @@ beforeAll(() => {
 // ── Shared helpers ───────────────────────────────────────
 const defaultProps = {
   provider: "openai" as const,
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna",
 };
 
 function renderChat(overrides: Partial<React.ComponentProps<typeof AiChat>> = {}) {
@@ -72,6 +72,8 @@ describe("AiChat API key handling", () => {
     fireEvent.click(screen.getByTestId("ai-chat-button"));
     expect(screen.getByTestId("ai-chat-no-key")).toBeInTheDocument();
     expect(screen.getByText("AI not configured")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-chat-no-key")).toHaveTextContent("tome dev");
+    expect(screen.getByTestId("ai-chat-no-key")).not.toHaveTextContent("tome build");
   });
 
   it("does not show 'Set API key' message when key is provided", () => {
@@ -276,7 +278,7 @@ describe("AiChat provider handling", () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: () => Promise.resolve({
-        content: [{ text: "Anthropic response" }],
+        content: [{ type: "text", text: "Anthropic response" }],
       }),
     }) as any;
 

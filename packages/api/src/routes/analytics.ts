@@ -54,9 +54,15 @@ analytics.get("/summary", async (c) => {
     return c.json({ error: "Missing siteId query parameter" }, 400);
   }
 
-  // Calculate date cutoff from range
+  // Events use slugs, which can be reused after a project is deleted.
   const days = parseInt(range) || 30;
-  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+  const project = await c.env.TOME_DB.prepare(
+    "SELECT MAX(created_at, datetime('now', ?)) AS cutoff FROM projects WHERE slug = ? AND user_id = ?"
+  ).bind(`${-days} days`, siteId, c.get("user").id).first<{ cutoff: string }>();
+  if (!project) {
+    return c.json({ error: "Project not found" }, 404);
+  }
+  const { cutoff } = project;
 
   // Total page views
   const pvCount = await c.env.TOME_DB.prepare(

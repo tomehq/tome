@@ -52,26 +52,6 @@ export interface PreviewDeployment {
 // ── HELPERS ──────────────────────────────────────────────
 
 /**
- * Convert a git branch name to a URL-safe slug.
- * e.g., "feature/add-auth" → "feature-add-auth"
- *       "dependabot/npm_and_yarn/..." → "dependabot-npm-and-yarn"
- */
-export function slugifyBranch(branch: string): string {
-  return branch
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")   // Replace non-alphanumeric sequences with dashes
-    .replace(/^-|-$/g, "")         // Trim leading/trailing dashes
-    .slice(0, 50);                 // Limit length for DNS-safe subdomain
-}
-
-/**
- * Generate the preview URL for a branch.
- */
-export function getPreviewUrl(branchSlug: string, projectSlug: string, baseDomain: string = "tome.center"): string {
-  return `https://${branchSlug}.preview.${projectSlug}.${baseDomain}`;
-}
-
-/**
  * Calculate the expiry date for a preview deployment.
  */
 export function getExpiryDate(daysFromNow: number = 7): string {
@@ -189,7 +169,6 @@ function escapeHtml(s: string): string {
  * Similar to deployToCloud but includes branch metadata and preview URL.
  */
 export async function deployPreview(config: PreviewConfig, outDir: string): Promise<PreviewResult> {
-  const branchSlug = slugifyBranch(config.branch);
   const expiresAt = getExpiryDate(config.expiresInDays ?? 7);
 
   // Collect files
@@ -217,7 +196,6 @@ export async function deployPreview(config: PreviewConfig, outDir: string): Prom
 
   // Step 1: Start preview deployment
   console.log(`  Starting preview deployment (${files.size} files, ${sizeKb} KB)...`);
-  console.log(`  Branch: ${config.branch} → ${branchSlug}`);
 
   const startRes = await fetch(`${config.apiUrl}/api/deploy/start`, {
     method: "POST",
@@ -230,7 +208,6 @@ export async function deployPreview(config: PreviewConfig, outDir: string): Prom
       files: manifest,
       preview: true,
       branch: config.branch,
-      branchSlug,
       prNumber: config.prNumber,
       commitSha: config.commitSha,
       expiresAt,
@@ -242,12 +219,17 @@ export async function deployPreview(config: PreviewConfig, outDir: string): Prom
     throw new Error(`Preview deploy failed: ${(err as { error: string }).error}`);
   }
 
-  const { deploymentId, needed, skipped } = (await startRes.json()) as {
+  const { deploymentId, needed, skipped, previewUrl } = (await startRes.json()) as {
+    previewUrl?: string;
     deploymentId: string;
     needed: string[];
     total: number;
     skipped: number;
   };
+
+  if (typeof previewUrl !== "string" || !previewUrl.trim()) {
+    throw new Error("This API does not support preview deployments. Stopped before uploading to protect production.");
+  }
 
   if (skipped > 0) {
     console.log(`  Skipping ${skipped} unchanged files`);
@@ -298,8 +280,7 @@ export async function deployPreview(config: PreviewConfig, outDir: string): Prom
     throw new Error(`Finalize failed: ${(err as { error: string }).error}`);
   }
 
-  const result = (await finalizeRes.json()) as { url: string; deploymentId: string; previewUrl?: string };
-  const previewUrl = result.previewUrl || getPreviewUrl(branchSlug, config.slug);
+  const result = (await finalizeRes.json()) as { url: string; deploymentId: string };
 
   console.log("  Preview deploy complete!");
 

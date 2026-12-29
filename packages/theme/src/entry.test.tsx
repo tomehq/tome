@@ -133,32 +133,6 @@ vi.mock("./routing.js", () => ({
   pageIdToPath: vi.fn().mockReturnValue("/docs/"),
 }));
 
-// ── Mock @tomehq/components ──────────────────────────────
-const MockApiReference = (p: any) => <div data-testid="api-ref">{JSON.stringify(p)}</div>;
-
-vi.mock("@tomehq/components", () => ({
-  Callout: (p: any) => <div>{p.children}</div>,
-  Tabs: (p: any) => <div>{p.children}</div>,
-  Card: (p: any) => <div>{p.children}</div>,
-  CardGroup: (p: any) => <div>{p.children}</div>,
-  Steps: (p: any) => <div>{p.children}</div>,
-  Accordion: (p: any) => <div>{p.children}</div>,
-  ChangelogTimeline: (p: any) => <div>{p.children}</div>,
-  PackageManager: () => <div />,
-  TypeTable: () => <div />,
-  FileTree: Object.assign(() => <div />, { File: () => <div />, Folder: () => <div /> }),
-  CodeSamples: () => <div />,
-  LinkCard: () => <div />,
-  CardGrid: () => <div />,
-  ApiReference: MockApiReference,
-  AsyncApiReference: (p: any) => <div data-testid="async-api-ref" />,
-  ProtocolBadge: () => <div />,
-  DirectionBadge: () => <div />,
-  ChannelCard: () => <div />,
-  MessageBlock: () => <div />,
-  AsyncParameterTable: () => <div />,
-}));
-
 // ── Global stubs ─────────────────────────────────────────
 beforeEach(() => {
   capturedShellProps = null;
@@ -290,14 +264,17 @@ describe("entry.tsx — Shell prop wiring", () => {
 
   // ── MDX COMPONENTS ─────────────────────────────────────
 
-  it("passes mdxComponents record", async () => {
+  it("provides the built-in MDX components to every page", async () => {
     await renderApp();
-    expect(capturedShellProps.mdxComponents).toBeDefined();
-    expect(typeof capturedShellProps.mdxComponents).toBe("object");
-    expect(capturedShellProps.mdxComponents.Callout).toBeDefined();
-    expect(capturedShellProps.mdxComponents.Tabs).toBeDefined();
-    expect(capturedShellProps.mdxComponents.Steps).toBeDefined();
-    expect(capturedShellProps.mdxComponents.FileTree).toBeDefined();
+    const { mdxComponents } = capturedShellProps;
+    expect(typeof mdxComponents).toBe("object");
+    for (const name of [
+      "Callout", "Tabs", "Tab", "Card", "CardGroup", "Steps", "Step", "Accordion",
+      "ChangelogTimeline", "PackageManager", "TypeTable", "FileTree",
+      "FileTree.File", "FileTree.Folder", "CodeSamples", "LinkCard", "CardGrid",
+    ]) {
+      expect(mdxComponents).toHaveProperty(name, expect.any(Function));
+    }
   });
 
   // ── VERSIONING ─────────────────────────────────────────

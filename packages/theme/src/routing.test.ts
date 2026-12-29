@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pathnameToPageId, pageIdToPath } from "./routing.js";
+import { parseInternalHref, pathnameToPageId, pageIdToPath } from "./routing.js";
 import type { MinimalRoute } from "./routing.js";
 
 // ── Shared fixtures ──────────────────────────────────────
@@ -14,9 +14,58 @@ const routes: MinimalRoute[] = [
   { id: "v1/quickstart", urlPath: "/v1/quickstart" },
 ];
 
-// ── pathnameToPageId ─────────────────────────────────────
+describe("page names in URLs", () => {
+  const names = ["インストール", "getting started", "bad%2"];
+  const pages = names.map(id => ({ id, urlPath: "/" + id }));
+
+  it("resolves links with Unicode, spaces and literal percent signs", () => {
+    for (const id of names) {
+      expect.soft(parseInternalHref(`/docs/${id}#a`, "/docs/", pages)).toEqual({
+        id, search: "", hash: "#a",
+      });
+    }
+  });
+
+  it("matches encoded paths on reload and keeps malformed escapes intact", () => {
+    expect.soft(pathnameToPageId("/docs/" + encodeURIComponent("インストール"), "/docs/", pages)).toBe("インストール");
+    expect.soft(pathnameToPageId("/docs/getting%20started", "/docs/", pages)).toBe("getting started");
+    expect(pathnameToPageId("/docs/bad%2", "/docs/", pages)).toBe("bad%2");
+  });
+});
+
+describe("parseInternalHref", () => {
+  it.each([
+    ["/docs/", "index"],
+    ["/docs", "index"],
+    ["/docs/quickstart/", "quickstart"],
+    ["/docs/quickstart/index.html", "quickstart"],
+    ["https://example.org/docs/quickstart.html", "quickstart"],
+    ["./quickstart.md", "quickstart"],
+    ["quickstart.mdx", "quickstart"],
+    ["/docs-old/x", "docs-old/x"],
+  ])("separates the path from the search and hash in %s", (href, id) => {
+    expect(parseInternalHref(href + "?q=a%20b#caf%C3%A9", "/docs/")).toEqual({
+      id, search: "?q=a%20b", hash: "#caf%C3%A9",
+    });
+  });
+
+  it("uses the route ID for a version index returned by search", () => {
+    expect(parseInternalHref("/docs/v1/index.html#intro", "/docs", routes)).toEqual({
+      id: "v1/index", search: "", hash: "#intro",
+    });
+  });
+
+  it("keeps a malformed fragment intact", () => {
+    expect(parseInternalHref("/guide#bad%2", "/")).toEqual({ id: "guide", search: "", hash: "#bad%2" });
+  });
+});
 
 describe("pathnameToPageId", () => {
+  it("only strips the base at a path boundary", () => {
+    const lookalike = { id: "docs-old/x", urlPath: "/docs-old/x" };
+    expect(pathnameToPageId("/docs-old/x", "/docs", [lookalike])).toBe(lookalike.id);
+  });
+
   const basePath = "/docs";
 
   it("resolves root path to index", () => {

@@ -3,6 +3,25 @@ import type { Env, User } from "../types.js";
 
 const authRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
+interface GitHubEmail {
+  email: string;
+  primary: boolean;
+  verified: boolean;
+}
+
+/**
+ * Choose the email that identifies a GitHub user's Tome account.
+ * Only verified emails count, because this email gives access to the account that has it.
+ */
+function pickVerifiedEmail(emails: GitHubEmail[], profileEmail?: string | null): string | undefined {
+  const verified = emails.filter((e) => e.verified === true);
+  // Older Tome accounts used the public profile email, even when it wasn't primary.
+  const chosen = verified.find((e) => e.email === profileEmail)
+    ?? verified.find((e) => e.primary)
+    ?? verified[0];
+  return chosen?.email;
+}
+
 // ── GET /providers — list available OAuth providers ────
 authRoutes.get("/providers", async (c) => {
   const providers: Array<{ id: string; name: string; authorizeUrl: string }> = [];
@@ -43,9 +62,11 @@ authRoutes.post("/oauth/callback", async (c) => {
     return c.json({ error: "Missing provider or code" }, 400);
   }
 
+  let existingUser: User | null = null;
   let email: string;
   let name: string | null = null;
   let avatarUrl: string | null = null;
+  let githubUserId: number | null = null;
 
   try {
     if (provider === "github") {
@@ -74,23 +95,31 @@ authRoutes.post("/oauth/callback", async (c) => {
       const userRes = await fetch("https://api.github.com/user", {
         headers: { Authorization: `Bearer ${tokenData.access_token}`, "User-Agent": "Tome/1.0" },
       });
-      const userData = await userRes.json() as { email?: string; name?: string; login?: string; avatar_url?: string };
+      const userData = await userRes.json() as { id?: number; email?: string | null; name?: string; login?: string; avatar_url?: string };
+      if (!userData.id) {
+        throw new Error(`GitHub returned no account id (${userRes.status})`);
+      }
 
-      // Fetch primary email if not public
-      if (!userData.email) {
+      githubUserId = userData.id;
+      existingUser = await c.env.TOME_DB.prepare("SELECT * FROM users WHERE github_user_id = ?")
+        .bind(githubUserId).first<User>();
+
+      if (existingUser) {
+        email = existingUser.email;
+      } else {
+        // GitHub's public profile does not say whether the email is verified.
         const emailRes = await fetch("https://api.github.com/user/emails", {
           headers: { Authorization: `Bearer ${tokenData.access_token}`, "User-Agent": "Tome/1.0" },
         });
-        const emails = await emailRes.json() as Array<{ email: string; primary: boolean; verified: boolean }>;
-        const primary = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified) || emails[0];
-        if (!primary) {
-          return c.json({ error: "No verified email found on GitHub account" }, 400);
+        if (!emailRes.ok) {
+          throw new Error(`GitHub answered ${emailRes.status} to the email request`);
         }
-        email = primary.email;
-      } else {
-        email = userData.email;
+        const verifiedEmail = pickVerifiedEmail(await emailRes.json() as GitHubEmail[], userData.email);
+        if (!verifiedEmail) {
+          return c.json({ error: "No verified email found on GitHub account. Verify an email address on GitHub, then sign in again." }, 400);
+        }
+        email = verifiedEmail;
       }
-
       name = userData.name || userData.login || null;
       avatarUrl = userData.avatar_url || null;
 
@@ -121,10 +150,13 @@ authRoutes.post("/oauth/callback", async (c) => {
       const userRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
         headers: { Authorization: `Bearer ${tokenData.access_token}` },
       });
-      const userData = await userRes.json() as { email?: string; name?: string; picture?: string };
+      const userData = await userRes.json() as { email?: string; verified_email?: boolean; name?: string; picture?: string };
 
       if (!userData.email) {
         return c.json({ error: "No email found on Google account" }, 400);
+      }
+      if (userData.verified_email !== true) {
+        return c.json({ error: "The email on this Google account is not verified. Verify it with Google, then sign in again." }, 400);
       }
 
       email = userData.email;
@@ -135,15 +167,23 @@ authRoutes.post("/oauth/callback", async (c) => {
       return c.json({ error: "Unknown provider" }, 400);
     }
 
-    // Find or create user by email
-    const existingUser = await c.env.TOME_DB.prepare(
-      "SELECT * FROM users WHERE email = ?"
-    ).bind(email).first<User>();
+    existingUser ??= await c.env.TOME_DB.prepare("SELECT * FROM users WHERE email = ?")
+      .bind(email).first<User>();
 
     if (existingUser) {
-      // Update name and avatar if missing
+      if (githubUserId !== null && existingUser.github_user_id !== githubUserId) {
+        // Guard the write too, in case two first sign-ins race for this email.
+        const link = await c.env.TOME_DB.prepare(
+          `UPDATE users SET github_user_id = ?, updated_at = datetime('now')
+           WHERE id = ? AND (github_user_id IS NULL OR github_user_id = ?)`,
+        ).bind(githubUserId, existingUser.id, githubUserId).run();
+        if (link.meta.changes === 0) {
+          return c.json({ error: "This email is already linked to a different GitHub account." }, 409);
+        }
+      }
+
       const updates: string[] = [];
-      const values: (string | null)[] = [];
+      const values: string[] = [];
       if (name && !existingUser.name) {
         updates.push("name = ?");
         values.push(name);
@@ -171,8 +211,8 @@ authRoutes.post("/oauth/callback", async (c) => {
     const token = `tome_${crypto.randomUUID().replace(/-/g, "")}`;
 
     await c.env.TOME_DB.prepare(
-      "INSERT INTO users (id, email, name, avatar_url, api_token) VALUES (?, ?, ?, ?, ?)"
-    ).bind(id, email, name, avatarUrl, token).run();
+      "INSERT INTO users (id, email, name, avatar_url, api_token, github_user_id) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(id, email, name, avatarUrl, token, githubUserId).run();
 
     return c.json({ token, userId: id, email });
 
@@ -218,6 +258,7 @@ authRoutes.get("/me", async (c) => {
     name: user.name,
     avatarUrl: user.avatar_url,
     plan: user.plan,
+    hasBillingAccount: Boolean(user.stripe_customer_id),
     createdAt: user.created_at,
   });
 });

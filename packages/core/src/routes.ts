@@ -41,6 +41,10 @@ export interface PageRoute {
   locale?: string;
 }
 
+export function versionPrefixFor(route: PageRoute, config: TomeConfig): string {
+  return route.version && route.version !== config.versioning?.current ? `${route.version}/` : "";
+}
+
 export interface NavigationItem {
   title: string;
   id: string;

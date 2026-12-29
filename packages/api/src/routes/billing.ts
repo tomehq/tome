@@ -21,7 +21,7 @@ const PLAN_PRICES: Record<string, number> = {
 async function ensureStripePrice(
   stripe: Stripe,
   planId: string,
-): Promise<string> {
+): Promise<Stripe.Price> {
   const price = PLAN_PRICES[planId];
   if (!price) throw new Error(`No pricing defined for plan: ${planId}`);
 
@@ -31,7 +31,7 @@ async function ensureStripePrice(
   });
 
   if (existingPrices.data.length > 0) {
-    return existingPrices.data[0].id;
+    return existingPrices.data[0];
   }
 
   // Search for an existing product
@@ -53,75 +53,152 @@ async function ensureStripePrice(
   }
 
   // Create the recurring monthly price
-  const newPrice = await stripe.prices.create({
+  return stripe.prices.create({
     product: productId,
     unit_amount: price,
     currency: "usd",
     recurring: { interval: "month" },
     metadata: { tome_plan: planId },
   });
-
-  return newPrice.id;
 }
 
-// ── POST /checkout — create Stripe Checkout session ──────
+// Use a dedicated configuration so plan changes work independently of the default portal.
+async function planChangeConfiguration(stripe: Stripe, current: Stripe.Price, next: Stripe.Price) {
+  const prices = [current, next].sort((a, b) => a.id.localeCompare(b.id));
+  const key = prices.map(price => price.id).join(":");
+  for await (const config of stripe.billingPortal.configurations.list({ active: true, limit: 100 })) {
+    if (config.metadata?.tome_prices === key) return config.id;
+  }
+
+  const config = await stripe.billingPortal.configurations.create({
+    metadata: { tome_prices: key },
+    features: {
+      subscription_update: {
+        enabled: true,
+        default_allowed_updates: ["price"],
+        products: prices.map(price => ({
+          product: typeof price.product === "string" ? price.product : price.product.id,
+          prices: [price.id],
+        })),
+        proration_behavior: "create_prorations",
+        trial_update_behavior: "continue_trial",
+      },
+    },
+  }, { idempotencyKey: "tome-portal:" + key });
+  return config.id;
+}
+
+async function subscriptionHistory(stripe: Stripe, customer: string) {
+  const running: Stripe.Subscription[] = [];
+  let firstSubscription = true;
+  for await (const sub of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
+    firstSubscription = false;
+    if (sub.status !== "canceled" && sub.status !== "incomplete_expired") running.push(sub);
+  }
+  return { running, firstSubscription };
+}
+
+// ── POST /checkout — start a subscription or confirm a plan change ──────
 billing.post("/checkout", async (c) => {
   const user = c.get("user");
   const { planId, successUrl, cancelUrl } = await c.req.json<{
     planId: string;
     successUrl: string;
     cancelUrl: string;
-    annual?: boolean;
   }>();
 
-  if (!PLAN_PRICES[planId]) {
+  if (planId !== "cloud" && planId !== "team") {
     return c.json({ error: `Unknown plan: ${planId}` }, 400);
-  }
-
-  if (user.plan === planId) {
-    return c.json({ error: "You are already on this plan" }, 400);
   }
 
   const stripe = new Stripe(c.env.STRIPE_SECRET_KEY);
 
-  // Ensure the Stripe product/price exists (auto-creates if missing)
-  let priceId: string;
-  try {
-    priceId = await ensureStripePrice(stripe, planId);
-  } catch (err) {
-    console.error("Failed to ensure Stripe price:", err);
-    return c.json({ error: "Failed to initialize plan pricing" }, 500);
-  }
-
-  // Find or create Stripe customer
   let customerId = user.stripe_customer_id;
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: user.email,
-      metadata: { tome_user_id: user.id },
+  let step = "create Stripe customer";
+  try {
+    if (!customerId && user.plan === "community") {
+      const customer = await stripe.customers.create({
+        email: user.email,
+        metadata: { tome_user_id: user.id },
+      }, { idempotencyKey: "tome-customer:" + user.id });
+
+      // A concurrent checkout may have linked the account since authentication.
+      step = "link Stripe customer";
+      customerId = await c.env.TOME_DB.prepare(
+        `UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), updated_at = datetime('now')
+         WHERE id = ? RETURNING stripe_customer_id`,
+      ).bind(customer.id, user.id).first<string>("stripe_customer_id");
+      if (!customerId) return c.json({ error: "Account no longer exists" }, 409);
+    }
+
+    step = "list Stripe subscriptions";
+    const { running, firstSubscription } = customerId
+      ? await subscriptionHistory(stripe, customerId)
+      : { running: [], firstSubscription: true };
+
+    const [subscription] = running;
+    const item = subscription?.items.data[0];
+    const currentPlan = item?.price.metadata.tome_plan ?? subscription?.metadata.tome_plan;
+    if (subscription) {
+      if (running.length > 1 || subscription.items.data.length !== 1 ||
+          !["active", "trialing", "past_due"].includes(subscription.status) ||
+          (currentPlan !== "cloud" && currentPlan !== "team")) {
+        return c.json({ error: "Review your existing subscriptions in the billing portal before changing plans." }, 409);
+      }
+      if (currentPlan === planId && subscription.status === "past_due") {
+        return c.json({ error: "Your last payment failed. Update your payment details in the billing portal." }, 400);
+      }
+    }
+    if (currentPlan === planId || user.plan === planId) {
+      return c.json({ error: "You are already on this plan" }, 400);
+    }
+
+    if (!customerId || (!subscription && user.plan !== "community")) {
+      return c.json({ error: "Could not match your paid plan to a Stripe subscription. Contact support." }, 409);
+    }
+
+    step = "load Stripe price";
+    const price = await ensureStripePrice(stripe, planId);
+    if (subscription) {
+      step = "configure Stripe billing portal";
+      const configuration = await planChangeConfiguration(stripe, item.price, price);
+      step = "start Stripe plan change";
+      const session = await stripe.billingPortal.sessions.create({
+        customer: customerId,
+        configuration,
+        return_url: cancelUrl,
+        flow_data: {
+          type: "subscription_update_confirm",
+          subscription_update_confirm: {
+            subscription: subscription.id,
+            items: [{ id: item.id, price: price.id, quantity: item.quantity }],
+          },
+          after_completion: { type: "redirect", redirect: { return_url: successUrl } },
+        },
+      });
+      return c.json({ url: session.url, sessionId: session.id });
+    }
+
+    step = "start Stripe Checkout";
+    const session = await stripe.checkout.sessions.create({
+      customer: customerId,
+      mode: "subscription",
+      line_items: [{ price: price.id, quantity: 1 }],
+      subscription_data: {
+        ...(firstSubscription && { trial_period_days: 14 }),
+        metadata: { tome_plan: planId, tome_user_id: user.id },
+      },
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+      allow_promotion_codes: true,
     });
-    customerId = customer.id;
-    await c.env.TOME_DB.prepare(
-      "UPDATE users SET stripe_customer_id = ?, updated_at = datetime('now') WHERE id = ?",
-    )
-      .bind(customerId, user.id)
-      .run();
+
+    return c.json({ url: session.url, sessionId: session.id });
+  } catch (err) {
+    const error = err as Stripe.errors.StripeError;
+    console.error(`Failed to ${step}`, { name: error?.name, code: error?.code, requestId: error?.requestId });
+    return c.json({ error: "Could not start billing. Check your billing details and try again." }, 502);
   }
-
-  const session = await stripe.checkout.sessions.create({
-    customer: customerId,
-    mode: "subscription",
-    line_items: [{ price: priceId, quantity: 1 }],
-    subscription_data: {
-      trial_period_days: 14,
-      metadata: { tome_plan: planId, tome_user_id: user.id },
-    },
-    success_url: successUrl,
-    cancel_url: cancelUrl,
-    allow_promotion_codes: true,
-  });
-
-  return c.json({ url: session.url, sessionId: session.id });
 });
 
 // ── POST /portal — create Stripe Customer Portal session ─
@@ -134,93 +211,17 @@ billing.post("/portal", async (c) => {
   }
 
   const stripe = new Stripe(c.env.STRIPE_SECRET_KEY);
-  const session = await stripe.billingPortal.sessions.create({
-    customer: user.stripe_customer_id,
-    return_url: returnUrl,
-  });
-
-  return c.json({ url: session.url });
-});
-
-// ── POST /setup — one-time Stripe initialization ────────
-// Creates products, prices, webhook endpoint, and portal config.
-// Should be called once after deploying with a valid Stripe key.
-billing.post("/setup", async (c) => {
-  const stripe = new Stripe(c.env.STRIPE_SECRET_KEY);
-
-  const results: Record<string, { productId: string; priceId: string }> = {};
-
-  for (const [planId] of Object.entries(PLAN_PRICES)) {
-    const priceId = await ensureStripePrice(stripe, planId);
-
-    // Retrieve the price to get the product ID
-    const priceObj = await stripe.prices.retrieve(priceId);
-    results[planId] = {
-      productId: priceObj.product as string,
-      priceId,
-    };
-  }
-
-  // Create webhook endpoint (if it doesn't already exist)
-  const webhookUrl = `https://api.tome.center/api/webhooks/stripe`;
-  let webhookResult: { id: string; secret?: string } | null = null;
-
   try {
-    const existingWebhooks = await stripe.webhookEndpoints.list({ limit: 100 });
-    const existing = existingWebhooks.data.find((w) => w.url === webhookUrl);
-
-    if (existing) {
-      webhookResult = { id: existing.id };
-    } else {
-      const webhook = await stripe.webhookEndpoints.create({
-        url: webhookUrl,
-        enabled_events: [
-          "checkout.session.completed",
-          "customer.subscription.updated",
-          "customer.subscription.deleted",
-        ],
-      });
-      webhookResult = { id: webhook.id, secret: webhook.secret ?? undefined };
-    }
-  } catch (err) {
-    console.error("Webhook setup error:", err);
-  }
-
-  // Configure customer portal
-  let portalConfigured = false;
-  try {
-    const productPrices = Object.entries(results).map(([, r]) => ({
-      product: r.productId,
-      prices: [r.priceId],
-    }));
-
-    await stripe.billingPortal.configurations.create({
-      business_profile: {
-        headline: "Manage your Tome subscription",
-      },
-      features: {
-        subscription_cancel: { enabled: true, mode: "at_period_end" },
-        subscription_update: {
-          enabled: true,
-          default_allowed_updates: ["price"],
-          proration_behavior: "create_prorations",
-          products: productPrices,
-        },
-      },
+    const session = await stripe.billingPortal.sessions.create({
+      customer: user.stripe_customer_id,
+      return_url: returnUrl,
     });
-    portalConfigured = true;
+    return c.json({ url: session.url });
   } catch (err) {
-    console.error("Portal config error:", err);
+    const error = err as Stripe.errors.StripeError;
+    console.error("Failed to open Stripe billing portal", { name: error?.name, code: error?.code, requestId: error?.requestId });
+    return c.json({ error: "Could not open the billing portal. Please try again." }, 502);
   }
-
-  return c.json({
-    products: results,
-    webhook: webhookResult,
-    portalConfigured,
-    message: webhookResult?.secret
-      ? "Save the webhook secret as STRIPE_WEBHOOK_SECRET via: wrangler secret put STRIPE_WEBHOOK_SECRET"
-      : "Webhook already exists. Products and portal configured.",
-  });
 });
 
 export { billing };

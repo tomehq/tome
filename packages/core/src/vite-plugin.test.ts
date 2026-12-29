@@ -1,6 +1,7 @@
-import { describe, it, expect, afterAll, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
 import { resolve } from "path";
-import { mkdirSync, writeFileSync, rmSync, existsSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { build, resolveConfig } from "vite";
 import tomePlugin from "./vite-plugin.js";
 
 // ── OpenAPI JSON spec fixture ────────────────────────────
@@ -23,7 +24,7 @@ const OPENAPI_JSON = JSON.stringify({
 // Each test gets a unique temp dir to avoid ESM module cache collisions
 // (Node caches dynamic import() by URL, so re-using the same path
 // for tome.config.js returns stale config from a previous test).
-const TMP_BASE = resolve(__dirname, "../.test-tmp-vite-plugin");
+const TMP_BASE = mkdtempSync(resolve(__dirname, "../.test-tmp-vite-plugin-"));
 let testCounter = 0;
 
 function getTmpRoot(): string {
@@ -69,6 +70,100 @@ async function createPlugin(files: Record<string, string>, configOverride?: stri
 
 afterAll(() => {
   if (existsSync(TMP_BASE)) rmSync(TMP_BASE, { recursive: true, force: true });
+});
+
+describe("AI provider key", () => {
+  const key = "planted-value-do-not-ship";
+  const envName = "TOME_TEST_PROVIDER_KEY";
+  const privateValues = {
+    apiKeyEnv: envName,
+    webhookUrl: "https://example.invalid/private-webhook-url",
+    webhookSecret: "private-webhook-secret",
+    sourceToken: "private-content-source-token",
+    pluginToken: "private-tome-plugin-token",
+    remarkToken: "private-remark-plugin-token",
+  };
+  const searchKey = "public-algolia-search-key";
+
+  function aiSite() {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": `export default {
+        name: "Test",
+        ai: { enabled: true, apiKeyEnv: "${envName}" },
+        search: { ai: true, apiKey: "${searchKey}" },
+        webhooks: [{
+          channel: "http", url: "${privateValues.webhookUrl}", secret: "${privateValues.webhookSecret}"
+        }],
+        contentSources: [{
+          name: "test-source", token: "${privateValues.sourceToken}", async fetchPages() { return []; }
+        }],
+        tomePlugins: [{ name: "test-plugin", token: "${privateValues.pluginToken}" }],
+        plugins: { remark: [["remark-gfm", { token: "${privateValues.remarkToken}" }]] },
+      };`,
+      "pages/index.md": "# Home",
+      "index.html": '<html><head></head><body><div id="root"></div><script type="module" src="/entry.ts"></script></body></html>',
+      "entry.ts": 'import "@tomehq/theme/entry";',
+    });
+    return {
+      root,
+      configFile: false as const,
+      plugins: tomePlugin({ root }),
+      resolve: { alias: { "@tomehq/theme/entry": resolve(__dirname, "../../theme/src/entry.tsx") } },
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the key and build-only settings out of every production file and warns once", async () => {
+    const site = aiSite();
+    const warn = vi.spyOn(console, "warn");
+    vi.stubEnv(envName, key);
+    await build({ ...site, build: { outDir: "out" } });
+    const out = resolve(site.root, "out");
+    const files = readdirSync(out, { recursive: true, withFileTypes: true })
+      .filter(file => file.isFile())
+      .map(file => ({ name: file.name, contents: readFileSync(resolve(file.parentPath, file.name)) }));
+    expect(files.some(file => file.name.endsWith(".js"))).toBe(true);
+    const markers = [key, ...Object.values(privateValues)];
+    const leaks = files.flatMap(({ name, contents }) =>
+      markers.filter(marker => contents.includes(marker)).map(marker => ({ file: name, marker }))
+    );
+    expect(leaks).toEqual([]);
+    expect(files.some(file => file.name.endsWith(".js") && file.contents.includes(searchKey))).toBe(true);
+    expect(readFileSync(resolve(out, "skill.md"), "utf8")).not.toContain("Built-in AI assistant available");
+    const warnings = warn.mock.calls.map(args => args.join(" ")).filter(message => message.includes("AI chat"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/key.*public.*AI chat and AI search.*off/i);
+    expect(warnings[0]).not.toContain(key);
+  }, 30000);
+
+  it("omits the define and stays quiet when building without a key", async () => {
+    const warn = vi.spyOn(console, "warn");
+    vi.stubEnv(envName, undefined);
+    const config = await resolveConfig({ ...aiSite(), mode: "development" }, "build");
+    expect(config.define).not.toHaveProperty("__TOME_AI_API_KEY__");
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("AI chat"));
+  });
+
+  it("exposes only public settings in the dev browser config", async () => {
+    const site = aiSite();
+    await resolveConfig(site, "serve");
+    const plugin = site.plugins.find(plugin => plugin.name === "vite-plugin-tome")!;
+    const source = await (plugin.load as Function)("\0virtual:tome/config");
+    for (const marker of Object.values(privateValues)) expect(source).not.toContain(marker);
+    const config = JSON.parse(source.slice("export default ".length, -1));
+    expect(config).toMatchObject({ ai: { enabled: true }, search: { apiKey: searchKey } });
+  });
+
+  it.each([key, undefined])("defines the dev key even when empty (%s)", async value => {
+    vi.stubEnv(envName, value);
+    const config = await resolveConfig(aiSite(), "serve");
+    expect(config.define?.__TOME_AI_API_KEY__).toBe(JSON.stringify(value ?? ""));
+  });
 });
 
 // ── resolveId ────────────────────────────────────────────
@@ -247,6 +342,92 @@ describe("vite-plugin generateBundle", () => {
       emittedFiles,
     };
   }
+
+  it("indexes the same visible MDX in Pagefind, MCP, llms-full, search metadata and chat", async () => {
+    const plugin = await createPlugin({
+      "pages/guide.mdx": [
+        'import Secret from "./private.js"', "",
+        "# Using <em>widgets</em> {privateName}", "",
+        "## Start **here**", "",
+        '<Callout title="First &amp; last" className="private">', "",
+        "Read **this** guide.", "", "</Callout>", "",
+        "{/* private note */}", "",
+        "```html", "<script>example()</script>", "```",
+      ].join("\n"),
+      "pages/hidden.mdx": "---\nhidden: true\n---\n# Hidden\n\nHidden body",
+      "pages/draft.mdx": "---\ndraft: true\n---\n# Draft\n\nDraft body",
+    });
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const file = (name: string) => emittedFiles.find(f => f.fileName === name)!.source;
+    const shell = file("guide/index.html");
+    expect(shell).toContain("data-pagefind-body");
+    expect(shell).toContain("First &amp; last");
+    expect(shell).toContain("Read this guide.");
+    expect(shell).toContain("&lt;script&gt;example()&lt;/script&gt;");
+    expect(shell).not.toMatch(/\*\*|##|<Callout/);
+    expect(shell).not.toContain("<script>");
+    const [page] = JSON.parse(file("mcp.json")).pages;
+    expect(page.title).toBe("Using widgets");
+    expect(page.headings).toEqual(["Start here"]);
+    expect(page.content).toContain("First & last");
+    expect(page.content).toContain("Read **this** guide.");
+    expect(file("llms-full.txt")).toContain(page.content);
+    const [search] = JSON.parse(file("search.json")).pages;
+    expect(search.headings).toEqual(page.headings);
+    expect(search.wordCount).toBeGreaterThan(5);
+    const context = await (plugin.load as Function)("\0virtual:tome/doc-context");
+    expect(context).toContain(JSON.stringify(page.content));
+    for (const output of [context, shell, file("llms-full.txt"), file("mcp.json"), file("search.json")]) {
+      expect(output).not.toMatch(/private|Hidden|Draft|<Callout|import Secret/);
+    }
+    expect(emittedFiles.map(f => f.fileName)).not.toContain("hidden/index.html");
+    expect(emittedFiles.map(f => f.fileName)).not.toContain("draft/index.html");
+  });
+
+  it("uses each version's MDX source and respects MCP exclusions", async () => {
+    const plugin = await createPlugin({
+      "pages/v1/start.mdx": "# Old\n\nLegacy instructions",
+      "pages/v2/start.mdx": "# New\n\nCurrent instructions",
+    }, `export default { name: "Test", versioning: { current: "v2", versions: ["v2", "v1"] },
+      mcp: { excludePages: ["v1/start"], includeContent: false } };`);
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const file = (name: string) => emittedFiles.find(f => f.fileName === name)!.source;
+    expect(file("start/index.html")).toContain("Current instructions");
+    expect(file("v1/start/index.html")).toContain("Legacy instructions");
+    const pages = JSON.parse(file("mcp.json")).pages;
+    expect(pages.map((p: { url: string }) => p.url)).toEqual(["/start"]);
+    expect(pages[0]).not.toHaveProperty("content");
+  });
+
+  it("never uses the source of a dynamic heading as the page title", async () => {
+    const plugin = await createPlugin({ "pages/manual.mdx": "\uFEFF# {privateTitle}\n\n{ignored}\n\nPublic words" });
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const manifest = emittedFiles.find(f => f.fileName === "mcp.json")!;
+    expect(JSON.parse(manifest.source).pages[0]).toMatchObject({ title: "manual", content: "Public words" });
+  });
+
+  it("indexes the default MDX source for missing translations", async () => {
+    const plugin = await createPlugin({
+      "pages/en/guide.mdx": '<Card title="Fallback title">English text</Card>',
+      "pages/fr/index.md": "# Bienvenue",
+    }, `export default { name: "Test", i18n: { locales: ["en", "fr"], fallback: true } };`);
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    expect(emittedFiles.find(f => f.fileName === "fr/guide/index.html")!.source).toContain("English text");
+    const pages = JSON.parse(emittedFiles.find(f => f.fileName === "mcp.json")!.source).pages;
+    expect(pages).toContainEqual(expect.objectContaining({ url: "/fr/guide", content: expect.stringContaining("Fallback title") }));
+  });
+
+  it("reports the filename when an MDX page cannot be parsed even with MCP disabled", async () => {
+    const plugin = await createPlugin({ "pages/broken.mdx": "<Callout>Unclosed" },
+      'export default { name: "Test", mcp: { enabled: false } };');
+    const { ctx } = makeMockContext();
+    await expect((plugin.generateBundle as Function).call(ctx, {}, {})).rejects.toThrow("broken.mdx");
+    await expect((plugin.load as Function)("\0virtual:tome/doc-context")).rejects.toThrow("broken.mdx");
+  });
 
   it("does not crash when api-reference route exists (was ENOENT bug)", async () => {
     const plugin = await createPlugin(

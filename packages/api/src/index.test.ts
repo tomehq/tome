@@ -1,5 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
+import { createLocalEnv } from "./test-support/local-env.js";
 import app from "./index.js";
+import { hashPassword } from "./password.js";
 import type { Env } from "./types.js";
 
 // ── Mock Environment ─────────────────────────────────────
@@ -18,14 +20,18 @@ function mockEnv(): Env {
     TOME_BUCKET: {
       get: vi.fn().mockResolvedValue(null),
     } as unknown as R2Bucket,
-    STRIPE_SECRET_KEY: "sk_test_xxx",
-    STRIPE_WEBHOOK_SECRET: "whsec_xxx",
-    CLOUDFLARE_API_TOKEN: "cf_xxx",
-    CLOUDFLARE_ZONE_ID: "zone_xxx",
-    GITHUB_CLIENT_ID: "gh_id",
-    GITHUB_CLIENT_SECRET: "gh_secret",
-    GOOGLE_CLIENT_ID: "g_id",
-    GOOGLE_CLIENT_SECRET: "g_secret",
+    STRIPE_SECRET_KEY: "fake",
+    STRIPE_WEBHOOK_SECRET: "fake",
+    CLOUDFLARE_API_TOKEN: "fake",
+    CLOUDFLARE_ZONE_ID: "fake",
+    GITHUB_CLIENT_ID: "fake",
+    GITHUB_CLIENT_SECRET: "fake",
+    GOOGLE_CLIENT_ID: "fake",
+    GOOGLE_CLIENT_SECRET: "fake",
+    GITHUB_APP_ID: "fake",
+    GITHUB_APP_PRIVATE_KEY: "fake",
+    GITHUB_APP_WEBHOOK_SECRET: "fake",
+    SSO_SESSION_SECRET: "fake",
     ENVIRONMENT: "test",
   };
 }
@@ -42,7 +48,7 @@ describe("API server", () => {
       const env = mockEnv();
       const res = await app.request("/health", { headers: API_HEADERS }, env);
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json() as { status: string; timestamp: string };
       expect(body.status).toBe("ok");
       expect(body.timestamp).toBeDefined();
     });
@@ -53,7 +59,7 @@ describe("API server", () => {
       const env = mockEnv();
       const res = await app.request("/api/nonexistent", { headers: API_HEADERS }, env);
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json() as { error: string };
       expect(body.error).toBe("Not found");
     });
   });
@@ -129,6 +135,59 @@ describe("API server", () => {
     });
   });
 
+  describe("password-protected sites", () => {
+    let env: Env;
+
+    beforeAll(async () => {
+      const local = await createLocalEnv();
+      env = local.env;
+      const db = env.TOME_DB;
+      await db.batch([
+        db.prepare("INSERT INTO users (id, email) VALUES ('u', 'u@example.test')"),
+        db.prepare(`INSERT INTO projects (id, user_id, slug, name, password_required, password_hash)
+                    VALUES ('p', 'u', 'private', 'Private', 1, ?)`).bind(await hashPassword("secret")),
+      ]);
+      return local.dispose;
+    });
+
+    it("limits password attempts to 20 per minute without limiting the form", async () => {
+      const headers = { Host: "private.tome.center", "CF-Connecting-IP": "192.0.2.7" };
+      const attempt = () => app.request("/api/sites/private/authenticate", {
+        method: "POST", headers, body: new URLSearchParams({ password: "wrong" }),
+      }, env);
+
+      for (let i = 0; i < 20; i++) {
+        expect((await attempt()).status).toBe(401);
+      }
+      const limited = await attempt();
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(Number(limited.headers.get("Retry-After"))).toBeLessThanOrEqual(60);
+      const form = await app.request("/api/sites/private/password", { headers }, env);
+      expect(form.status).toBe(200);
+      expect(form.headers.has("X-RateLimit-Limit")).toBe(false);
+    });
+
+    it.each([
+      ["/日本語", "/%E6%97%A5%E6%9C%AC%E8%AA%9E"],
+      ["/guide?tab=api#start", "/guide?tab=api#start"],
+      ["//evil.example", "/"],
+      ["/\\evil.example", "/"],
+      ["https://evil.example", "/"],
+      ["/\t/evil.example", "/"],
+      ["/guide\r\nbad", "/"],
+      ["/guide\u0000", "/"],
+    ])("redirects %j to %j after sign-in", async (redirect, expected) => {
+      const res = await app.request("/api/sites/private/authenticate", {
+        method: "POST",
+        headers: { Host: "private.tome.center" },
+        body: new URLSearchParams({ password: "secret", redirect }),
+      }, env);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(expected);
+    });
+  });
+
   describe("public routes", () => {
     it("allows analytics event without auth", async () => {
       const env = mockEnv();
@@ -141,27 +200,16 @@ describe("API server", () => {
     });
   });
 
-  describe("R2 site serving", () => {
-    it("serves site files from /sites/:slug/* route", async () => {
-      const env = mockEnv();
-      const mockBody = new ReadableStream();
-      (env.TOME_BUCKET.get as any).mockResolvedValue({
-        body: mockBody,
-        httpMetadata: { contentType: "text/html" },
-      });
-      const res = await app.request("/sites/my-docs/index.html", {
-        headers: API_HEADERS,
-      }, env);
-      expect(res.status).toBe(200);
-    });
-
-    it("returns 404 for missing site file", async () => {
-      const env = mockEnv();
-      (env.TOME_BUCKET.get as any).mockResolvedValue(null);
-      const res = await app.request("/sites/my-docs/missing.html", {
-        headers: API_HEADERS,
+  describe("API host", () => {
+    it.each(["index.html", "missing.html"])("returns 404 for /sites/my-docs/%s", async (path) => {
+      const { env, dispose } = await createLocalEnv();
+      onTestFinished(dispose);
+      await env.TOME_BUCKET.put("sites/my-docs/index.html", "private");
+      const res = await app.request(`/sites/my-docs/${path}`, {
+        headers: { Host: "api.tome.center" },
       }, env);
       expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "Not found" });
     });
   });
 

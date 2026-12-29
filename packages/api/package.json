@@ -14,13 +14,13 @@
     "db:migrate:remote": "wrangler d1 execute TOME_DB --remote --file=migrations/0001_initial.sql"
   },
   "dependencies": {
-    "hono": "^4.12.33",
+    "hono": "^4.13.27",
     "stripe": "^20.4.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260801.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^6.0.3",
-    "wrangler": "^4.118.0"
+    "wrangler": "^4.176.2"
   },
   "license": "MIT",
   "repository": {

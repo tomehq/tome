@@ -132,8 +132,12 @@ describe("resolveInitialPageId", () => {
 
   it("handles hash without # prefix", () => {
     // The real hash will always start with #, but the function handles both
-    const id = resolveInitialPageId("/unknown", "quickstart", routes, "/docs", stubPathnameToPageId);
+    const id = resolveInitialPageId("/docs/", "quickstart", routes, "/docs", stubPathnameToPageId);
     expect(id).toBe("quickstart");
+  });
+
+  it("does not treat a fragment on a missing page as a legacy route", () => {
+    expect(resolveInitialPageId("/docs/missing", "#quickstart", routes, "/docs", stubPathnameToPageId)).toBe("index");
   });
 
   it("ignores hash that matches no route", () => {

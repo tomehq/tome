@@ -12,6 +12,7 @@ describe("SSO session tokens", () => {
   describe("createSsoSession", () => {
     it("returns a JWT with 3 dot-separated parts", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -21,6 +22,7 @@ describe("SSO session tokens", () => {
 
     it("contains correct header", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -31,6 +33,7 @@ describe("SSO session tokens", () => {
 
     it("contains slug, email, iat, and exp in payload", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -44,6 +47,7 @@ describe("SSO session tokens", () => {
 
     it("includes groups when provided", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
         groups: ["admin", "dev"],
@@ -54,6 +58,7 @@ describe("SSO session tokens", () => {
 
     it("omits groups when not provided", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -63,6 +68,7 @@ describe("SSO session tokens", () => {
 
     it("defaults to 8-hour expiry", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "s",
         email: "a@b.com",
       });
@@ -73,6 +79,7 @@ describe("SSO session tokens", () => {
 
     it("supports custom expiry", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "s",
         email: "a@b.com",
         expiresInMs: 60 * 60 * 1000, // 1 hour
@@ -86,41 +93,46 @@ describe("SSO session tokens", () => {
   describe("validateSsoSession", () => {
     it("validates a fresh token successfully", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
         groups: ["admin"],
       });
 
-      const result = await validateSsoSession(SECRET, token, "my-project");
+      const result = await validateSsoSession(SECRET, token, "my-project", "config");
       expect(result).not.toBeNull();
       expect(result!.email).toBe("user@example.com");
       expect(result!.groups).toEqual(["admin"]);
+      expect(await validateSsoSession(SECRET, token, "my-project", "other")).toBeNull();
     });
 
     it("returns null for expired token", async () => {
       // Create a token that's already expired (negative expiry)
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
         expiresInMs: -10_000, // Already expired 10 seconds ago
       });
 
-      const result = await validateSsoSession(SECRET, token, "my-project");
+      const result = await validateSsoSession(SECRET, token, "my-project", "config");
       expect(result).toBeNull();
     });
 
     it("returns null for wrong slug", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "project-a",
         email: "user@example.com",
       });
 
-      const result = await validateSsoSession(SECRET, token, "project-b");
+      const result = await validateSsoSession(SECRET, token, "project-b", "config");
       expect(result).toBeNull();
     });
 
     it("returns null for tampered payload", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -132,12 +144,13 @@ describe("SSO session tokens", () => {
       parts[1] = base64url(JSON.stringify(payload));
       const tampered = parts.join(".");
 
-      const result = await validateSsoSession(SECRET, tampered, "my-project");
+      const result = await validateSsoSession(SECRET, tampered, "my-project", "config");
       expect(result).toBeNull();
     });
 
     it("returns null for invalid signature", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
@@ -147,40 +160,42 @@ describe("SSO session tokens", () => {
       parts[2] = base64url("invalid-signature-data");
       const invalid = parts.join(".");
 
-      const result = await validateSsoSession(SECRET, invalid, "my-project");
+      const result = await validateSsoSession(SECRET, invalid, "my-project", "config");
       expect(result).toBeNull();
     });
 
     it("returns null for wrong secret", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
 
-      const result = await validateSsoSession("wrong-secret", token, "my-project");
+      const result = await validateSsoSession("wrong-secret", token, "my-project", "config");
       expect(result).toBeNull();
     });
 
     it("returns null for malformed token (not 3 parts)", async () => {
-      const result = await validateSsoSession(SECRET, "not.a.valid.jwt.token", "slug");
+      const result = await validateSsoSession(SECRET, "not.a.valid.jwt.token", "slug", "config");
       expect(result).toBeNull();
 
-      const result2 = await validateSsoSession(SECRET, "just-one-part", "slug");
+      const result2 = await validateSsoSession(SECRET, "just-one-part", "slug", "config");
       expect(result2).toBeNull();
     });
 
     it("returns null for empty token", async () => {
-      const result = await validateSsoSession(SECRET, "", "slug");
+      const result = await validateSsoSession(SECRET, "", "slug", "config");
       expect(result).toBeNull();
     });
 
     it("returns claims without groups when none were set", async () => {
       const token = await createSsoSession(SECRET, {
+        configId: "config",
         slug: "my-project",
         email: "user@example.com",
       });
 
-      const result = await validateSsoSession(SECRET, token, "my-project");
+      const result = await validateSsoSession(SECRET, token, "my-project", "config");
       expect(result).not.toBeNull();
       expect(result!.email).toBe("user@example.com");
       expect(result!.groups).toBeUndefined();

@@ -17,6 +17,7 @@ export async function createSsoSession(
   secret: string,
   payload: {
     slug: string;
+    configId: string;
     email: string;
     groups?: string[];
     expiresInMs?: number;
@@ -28,6 +29,7 @@ export async function createSsoSession(
   const header = { alg: "HS256", typ: "JWT" };
   const body = {
     slug: payload.slug,
+    configId: payload.configId,
     email: payload.email,
     ...(payload.groups && { groups: payload.groups }),
     iat: now,
@@ -52,6 +54,7 @@ export async function validateSsoSession(
   secret: string,
   token: string,
   slug: string,
+  configId: string,
 ): Promise<{ email: string; groups?: string[] } | null> {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
@@ -88,8 +91,7 @@ export async function validateSsoSession(
   if (typeof payload.slug !== "string" || typeof payload.email !== "string") return null;
   if (typeof payload.exp !== "number") return null;
 
-  // Check slug match
-  if (payload.slug !== slug) return null;
+  if (payload.slug !== slug || payload.configId !== configId) return null;
 
   // Check expiry
   const now = Math.floor(Date.now() / 1000);

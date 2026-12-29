@@ -1,8 +1,7 @@
 /**
  * Tests for GitHub sync module (syncToGitHub).
  *
- * Mocks fetch and getInstallationToken to validate:
- * - Early return when GitHub App env vars are missing
+ * Mocks fetch to validate:
  * - Correct Contents API calls for creating and updating files
  * - Base64 encoding of content
  * - SHA inclusion when updating existing files
@@ -10,44 +9,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Mock the github-app module so getInstallationToken is controlled
-vi.mock("../github-app.js", () => ({
-  getInstallationToken: vi.fn().mockResolvedValue("ghs_mock_token_123"),
-}));
-
 import { syncToGitHub } from "./editor-github.js";
-import { getInstallationToken } from "../github-app.js";
-import type { Env } from "../types.js";
-
-const mockedGetInstallationToken = vi.mocked(getInstallationToken);
-
-// Minimal Env with GitHub App credentials present
-function makeEnv(overrides: Partial<Env> = {}): Env {
-  return {
-    TOME_BUCKET: {} as any,
-    TOME_DB: {} as any,
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_WEBHOOK_SECRET: "whsec_test",
-    CLOUDFLARE_API_TOKEN: "cf_test",
-    CLOUDFLARE_ZONE_ID: "zone_test",
-    GITHUB_CLIENT_ID: "gh_client",
-    GITHUB_CLIENT_SECRET: "gh_secret",
-    GOOGLE_CLIENT_ID: "g_client",
-    GOOGLE_CLIENT_SECRET: "g_secret",
-    GITHUB_APP_ID: "12345",
-    GITHUB_APP_PRIVATE_KEY: "fake-test-key-not-real",
-    GITHUB_APP_WEBHOOK_SECRET: "whsec_gh",
-    SSO_SESSION_SECRET: "sso_secret",
-    ENVIRONMENT: "test",
-    ...overrides,
-  };
-}
 
 const baseOptions = {
-  owner: "tomehq",
-  repo: "docs",
+  grant: { owner: "tomehq", repo: "docs", installationId: 42, token: "ghs_mock_token_123" },
   branch: "main",
-  installationId: 42,
   filePath: "docs/getting-started.md",
   content: "# Getting Started\n\nHello world.",
   commitMessage: "Update getting-started.md via Tome editor",
@@ -55,49 +21,24 @@ const baseOptions = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  mockedGetInstallationToken.mockResolvedValue("ghs_mock_token_123");
 });
 
 describe("syncToGitHub", () => {
-  it("returns null when GITHUB_APP_ID is missing", async () => {
-    const env = makeEnv({ GITHUB_APP_ID: "" });
-    const result = await syncToGitHub({ ...baseOptions, env });
-    expect(result).toBeNull();
-    expect(mockedGetInstallationToken).not.toHaveBeenCalled();
-  });
-
-  it("returns null when GITHUB_APP_PRIVATE_KEY is missing", async () => {
-    const env = makeEnv({ GITHUB_APP_PRIVATE_KEY: "" });
-    const result = await syncToGitHub({ ...baseOptions, env });
-    expect(result).toBeNull();
-  });
-
-  it("calls getInstallationToken with correct args", async () => {
-    const env = makeEnv();
-
-    // Mock fetch: GET (file not found), PUT (success)
+  it("encodes the file path and branch in the URL", async () => {
     const mockFetch = vi.fn()
-      .mockResolvedValueOnce({ ok: false, status: 404 }) // GET contents
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ content: { sha: "abc123" } }),
-      }); // PUT contents
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ content: { sha: "sha" } }) });
     vi.stubGlobal("fetch", mockFetch);
 
-    await syncToGitHub({ ...baseOptions, env });
+    await syncToGitHub({ ...baseOptions, branch: "docs&more", filePath: "pages/what?#1.md" });
 
-    expect(mockedGetInstallationToken).toHaveBeenCalledWith(
-      42,
-      "12345",
-      expect.stringContaining("fake-test-key"),
-    );
+    const contentsUrl = "https://api.github.com/repos/tomehq/docs/contents/pages/what%3F%231.md";
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([`${contentsUrl}?ref=docs%26more`, contentsUrl]);
 
     vi.unstubAllGlobals();
   });
 
   it("creates a new file when it does not exist", async () => {
-    const env = makeEnv();
-
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 404 }) // GET — not found
       .mockResolvedValueOnce({
@@ -106,7 +47,7 @@ describe("syncToGitHub", () => {
       });
     vi.stubGlobal("fetch", mockFetch);
 
-    const result = await syncToGitHub({ ...baseOptions, env });
+    const result = await syncToGitHub(baseOptions);
 
     expect(result).toEqual({ sha: "new_sha_456" });
 
@@ -125,8 +66,6 @@ describe("syncToGitHub", () => {
   });
 
   it("includes SHA in PUT body when file already exists", async () => {
-    const env = makeEnv();
-
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -138,7 +77,7 @@ describe("syncToGitHub", () => {
       }); // PUT — updated
     vi.stubGlobal("fetch", mockFetch);
 
-    const result = await syncToGitHub({ ...baseOptions, env });
+    const result = await syncToGitHub(baseOptions);
 
     expect(result).toEqual({ sha: "updated_sha_012" });
 
@@ -150,8 +89,6 @@ describe("syncToGitHub", () => {
   });
 
   it("base64 encodes the content in the PUT body", async () => {
-    const env = makeEnv();
-
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 404 })
       .mockResolvedValueOnce({
@@ -160,7 +97,7 @@ describe("syncToGitHub", () => {
       });
     vi.stubGlobal("fetch", mockFetch);
 
-    await syncToGitHub({ ...baseOptions, env });
+    await syncToGitHub(baseOptions);
 
     const putCall = mockFetch.mock.calls[1];
     const body = JSON.parse(putCall[1].body);
@@ -172,9 +109,22 @@ describe("syncToGitHub", () => {
     vi.unstubAllGlobals();
   });
 
-  it("returns null on PUT API error", async () => {
-    const env = makeEnv();
+  it.each([
+    ["forbidden", () => new Response(null, { status: 403 })],
+    ["server error", () => new Response(null, { status: 500 })],
+    ["missing SHA", () => Response.json({})],
+    ["network error", () => { throw new TypeError("fetch failed"); }],
+  ])("does not write after a failed GET (%s)", async (_reason, response) => {
+    const mockFetch = vi.fn().mockImplementationOnce(response);
+    vi.stubGlobal("fetch", mockFetch);
 
+    expect(await syncToGitHub(baseOptions)).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("returns null on PUT API error", async () => {
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 404 }) // GET
       .mockResolvedValueOnce({
@@ -184,23 +134,13 @@ describe("syncToGitHub", () => {
       }); // PUT fails
     vi.stubGlobal("fetch", mockFetch);
 
-    const result = await syncToGitHub({ ...baseOptions, env });
+    const result = await syncToGitHub(baseOptions);
     expect(result).toBeNull();
 
     vi.unstubAllGlobals();
   });
 
-  it("returns null when getInstallationToken throws", async () => {
-    const env = makeEnv();
-    mockedGetInstallationToken.mockRejectedValueOnce(new Error("Token error"));
-
-    const result = await syncToGitHub({ ...baseOptions, env });
-    expect(result).toBeNull();
-  });
-
   it("sends correct headers including User-Agent and API version", async () => {
-    const env = makeEnv();
-
     const mockFetch = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 404 })
       .mockResolvedValueOnce({
@@ -209,12 +149,12 @@ describe("syncToGitHub", () => {
       });
     vi.stubGlobal("fetch", mockFetch);
 
-    await syncToGitHub({ ...baseOptions, env });
+    await syncToGitHub(baseOptions);
 
     // Check GET call headers
     const getHeaders = mockFetch.mock.calls[0][1].headers;
     expect(getHeaders.Authorization).toBe("Bearer ghs_mock_token_123");
-    expect(getHeaders["User-Agent"]).toBe("Tome-Editor");
+    expect(getHeaders["User-Agent"]).toBe("Tome-Deploy-Bot");
     expect(getHeaders["X-GitHub-Api-Version"]).toBe("2022-11-28");
 
     // Check PUT call headers

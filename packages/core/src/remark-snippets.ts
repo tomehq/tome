@@ -15,6 +15,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
+import { visit } from "unist-util-visit";
 import type { Root, Paragraph, Text } from "mdast";
 import type { Plugin } from "unified";
 
@@ -130,7 +131,8 @@ function resolveSnippetsInTree(
               maxDepth,
             );
 
-            // Splice snippet children into parent
+            // Diagnostics in the including page point to the directive.
+            visit(resolved, child => { child.position = node.position; });
             newChildren.push(...resolved.children);
           } catch (err) {
             // On error, emit a warning paragraph

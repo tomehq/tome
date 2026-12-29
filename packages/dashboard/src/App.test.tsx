@@ -41,7 +41,7 @@ const mockDeployments = [
 ];
 
 const mockProviders = [
-  { id: "github", name: "GitHub", authorizeUrl: "https://github.com/login/oauth/authorize?test=1" },
+  { id: "github", name: "GitHub", authorizeUrl: "https://github.com/login/oauth/authorize?test=1&state=github" },
   { id: "google", name: "Google", authorizeUrl: "https://accounts.google.com/o/oauth2/auth?test=1" },
 ];
 
@@ -58,7 +58,7 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
     }
     if (method === "GET" && path === "/api/auth/me") {
       if (overrides.authFail) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
-      return Response.json(mockUser);
+      return Response.json(overrides.user ?? mockUser);
     }
     if (method === "GET" && path === "/api/deploy/projects") {
       return Response.json(overrides.projects ?? mockProjects);
@@ -79,7 +79,7 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
       return Response.json({ url: "https://checkout.stripe.com/test", sessionId: "cs_test" });
     }
     if (method === "POST" && path === "/api/billing/portal") {
-      return Response.json({ url: "https://billing.stripe.com/test" });
+      return Response.json({ url: overrides.portalUrl ?? "https://billing.stripe.com/test" });
     }
     return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
   }) as typeof fetch;
@@ -94,6 +94,79 @@ beforeEach(() => {
 // ── Login Page ─────────────────────────────────────────────
 
 describe("Login", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  async function startSignIn(name: string) {
+    const page = render(<App />);
+    const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Continue with " + name });
+    link.addEventListener("click", event => event.preventDefault(), { once: true });
+    await userEvent.click(link);
+    const url = new URL(link.href);
+    page.unmount();
+    return url;
+  }
+
+  function returnFromProvider(query: string) {
+    window.history.replaceState(null, "", "/dashboard?code=code123" + query);
+    return render(<App />);
+  }
+
+  function callbackRequests() {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/api/auth/oauth/callback"));
+  }
+
+  it.each(mockProviders)("signs in with $name using fresh state and the stored provider", async (provider) => {
+    vi.stubGlobal("fetch", mockFetch());
+    const first = await startSignIn(provider.name);
+    const url = await startSignIn(provider.name);
+    const state = url.searchParams.get("state");
+    expect(state).toBeTruthy();
+    expect(state).not.toBe(provider.id);
+    expect(state).not.toBe(first.searchParams.get("state"));
+    expect(url.searchParams.getAll("state")).toHaveLength(1);
+    expect(url.searchParams.get("test")).toBe("1");
+    expect(sessionStorage.length).toBeGreaterThan(0);
+
+    returnFromProvider("&state=" + state);
+    await waitFor(() => expect(localStorage.getItem("tome_token")).toBe("tome_test123"));
+    expect(callbackRequests()).toHaveLength(1);
+    expect(JSON.parse(String(callbackRequests()[0][1]?.body))).toEqual({
+      provider: provider.id, code: "code123", redirectUri: window.location.origin + "/dashboard",
+    });
+  });
+
+  it.each(["", "&state=github"])("rejects missing or wrong state (%s) before exchanging the code", async (query) => {
+    vi.stubGlobal("fetch", mockFetch());
+    await startSignIn("GitHub");
+    returnFromProvider(query);
+    expect(callbackRequests()).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+    expect(window.location.search).toBe("");
+  });
+
+  it("rejects duplicate state parameters even if the first one matches", async () => {
+    vi.stubGlobal("fetch", mockFetch());
+    const url = await startSignIn("GitHub");
+    returnFromProvider("&state=" + url.searchParams.get("state") + "&state=github");
+    expect(callbackRequests()).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+  });
+
+  it("rejects a second callback with the same state", async () => {
+    vi.stubGlobal("fetch", mockFetch());
+    const url = await startSignIn("GitHub");
+    const query = "&state=" + url.searchParams.get("state");
+    const first = returnFromProvider(query);
+    await waitFor(() => expect(localStorage.getItem("tome_token")).toBe("tome_test123"));
+    first.unmount();
+    localStorage.clear();
+    returnFromProvider(query);
+    expect(callbackRequests()).toHaveLength(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sign in again/i);
+  });
+
   it("renders OAuth provider buttons when no token stored", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
@@ -192,6 +265,36 @@ describe("Project Detail", () => {
     window.history.replaceState(null, "", "/dashboard/project/my-docs");
   });
 
+  it("replaces a legacy SAML configuration through the OIDC endpoint", async () => {
+    const fallback = mockFetch();
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/auth/me") return Response.json({ ...mockUser, plan: "team" });
+      if (path === "/api/sso/config/my-docs") return Response.json({ ssoType: "saml", allowedDomains: ["one.test"] });
+      if (path === "/api/sso/config" && init?.method === "POST") {
+        requests.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true, configId: "new" });
+      }
+      return fallback(url, init);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText(/SAML sign-in is disabled/)).toBeInTheDocument();
+    expect(screen.queryByText("SAML 2.0")).toBeNull();
+    expect(screen.queryByText("SSO is active")).toBeNull();
+    await user.type(screen.getByLabelText("OIDC issuer URL"), "https://id.example");
+    await user.type(screen.getByLabelText("Client ID"), "client");
+    await user.type(screen.getByLabelText("Client secret"), "secret");
+    await user.type(screen.getByLabelText("Allowed email domains"), ", two.test");
+    await user.click(screen.getByText("Save SSO Configuration"));
+    expect(await screen.findByText("SSO is active")).toBeInTheDocument();
+    expect(requests).toEqual([{
+      projectSlug: "my-docs", ssoType: "oidc", oidcIssuer: "https://id.example",
+      oidcClientId: "client", oidcClientSecret: "secret", allowedDomains: ["one.test", "two.test"],
+    }]);
+  });
+
   it("renders deployment history", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
@@ -257,6 +360,86 @@ describe("Project Detail", () => {
   });
 });
 
+// ── GitHub connect form ────────────────────────────────────
+
+describe("GitHub connect form", () => {
+  beforeEach(() => {
+    localStorage.setItem("tome_token", "tome_test123");
+    window.history.replaceState(null, "", "/dashboard/project/my-docs");
+  });
+
+  async function submitRepository(connectResponse: () => Response) {
+    const connectRequests: unknown[] = [];
+    const otherRoutes = mockFetch();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, opts?: RequestInit) => {
+      if (new URL(url).pathname !== "/api/github/connect") return otherRoutes(url, opts);
+      connectRequests.push(JSON.parse(String(opts?.body)));
+      return connectResponse();
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("GitHub repository"), "acme/docs{Enter}");
+    return connectRequests;
+  }
+
+  async function disconnectRepository(response: Response) {
+    const otherRoutes = mockFetch();
+    const requests: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (url: string, opts: RequestInit = {}) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/github/status/my-docs") {
+        return Response.json({ connected: true, repository: "acme/docs", branch: "main" });
+      }
+      if (path !== "/api/github/connect") return otherRoutes(url, opts);
+      requests.push(opts);
+      return response;
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+    return requests;
+  }
+
+  it("disconnects the current project and shows the connect form", async () => {
+    const requests = await disconnectRepository(Response.json({ ok: true }));
+
+    expect(requests).toMatchObject([{
+      method: "DELETE",
+      body: JSON.stringify({ slug: "my-docs" }),
+      headers: { Authorization: "Bearer tome_test123" },
+    }]);
+    expect(await screen.findByLabelText("GitHub repository")).toBeInTheDocument();
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  });
+
+  it("shows a disconnect error and keeps the repository connected", async () => {
+    await disconnectRepository(Response.json({ error: "Project not found" }, { status: 404 }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Project not found");
+    expect(screen.getByText("acme/docs")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeEnabled();
+  });
+
+  it("connects a repository without sending an installation id", async () => {
+    const requests = await submitRepository(
+      () => Response.json({ ok: true, repository: "acme/docs", branch: "main" }),
+    );
+
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("acme/docs")).toBeInTheDocument();
+    expect(requests).toEqual([{ slug: "my-docs", repository: "acme/docs", branch: "main" }]);
+  });
+
+  it("shows why the server refused the connection", async () => {
+    await submitRepository(
+      () => Response.json({ error: "Sign in to Tome with GitHub first." }, { status: 403 }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to Tome with GitHub first.");
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  });
+});
+
 // ── Billing ────────────────────────────────────────────────
 
 describe("Billing", () => {
@@ -272,6 +455,20 @@ describe("Billing", () => {
       // Community appears in current plan card and all plans list
       expect(screen.getAllByText("Community").length).toBeGreaterThanOrEqual(1);
     });
+    expect(screen.queryByRole("button", { name: /Manage Billing/ })).toBeNull();
+  });
+
+  it("lets a Community user with a billing account open the portal", async () => {
+    vi.stubGlobal("fetch", mockFetch({
+      user: { ...mockUser, hasBillingAccount: true }, portalUrl: "#portal",
+    }));
+    render(<App />);
+    const returnUrl = window.location.href;
+    await userEvent.click(await screen.findByRole("button", { name: /Manage Billing/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#portal"));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/billing/portal"), expect.objectContaining({
+      method: "POST", body: JSON.stringify({ returnUrl }),
+    }));
   });
 
   it("shows billing page heading", async () => {

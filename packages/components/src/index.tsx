@@ -75,14 +75,25 @@ export function Callout({ type = "info", title, children }: CalloutProps) {
   );
 }
 
+function nonBlankChildren(children: React.ReactNode) {
+  return React.Children.toArray(children).filter(
+    (child) => typeof child !== "string" || child.trim() !== ""
+  );
+}
+
 // ── TABS ─────────────────────────────────────────────────
 export interface TabsProps {
   items: string[];
-  children: React.ReactNode[];
+  children: React.ReactNode;
+}
+
+export function Tab({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>;
 }
 
 export function Tabs({ items, children }: TabsProps) {
   const [active, setActive] = useState(0);
+  const panels = nonBlankChildren(children);
   return (
     <div style={{ marginBottom: 20 }}>
       <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)" }}>
@@ -107,7 +118,7 @@ export function Tabs({ items, children }: TabsProps) {
         ))}
       </div>
       <div style={{ padding: "16px 0" }}>
-        {children[active]}
+        {panels[active]}
       </div>
     </div>
   );
@@ -175,11 +186,20 @@ export function CardGroup({ cols = 2, children }: { cols?: number; children: Rea
 }
 
 // ── STEPS ────────────────────────────────────────────────
+export function Step({ title, children }: { title?: string; children?: React.ReactNode }) {
+  return (
+    <>
+      {title && <strong style={{ display: "block", marginBottom: 4 }}>{title}</strong>}
+      {children}
+    </>
+  );
+}
+
 export function Steps({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ paddingLeft: 24, borderLeft: "2px solid var(--bd)", marginBottom: 20 }}>
-      {React.Children.map(children, (child, i) => (
-        <div style={{ position: "relative", paddingBottom: 20 }}>
+    <div role="list" style={{ paddingLeft: 24, borderLeft: "2px solid var(--bd)", marginBottom: 20 }}>
+      {React.Children.map(nonBlankChildren(children), (child, i) => (
+        <div role="listitem" style={{ position: "relative", paddingBottom: 20 }}>
           <div style={{
             position: "absolute", left: -33, top: 0,
             width: 20, height: 20, borderRadius: "50%",

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Hono } from "hono";
+import api from "../index.js";
+import { createLocalEnv } from "../test-support/local-env.js";
 import { analytics } from "./analytics.js";
 import type { Env, User } from "../types.js";
 
@@ -21,6 +23,7 @@ function makeApp(db?: D1Database) {
   const app = new Hono<{ Bindings: Env; Variables: { user: User } }>();
   app.use("*", async (c, next) => {
     (c.env as any) = { TOME_DB: db ?? mockDb() };
+    c.set("user", { id: "owner" } as User);
     await next();
   });
   app.route("/", analytics);
@@ -38,7 +41,7 @@ describe("POST /event", () => {
       body: JSON.stringify({ type: "pageview" }),
     });
     expect(res.status).toBe(400);
-    const body = await res.json();
+    const body = await res.json() as Record<string, unknown>;
     expect(body.error).toContain("siteId");
   });
 
@@ -67,7 +70,7 @@ describe("POST /event", () => {
       }),
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await res.json() as Record<string, unknown>;
     expect(body.ok).toBe(true);
     expect(db.prepare).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO analytics_events")
@@ -89,11 +92,39 @@ describe("POST /event", () => {
 // ── GET /summary ─────────────────────────────────────────
 
 describe("GET /summary", () => {
+  it("returns the same 404 for a different owner's project and a missing project", async () => {
+    const { env, dispose } = await createLocalEnv();
+    try {
+      const db = env.TOME_DB;
+      await db.prepare(`INSERT INTO users (id, email, plan, api_token) VALUES
+        ('a', 'a@example.test', 'cloud', 'tome_a'), ('b', 'b@example.test', 'team', 'tome_b')`).run();
+      await db.prepare("INSERT INTO projects (id, user_id, slug, name) VALUES ('p', 'a', 'docs', 'Docs')").run();
+      await db.prepare(`INSERT INTO analytics_events (id, site_id, type, created_at)
+        VALUES ('e', 'docs', 'pageview', datetime('now')),
+               ('old', 'docs', 'pageview', datetime('now', '-1 day'))`).run();
+
+      const summary = (token: string, site: string) => api.request(
+        "/api/analytics/summary?siteId=" + site,
+        { headers: { host: "api.tome.center", authorization: "Bearer " + token } }, env,
+      );
+      const owner = await summary("tome_a", "docs");
+      expect(owner.status).toBe(200);
+      expect(await owner.json()).toMatchObject({ totalPageViews: 1 });
+      for (const slug of ["docs", "missing"]) {
+        const response = await summary("tome_b", slug);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Project not found" });
+      }
+    } finally {
+      await dispose();
+    }
+  });
+
   it("returns 400 when siteId is missing", async () => {
     const app = makeApp();
     const res = await app.request("/summary");
     expect(res.status).toBe(400);
-    const body = await res.json();
+    const body = await res.json() as Record<string, unknown>;
     expect(body.error).toContain("siteId");
   });
 
@@ -105,7 +136,7 @@ describe("GET /summary", () => {
     const app = makeApp(db);
     const res = await app.request("/summary?siteId=site1");
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await res.json() as Record<string, unknown>;
     expect(body.totalPageViews).toBe(42);
     expect(body.uniqueVisitors).toBe(42);
     expect(body.topPages).toEqual([{ url: "/docs/quickstart", views: 10 }]);
@@ -135,7 +166,7 @@ describe("GET /summary", () => {
     const app = makeApp(db);
     const res = await app.request("/summary?siteId=site1");
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await res.json() as Record<string, unknown>;
     expect(body.totalPageViews).toBe(0);
     expect(body.uniqueVisitors).toBe(0);
     expect(body.topPages).toEqual([]);

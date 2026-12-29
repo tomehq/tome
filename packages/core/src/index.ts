@@ -52,8 +52,6 @@ export {
 export type { DomainConfig, DomainStatus, DnsRecord } from "./domains.js";
 
 export {
-  slugifyBranch,
-  getPreviewUrl,
   getExpiryDate,
   detectBranch,
   detectCommitSha,
@@ -66,7 +64,7 @@ export {
 export type { PreviewConfig, PreviewResult, PreviewDeployment } from "./preview.js";
 
 export { checkLinks, extractInternalLinks, formatLinkCheckResults } from "./link-checker.js";
-export type { BrokenLink, LinkCheckResult } from "./link-checker.js";
+export type { BrokenLink, LinkCheckData, LinkCheckResult } from "./link-checker.js";
 
 export { getGitLastUpdated, getGitDatesForFiles, formatRelativeDate } from "./git-dates.js";
 

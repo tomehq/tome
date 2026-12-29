@@ -17,15 +17,15 @@
   },
   "dependencies": {
     "@tomehq/core": "workspace:*",
-    "@vitejs/plugin-react": "^6.0.5",
+    "@vitejs/plugin-react": "^6.3.1",
     "commander": "^14.0.3",
     "picocolors": "^1.1.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "vite": "^8.2.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.5"
   },
   "devDependencies": {
-    "@types/node": "^25.9.5",
+    "@types/node": "^25.9.13",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3"
   },
