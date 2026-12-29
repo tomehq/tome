@@ -19,6 +19,7 @@ const mockUser: User = {
 
 function mockDb(queryResults: Record<string, any> = {}) {
   return {
+    batch: vi.fn().mockResolvedValue([]),
     prepare: vi.fn().mockImplementation((sql: string) => ({
       bind: vi.fn().mockReturnValue({
         first: vi.fn().mockImplementation(async () => {
@@ -156,6 +157,7 @@ describe("SSO config routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect((body as any).ok).toBe(true);
+    expect(db.batch).toHaveBeenCalledOnce();
   });
 });
 

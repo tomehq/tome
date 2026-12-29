@@ -189,6 +189,7 @@ app.use("/api/github/connect", auth);
 app.use("/api/github/status/*", auth);
 app.use("/api/sso/config", auth);
 app.use("/api/sso/config/*", auth);
+app.post("/api/sso/config", requirePlan("team"));
 app.use("/api/roles", auth);
 app.use("/api/roles/*", auth);
 app.use("/api/editor/*", auth);

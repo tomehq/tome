@@ -441,9 +441,35 @@ describe("deployment isolation with local D1 and R2", () => {
     expect(await login.json()).toMatchObject({ error: expect.stringContaining("SAML sign-in is disabled") });
   });
 
+  it.each(["community", "cloud"])("allows reading and removing SSO after downgrade to %s, but blocks saving", async plan => {
+    await publish("private page");
+    const headers = { Host: "api.tome.center", Authorization: "Bearer alice" };
+    const save = () => app.request("/api/sso/config", {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectSlug: "docs", ssoType: "oidc", oidcIssuer: "https://id.example",
+        oidcClientId: "client", oidcClientSecret: "secret",
+      }),
+    }, env);
+    await env.TOME_DB.prepare("UPDATE users SET plan = 'team' WHERE id = 'a'").run();
+    const created = await save();
+    expect(created.status).toBe(200);
+    const { configId } = await created.json() as { configId: string };
+    await env.TOME_DB.prepare("UPDATE users SET plan = ? WHERE id = 'a'").bind(plan).run();
+    const blocked = await save();
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toMatchObject({ currentPlan: plan, requiredPlan: "team" });
+    const path = "/api/sso/config/docs";
+    expect(await (await app.request(path, { headers }, env)).json()).toMatchObject({ id: configId });
+    expect((await app.request(path, { method: "DELETE", headers }, env)).status).toBe(200);
+    expect((await app.request(path, { headers }, env)).status).toBe(404);
+    expect(await env.TOME_DB.prepare("SELECT id FROM sso_configs WHERE id = ?").bind(configId).first()).toBeNull();
+  });
+
   it("serves a private page after the OIDC callback with the migrated schema", async () => {
     await publish("private page");
     await enableSso("saml");
+    await env.TOME_DB.prepare("UPDATE users SET plan = 'team' WHERE id = 'a'").run();
     const Host = "docs.tome.center";
     const config = await app.request("/api/sso/config", {
       method: "POST",

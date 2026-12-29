@@ -265,13 +265,11 @@ sso.delete("/config/:slug", async (c) => {
     return c.json({ error: "Project not found" }, 404);
   }
 
-  if (project.sso_config_id) {
-    await c.env.TOME_DB.prepare("DELETE FROM sso_configs WHERE id = ?").bind(project.sso_config_id).run();
-  }
-
-  await c.env.TOME_DB.prepare(
-    "UPDATE projects SET sso_enabled = 0, sso_config_id = NULL WHERE id = ?",
-  ).bind(project.id).run();
+  const db = c.env.TOME_DB;
+  await db.batch([
+    db.prepare("UPDATE projects SET sso_enabled = 0, sso_config_id = NULL WHERE id = ?").bind(project.id),
+    db.prepare("DELETE FROM sso_configs WHERE id = ?").bind(project.sso_config_id),
+  ]);
 
   return c.json({ ok: true });
 });
