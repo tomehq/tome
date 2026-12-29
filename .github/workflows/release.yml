@@ -57,8 +57,6 @@ jobs:
           publish: pnpm release
           title: "chore: version packages"
           commit: "chore: version packages"
-          # GitHub releases are published from the prepared drafts after npm succeeds.
-          createGithubReleases: "false"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
