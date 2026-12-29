@@ -13,6 +13,7 @@ import { PLAN_LIMITS } from "./plan-limits.js";
 import { generateAnalyticsScript } from "@tomehq/core/analytics-client";
 import { analytics } from "./routes/analytics.js";
 import { chat } from "./routes/chat.js";
+import { addMcpAddress, hostedMcp, isMcpRequest } from "./mcp.js";
 import { cleanUpChat, hostedChat } from "./chat.js";
 import { authRoutes } from "./routes/auth.js";
 import { parseSiteLabel, sitePrefix } from "./site-address.js";
@@ -47,6 +48,10 @@ app.use("*", async (c, next) => {
   const site = label && parseSiteLabel(label);
   if (!site) return c.text("Site not found", 404);
   const { slug, branchSlug } = site;
+
+  if (c.req.path === "/mcp" && isMcpRequest(c.req.raw)) {
+    return hostedMcp(c.req.raw, c.env, slug, !!branchSlug);
+  }
 
   if (c.req.path === "/_tome/chat" && (c.req.method === "GET" || c.req.method === "POST")) {
     return hostedChat(c.req.raw, c.env, slug, !!branchSlug, work => c.executionCtx.waitUntil(work));
@@ -161,7 +166,11 @@ app.use("*", async (c, next) => {
     }
   }
 
-  return serveSite();
+  const response = await serveSite();
+  if (!isPrivate && row.deployment_id && (c.req.path === "/llms.txt" || c.req.path === "/skill.md")) {
+    return addMcpAddress(response, c.env, slug, row.deployment_id, new URL(c.req.url).origin);
+  }
+  return response;
 });
 
 // Legacy builds can preflight from a custom domain. recordEvent verifies its origin.

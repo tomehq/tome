@@ -15,6 +15,7 @@ export async function createLocalEnv(
   const env: Env = {
     TOME_DB: bindings.TOME_DB,
     TOME_BUCKET: bindings.TOME_BUCKET,
+    MCP_RATE_LIMIT: bindings.MCP_RATE_LIMIT,
     CHAT_RATE_LIMIT: bindings.CHAT_RATE_LIMIT,
     CHAT_PROVIDER: bindings.CHAT_PROVIDER,
     CHAT_MODEL: bindings.CHAT_MODEL,
