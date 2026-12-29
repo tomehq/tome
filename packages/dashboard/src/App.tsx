@@ -1,4 +1,5 @@
 import { DeploymentHistory, type Deployment } from "./DeploymentHistory";
+import type { AnalyticsSummary } from "../../api/src/analytics-summary.js";
 import React, { useState, useEffect, useCallback } from "react";
 import EditorPage from "./EditorPage";
 import ChatPage from "./ChatPage";
@@ -34,14 +35,6 @@ interface DomainStatus {
   dnsRecords: { type: string; name: string; value: string; verified: boolean }[];
 }
 
-interface AnalyticsSummary {
-  totalPageViews: number;
-  uniqueVisitors: number;
-  topPages: { url: string; views: number }[];
-  topReferrers: { referrer: string; count: number }[];
-  viewsByDay: { date: string; views: number }[];
-}
-
 interface OAuthProvider {
   id: string;
   name: string;
@@ -74,7 +67,7 @@ const MOCK_DATA: Record<string, unknown> = {
   "/api/auth/me": MOCK_USER,
   "/api/chat/projects/": { enabled: true, used: 123, limit: 500, resetsAt: "2027-01-01T00:00:00Z", questions: [], next: null },
   "/api/deploy/projects": MOCK_PROJECTS,
-  "/api/analytics": { totalPageViews: 12453, uniqueVisitors: 3891, avgTimeOnPage: 42, topPages: [{ url: "/quickstart", views: 2341 }, { url: "/guides/search", views: 1102 }, { url: "/reference/config", views: 890 }] },
+  "/api/analytics": { totalPageViews: 12453, uniqueVisitors: 3891, topReferrers: [], viewsByDay: [], totalSearches: 0, topSearchQueries: [], zeroResultQueries: [], thumbsUp: 0, thumbsDown: 0, feedback: [], topPages: [{ url: "/quickstart", views: 2341 }, { url: "/guides/search", views: 1102 }, { url: "/reference/config", views: 890 }] },
 };
 
 async function api<T>(
@@ -1136,6 +1129,7 @@ function ProjectsPage({ token }: { token: string }) {
 function ProjectDetailPage({ slug, token, user }: { slug: string; token: string; user: User }) {
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [analyticsError, setAnalyticsError] = useState(false);
   const [domains, setDomains] = useState<DomainStatus[]>([]);
   const [newDomain, setNewDomain] = useState("");
   const [domainError, setDomainError] = useState<string | null>(null);
@@ -1172,10 +1166,6 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       ]);
       setDeployments(deps);
       setDomains(doms);
-      const defaultAnalytics: AnalyticsSummary = { totalPageViews: 0, uniqueVisitors: 0, avgTimeOnPage: 0, topPages: [] };
-      api<AnalyticsSummary>(`/api/analytics/summary?siteId=${slug}&range=30`, { token })
-        .then(setAnalytics)
-        .catch(() => setAnalytics(defaultAnalytics));
 
       // Load password protection status from projects list
       api<any[]>(`/api/deploy/projects`, { token })
@@ -1220,6 +1210,21 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   }, [slug, token]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  useEffect(() => {
+    let active = true;
+    setAnalytics(null);
+    setAnalyticsError(false);
+    api<AnalyticsSummary>(`/api/analytics/summary?siteId=${encodeURIComponent(slug)}&range=30`, { token })
+      .then(summary => {
+        if (!active) return;
+        // A separately deployed Worker may still return the older summary.
+        if (!Array.isArray(summary.feedback)) setAnalyticsError(true);
+        else setAnalytics(summary);
+      })
+      .catch(() => { if (active && user.plan !== "community") setAnalyticsError(true); });
+    return () => { active = false; };
+  }, [slug, token, user.plan]);
 
   const addDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1446,9 +1451,10 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       </div>
 
       {/* Analytics Summary */}
+      {analyticsError && <p role="status">Could not load analytics for this project.</p>}
       {analytics && (
         <div style={{ marginBottom: 40 }}>
-          <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Analytics</h3>
+          <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Analytics · Last 30 days</h3>
 
           {/* Tab bar */}
           <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--bd)", paddingBottom: 0 }}>
@@ -1482,7 +1488,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
                     {analytics.uniqueVisitors.toLocaleString()}
                   </div>
-                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Visitors</div>
+                  <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Daily visitors (sum)</div>
                 </div>
               </div>
               {analytics.topPages.length > 0 && (
@@ -1490,8 +1496,19 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   <p style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Top Pages</p>
                   {analytics.topPages.slice(0, 5).map((p) => (
                     <div key={p.url} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--bd)", fontFamily: "Inter, sans-serif", fontSize: 13 }}>
-                      <span style={{ color: "var(--tx2)" }}>{p.url}</span>
+                      <span style={{ color: "var(--tx2)", overflowWrap: "anywhere" }}>{p.url}</span>
                       <span style={{ color: "var(--txM)", fontFamily: '"Fira Code", monospace', fontSize: 12 }}>{p.views}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {analytics.topReferrers.length > 0 && (
+                <div style={{ marginTop: 20 }}>
+                  <p style={{ fontSize: 11, color: "var(--txM)", textTransform: "uppercase" }}>Top Referrers</p>
+                  {analytics.topReferrers.map(({ referrer, count }) => (
+                    <div key={referrer} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--bd)", fontSize: 13 }}>
+                      <span style={{ overflowWrap: "anywhere" }}>{referrer}</span>
+                      <span>{count.toLocaleString()}</span>
                     </div>
                   ))}
                 </div>
@@ -1505,17 +1522,17 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 16 }}>
                 <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
-                    {((analytics as any).totalSearches ?? 0).toLocaleString()}
+                    {analytics.totalSearches.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Total Searches</div>
                 </div>
               </div>
               <div style={{ marginBottom: 20 }}>
                 <p style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Top Queries</p>
-                {((analytics as any).topQueries ?? []).length > 0 ? (
-                  ((analytics as any).topQueries as { query: string; count: number }[]).slice(0, 10).map((q: { query: string; count: number }) => (
+                {analytics.topSearchQueries.length > 0 ? (
+                  analytics.topSearchQueries.map(q => (
                     <div key={q.query} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--bd)", fontFamily: "Inter, sans-serif", fontSize: 13 }}>
-                      <span style={{ color: "var(--tx2)" }}>{q.query}</span>
+                      <span style={{ color: "var(--tx2)", overflowWrap: "anywhere" }}>{q.query}</span>
                       <span style={{ color: "var(--txM)", fontFamily: '"Fira Code", monospace', fontSize: 12 }}>{q.count}</span>
                     </div>
                   ))
@@ -1525,10 +1542,10 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               </div>
               <div>
                 <p style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Zero-Result Queries</p>
-                {((analytics as any).zeroResultQueries ?? []).length > 0 ? (
-                  ((analytics as any).zeroResultQueries as { query: string; count: number }[]).slice(0, 10).map((q: { query: string; count: number }) => (
+                {analytics.zeroResultQueries.length > 0 ? (
+                  analytics.zeroResultQueries.map(q => (
                     <div key={q.query} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--bd)", fontFamily: "Inter, sans-serif", fontSize: 13 }}>
-                      <span style={{ color: "var(--red)" }}>{q.query}</span>
+                      <span style={{ color: "var(--red)", overflowWrap: "anywhere" }}>{q.query}</span>
                       <span style={{ color: "var(--txM)", fontFamily: '"Fira Code", monospace', fontSize: 12 }}>{q.count}</span>
                     </div>
                   ))
@@ -1545,23 +1562,37 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 16 }}>
                 <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--green)" }}>
-                    {((analytics as any).thumbsUp ?? 0).toLocaleString()}
+                    {analytics.thumbsUp.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Thumbs Up</div>
                 </div>
                 <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--red)" }}>
-                    {((analytics as any).thumbsDown ?? 0).toLocaleString()}
+                    {analytics.thumbsDown.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Thumbs Down</div>
                 </div>
                 <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
-                    {(((analytics as any).thumbsUp ?? 0) + ((analytics as any).thumbsDown ?? 0)).toLocaleString()}
+                    {(analytics.thumbsUp + analytics.thumbsDown).toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Total Feedback</div>
                 </div>
               </div>
+              {analytics.feedback.length === 0 ? (
+                <p style={{ fontSize: 13, color: "var(--txM)" }}>No feedback yet.</p>
+              ) : (
+                <div style={{ fontSize: 13, overflowWrap: "anywhere" }}>
+                  <p style={{ color: "var(--txM)" }}>Recent feedback (up to 50)</p>
+                  {analytics.feedback.map(({ id, pageId, rating, comment, createdAt }) => (
+                    <div key={id} style={{ padding: "12px 0", borderBottom: "1px solid var(--bd)" }}>
+                      <strong>{pageId}</strong> · {rating === "up" ? "Helpful" : "Not helpful"}
+                      {createdAt && <> · <time dateTime={createdAt}>{createdAt.slice(0, 10)} UTC</time></>}
+                      {comment && <p style={{ whiteSpace: "pre-wrap", marginTop: 6 }}>{comment}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

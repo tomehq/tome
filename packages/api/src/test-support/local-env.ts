@@ -34,17 +34,20 @@ export async function createLocalEnv(
   };
 
   try {
-    const migrations = new URL("../../migrations/", import.meta.url);
-    for (const file of (await readdir(migrations)).sort()) {
-      if (!file.endsWith(".sql")) continue;
-      await beforeMigration?.(file, env);
-      const sql = await readFile(new URL(file, migrations), "utf8");
-      const statements = splitSqlQuery(sql);
-      await env.TOME_DB.batch(statements.map((s) => env.TOME_DB.prepare(s)));
-    }
+    await migrateLocalDb(env.TOME_DB, file => beforeMigration?.(file, env));
     return { env, dispose };
   } catch (error) {
     await dispose();
     throw error;
+  }
+}
+
+export async function migrateLocalDb(db: D1Database, before?: (file: string) => Promise<void> | undefined) {
+  const migrations = new URL("../../migrations/", import.meta.url);
+  for (const file of (await readdir(migrations)).sort()) {
+    if (!file.endsWith(".sql")) continue;
+    await before?.(file);
+    const sql = await readFile(new URL(file, migrations), "utf8");
+    await db.batch(splitSqlQuery(sql).map(s => db.prepare(s)));
   }
 }

@@ -85,7 +85,7 @@ export const VersioningSchema = z.object({
 export const AnalyticsSchema = z.object({
   provider: z.enum(["plausible", "posthog", "custom"]).optional(),
   key: z.string().optional(),
-}).optional();
+}).or(z.literal(false)).optional();
 
 export const WebhookSchema = z.object({
   url: z.string().url(),

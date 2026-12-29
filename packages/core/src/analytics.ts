@@ -49,20 +49,7 @@ export interface AnalyticsSummary {
   feedbackByRating: { up: number; down: number };
 }
 
-// ── CLIENT SCRIPT ─────────────────────────────────────
-
-/**
- * Generate the lightweight analytics client script (<1KB).
- * This script collects page views without cookies (privacy-first).
- */
-export function generateAnalyticsScript(options: {
-  endpoint: string;
-  siteId: string;
-}): string {
-  // Minified inline script - no cookies, privacy-first
-  // Exposes window.__tome with trackSearch and trackFeedback methods
-  return `<script>(function(){var e="${options.endpoint}",s="${options.siteId}";function h(d,u){for(var i=0,a=d+u,j=0;j<a.length;j++){i=((i<<5)-i)+a.charCodeAt(j);i|=0}return"s"+Math.abs(i).toString(36)}var d=new Date().toISOString().slice(0,10);var sid=h(d,navigator.userAgent);function send(p){try{navigator.sendBeacon(e,JSON.stringify(p))}catch(x){var r=new XMLHttpRequest();r.open("POST",e);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(p))}}function t(){send({type:"pageview",url:location.href,referrer:document.referrer,timestamp:Date.now(),sessionId:sid,siteId:s,userAgent:navigator.userAgent,screenWidth:screen.width})}if(document.readyState==="complete"){t()}else{window.addEventListener("load",t)}window.__tome={trackSearch:function(q,c){send({type:"search",query:q,resultsCount:c,timestamp:Date.now(),sessionId:sid,siteId:s})},trackFeedback:function(pid,r,cm){send({type:"feedback",pageId:pid,rating:r,comment:cm||"",timestamp:Date.now(),sessionId:sid,siteId:s})}}})()</script>`;
-}
+export { generateAnalyticsScript } from "./analytics-client.js";
 
 // ── AGGREGATION ───────────────────────────────────────
 

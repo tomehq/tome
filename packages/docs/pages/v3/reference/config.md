@@ -13,7 +13,7 @@ The config file (`tome.config.js`, `.mjs`, or `.ts`) is validated at startup. In
 | `name` | `string` | `"My Docs"` | Site name shown in the header and browser tab |
 | `logo` | `string` | — | Path to logo image, relative to `public/` |
 | `favicon` | `string` | — | Path to favicon, relative to `public/` |
-| `baseUrl` | `string` | — | Full URL where the site is hosted (for analytics, canonical links) |
+| `baseUrl` | `string` | — | Full URL where the site is hosted (for canonical links) |
 | `basePath` | `string` | — | URL subpath prefix (e.g., `"/docs/"`) — sets Vite's `base` option |
 | `theme` | `ThemeConfig` | `{}` | Theme configuration (see below) |
 | `navigation` | `NavigationGroup[]` | `[]` | Sidebar navigation structure |
@@ -24,7 +24,7 @@ The config file (`tome.config.js`, `.mjs`, or `.ts`) is validated at startup. In
 | `mcp` | `McpConfig` | `{ enabled: true }` | MCP server manifest generation |
 | `i18n` | `I18nConfig` | — | Internationalization settings |
 | `versioning` | `VersioningConfig` | — | Multi-version documentation |
-| `analytics` | `AnalyticsConfig` | — | Analytics provider settings |
+| `analytics` | `AnalyticsConfig` or `false` | — | Choose a provider or disable Tome analytics |
 | `banner` | `BannerConfig` | — | Announcement banner at the top of every page |
 | `math` | `boolean` | `false` | Enable `$` inline and `$$` display math in `.md` files |
 | `webhooks` | `WebhookConfig[]` | — | Webhook notifications for deploy events |
@@ -114,6 +114,8 @@ Published sites show **Ask AI** only when `<basePath>/_tome/chat` reports that c
 | `versions` | `string[]` | — | All version labels, newest first (required) |
 
 ## AnalyticsConfig
+
+Cloud and Team sites use [Tome analytics](/guides/search-analytics) by default. To turn it off for the whole site, set `analytics: false`, rebuild and deploy. To use another provider, pass an object with these fields.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

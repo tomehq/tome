@@ -97,13 +97,14 @@ export async function startSnapshot(db: D1Database, body: Manifest, options: {
   // deployment. Only compare against server digests for this project and path.
   const [created, ...results] = await db.batch<{ path: string; ready: number }>([
     db.prepare(`INSERT INTO deployments (id, project_id, user_id, status, file_count,
-       branch_slug, branch, expires_at, pr_number, commit_sha, has_chat, snapshot)
-       SELECT ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, 1
+       branch_slug, branch, expires_at, pr_number, commit_sha, has_chat, analytics_disabled, snapshot)
+       SELECT ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, 1
        WHERE ? < 0 OR NOT EXISTS (SELECT 1 FROM deployment_usage
          WHERE user_id = ? AND month = date('now','start of month') AND (published >= ? OR started >= ?))`)
       .bind(deploymentId, projectId, userId, Object.keys(body.files).length, branchSlug, branchSlug ? body.branch ?? null : null,
         expiresAt, branchSlug ? body.prNumber ?? null : null, branchSlug ? body.commitSha ?? null : null,
         Object.hasOwn(body.files, "_tome/chat-index.json") ? 1 : 0,
+        Object.hasOwn(body.files, "_tome/analytics-off") ? 1 : 0,
         monthlyLimit, userId, monthlyLimit, monthlyLimit * 10),
     ...manifestChunks(body.files).map(files => db.prepare(
       `INSERT INTO deployment_files (deployment_id, path, object_key, digest, bytes, ready)

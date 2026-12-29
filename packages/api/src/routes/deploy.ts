@@ -478,6 +478,7 @@ deploy.delete("/projects/:slug", async (c) => {
     c.env.TOME_DB.prepare("UPDATE projects SET sso_config_id = NULL WHERE id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM sso_configs WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM domains WHERE project_id = ?").bind(project.id),
+    c.env.TOME_DB.prepare("DELETE FROM analytics_events WHERE site_id = ?").bind(slug),
     c.env.TOME_DB.prepare("DELETE FROM deployments WHERE project_id = ?").bind(project.id),
     c.env.TOME_DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id),
   ]);

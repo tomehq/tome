@@ -8,6 +8,9 @@ import { deploy } from "./routes/deploy.js";
 import { domains } from "./routes/domains.js";
 import { billing } from "./routes/billing.js";
 import { webhooks } from "./routes/webhooks.js";
+import { cleanUpEvents, recordEvent } from "./events.js";
+import { PLAN_LIMITS } from "./plan-limits.js";
+import { generateAnalyticsScript } from "@tomehq/core/analytics-client";
 import { analytics } from "./routes/analytics.js";
 import { chat } from "./routes/chat.js";
 import { cleanUpChat, hostedChat } from "./chat.js";
@@ -54,13 +57,22 @@ app.use("*", async (c, next) => {
     `SELECT d.snapshot, d.redirects, d.id AS deployment_id,
        (SELECT json_group_object(path, object_key) FROM deployment_files
         WHERE deployment_id = d.id AND path IN (SELECT value FROM json_each(?))) AS files,
+       d.analytics_disabled, u.plan,
        p.id, p.password_required, p.sso_enabled, s.id AS oidc_config_id
-     FROM projects p LEFT JOIN sso_configs s ON s.id = p.sso_config_id AND s.sso_type = 'oidc'
+     FROM projects p JOIN users u ON u.id = p.user_id
+     LEFT JOIN sso_configs s ON s.id = p.sso_config_id AND s.sso_type = 'oidc'
      LEFT JOIN deployments d ON d.project_id = p.id AND d.status = 'live'
        AND ${branchSlug ? "d.branch_slug = ? AND d.expires_at > ?" : "d.id = p.active_deployment_id AND d.branch_slug IS NULL"}
      WHERE p.slug = ? LIMIT 1`
   ).bind(JSON.stringify(candidates(c.req.path)), ...(branchSlug ? [branchSlug, new Date().toISOString()] : []), slug)
-    .first<Snapshot & { id: string; password_required: number; sso_enabled: number; oidc_config_id: string | null }>();
+    .first<Snapshot & {
+      id: string;
+      plan: string;
+      analytics_disabled: number | null;
+      password_required: number;
+      sso_enabled: number;
+      oidc_config_id: string | null;
+    }>();
 
   if (!row) return c.text("Site not found", 404);
 
@@ -77,6 +89,30 @@ app.use("*", async (c, next) => {
   }
 
   const prefix = sitePrefix(slug, branchSlug ? row.deployment_id! : undefined);
+  const { id, plan, deployment_id, analytics_disabled } = row;
+  async function serveSite() {
+    const enabled = !branchSlug && deployment_id && !analytics_disabled && PLAN_LIMITS[plan]?.analytics;
+    if (c.req.path === "/_tome/events") {
+      if (!enabled) return c.body(null, 403);
+      return recordEvent(c, { id, plan, slug });
+    }
+    const response = await serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row!,
+      "https://" + bare, new URL(c.req.url).search);
+    if (!enabled || !response.ok || !response.headers.get("Content-Type")?.startsWith("text/html")) return response;
+
+    // Only the hosting Worker adds the same-origin client. Respect an explicit provider.
+    const script = generateAnalyticsScript({ endpoint: "/_tome/events" });
+    let thirdParty = false;
+    return new HTMLRewriter()
+      .on("script[data-tome-provider]", { element() { thirdParty = true; } })
+      .on("script[data-tome-custom]", { element(tag) { tag.remove(); } })
+      .on("head", { element(head) {
+        head.onEndTag(end => {
+          if (!thirdParty) end.before(script, { html: true });
+        });
+      } })
+      .transform(response);
+  }
 
   // SSO check (takes priority over password protection)
   if (row.sso_enabled === 1) {
@@ -103,7 +139,7 @@ app.use("*", async (c, next) => {
           }
         }
 
-        return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare, new URL(c.req.url).search);
+        return serveSite();
       }
     }
 
@@ -125,10 +161,10 @@ app.use("*", async (c, next) => {
     }
   }
 
-  return serveFromR2(prefix, c.req.path, c.env.TOME_BUCKET, isPrivate, row, "https://" + bare, new URL(c.req.url).search);
+  return serveSite();
 });
 
-// ── Analytics CORS (permissive — public endpoint, any site can send events) ──
+// Legacy builds can preflight from a custom domain. recordEvent verifies its origin.
 app.use("/api/analytics/event", cors({
   origin: "*",
   allowMethods: ["POST", "OPTIONS"],
@@ -169,7 +205,6 @@ app.use("/api/auth/token", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
 app.use("/api/auth/oauth/callback", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
 app.use("/api/auth/providers", rateLimit({ maxRequests: 60, windowMs: 60_000 }));
 app.post("/api/sites/*", rateLimit({ maxRequests: 20, windowMs: 60_000 }));
-app.use("/api/analytics/event", rateLimit({ maxRequests: 100, windowMs: 60_000 }));
 
 app.route("/api/webhooks", webhooks);
 
@@ -232,7 +267,7 @@ app.notFound((c) =>
 export default Object.assign(app, {
   // Cloudflare runs each cron in wrangler.toml separately, so a failed job can't stop another.
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    if (event.cron === "0 0 * * *") await cleanUpChat(env.TOME_DB);
+    if (event.cron === "0 0 * * *") await Promise.all([cleanUpChat(env.TOME_DB), cleanUpEvents(env.TOME_DB)]);
     else await cleanupHosting(env);
   },
 });

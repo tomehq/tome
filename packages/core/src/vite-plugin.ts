@@ -15,7 +15,7 @@ import { processMarkdown, extractHeadingsFromSource, type ProcessedPage, type Ma
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
 import { parseAsyncApiSpec, type AsyncApiManifest } from "./asyncapi.js";
 import { recmaSandbox } from "./recma-sandbox.js";
-import { generateAnalyticsScript } from "./analytics.js";
+import { providerScript } from "./analytics-client.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
@@ -159,6 +159,11 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   const gitDates = new Map<string, string>();
   // TOM-57: Resolved markdown plugins
   let resolvedPlugins: MarkdownPluginOptions | undefined;
+
+  function pageHead() {
+    return [providerScript(config.analytics || undefined), ...collectHeadTags(config.tomePlugins ?? [])]
+      .filter(Boolean).join("\n");
+  }
 
   function siteRoutes() {
     return isDevMode ? routes : routes.filter(r => !r.frontmatter.draft);
@@ -505,21 +510,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     transformIndexHtml(html) {
       let result = html;
 
-      // TOM-24: Inject analytics script
-      if (config.analytics?.provider && config.analytics?.key) {
-        const endpoint = "https://api.tome.center/api/analytics/event";
-        const script = generateAnalyticsScript({
-          endpoint,
-          siteId: config.analytics.key,
-        });
-        result = result.replace("</head>", `${script}\n</head>`);
-      }
-
-      // Inject head tags from Tome plugins
-      const pluginHeadTags = collectHeadTags((config as any).tomePlugins || []);
-      if (pluginHeadTags.length > 0) {
-        result = result.replace('</head>', pluginHeadTags.join('\n') + '\n</head>');
-      }
+      result = result.replace("</head>", () => pageHead() + "\n</head>");
 
       // Content negotiation: link to llms.txt for AI agent discovery
       const { basePath, siteUrl } = getSiteAddress(config);
@@ -533,11 +524,18 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       );
 
       if (!config?.sandbox?.enabled) return result;
-      // Build connect-src dynamically: always allow self + mermaid/KaTeX CDN
+      const scriptSrc = ["'self'", "'unsafe-inline'"];
       const connectSrc = ["'self'", "https://cdn.jsdelivr.net"];
+      if (config.analytics && config.analytics.key && config.analytics.provider === "plausible") {
+        scriptSrc.push("https://plausible.io");
+        connectSrc.push("https://plausible.io");
+      } else if (config.analytics && config.analytics.key && config.analytics.provider === "posthog") {
+        scriptSrc.push("https://us-assets.i.posthog.com");
+        connectSrc.push("https://us.i.posthog.com", "https://us-assets.i.posthog.com");
+      }
       const csp = [
         `default-src 'self'`,
-        `script-src 'self' 'unsafe-inline'`,
+        `script-src ${scriptSrc.join(" ")}`,
         `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`,
         `font-src 'self' https://fonts.gstatic.com`,
         `img-src 'self' data: https:`,
@@ -833,7 +831,10 @@ export default { ${exportNames.join(", ")} };
       const tomePluginsForBuild: TomePlugin[] = (config as any).tomePlugins || [];
       await runPluginHookAsync(tomePluginsForBuild, 'buildStart');
 
-      // TOM-24: Analytics injection moved to transformIndexHtml
+      // The hosting Worker reads this marker from the active deployment's manifest.
+      if (config.analytics === false) {
+        this.emitFile({ type: "asset", fileName: "_tome/analytics-off", source: "off" });
+      }
 
       const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
@@ -1001,6 +1002,7 @@ export default { ${exportNames.join(", ")} };
         }
       }
 
+      const sharedHead = pageHead();
       for (const route of visibleRoutes) {
         if (route.filePath === "__api-reference__") continue;
         // Skip root index — Vite already generates it
@@ -1023,6 +1025,7 @@ export default { ${exportNames.join(", ")} };
           `<link rel="canonical" href="${canonical}">`,
           entryCss ? `<link rel="stylesheet" href="${bp}/${entryCss}">` : "",
           entryJs ? `<script type="module" src="${bp}/${entryJs}"></script>` : "",
+          sharedHead,
           `</head>`,
           `<body>`,
           `<div id="tome-root"></div>`,

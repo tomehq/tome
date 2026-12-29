@@ -1,6 +1,6 @@
 import { cleanupHosting, storageSql } from "./snapshots.js";
 import { activeFile } from "./active-file.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import app from "./index.js";
 import { createLocalEnv } from "./test-support/local-env.js";
@@ -9,6 +9,11 @@ import type { Env } from "./types.js";
 let env: Env;
 let dispose: () => Promise<void>;
 beforeAll(async () => {
+  // Node has no HTMLRewriter to add the analytics script. analytics-worker.test.ts covers that.
+  vi.stubGlobal("HTMLRewriter", class {
+    on() { return this; }
+    transform(response: Response) { return response; }
+  });
   ({ env, dispose } = await createLocalEnv(async (file, env) => {
     if (file !== "0014_hosting.sql") return;
     await env.TOME_DB.prepare(`INSERT INTO users (id, email, api_token, plan) VALUES
@@ -22,7 +27,10 @@ beforeAll(async () => {
     await env.TOME_BUCKET.put("sites/legacy/deleted.html", "before");
   }));
 });
-afterAll(() => dispose());
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await dispose();
+});
 
 function api(path: string, body?: object, token = "alice", method = body ? "POST" : "GET") {
   return app.request("/api/deploy/" + path, {
