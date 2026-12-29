@@ -24,6 +24,7 @@ function ToolbarButton({ onClick, active, disabled, title, children }: ToolbarBu
       onClick={onClick}
       disabled={disabled}
       title={title}
+      aria-label={title}
       style={{
         background: active ? "var(--coralD, rgba(139,58,47,0.1))" : "none",
         border: "1px solid transparent",
@@ -159,6 +160,26 @@ export function EditorToolbar({ editor }: ToolbarProps) {
         &#128279;
       </ToolbarButton>
 
+      <Divider />
+
+      <ToolbarButton title="Code block" active={editor.isActive("codeBlock")} onClick={() => {
+        const language = window.prompt("Code language (for example js)", editor.getAttributes("codeBlock").language ?? "");
+        if (language === null) return;
+        if (!/^[\w.+#-]*$/.test(language)) return window.alert("Enter a language without spaces.");
+        editor.chain().focus().setCodeBlock({ language }).run();
+      }}>Code</ToolbarButton>
+      <ToolbarButton title="Insert image" onClick={() => {
+        const src = window.prompt("Image address");
+        if (!src) return;
+        if (!/^https?:\/\/[^\s()<>]+$/i.test(src)) return window.alert("Enter an HTTP or HTTPS address.");
+        editor.chain().focus().setImage({ src }).createParagraphNear().run();
+      }}>Image</ToolbarButton>
+      <ToolbarButton title="Insert table" onClick={() => editor.chain().focus()
+        .insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>Table</ToolbarButton>
+      {editor.isActive("table") && <>
+        <ToolbarButton title="Add row" onClick={() => editor.chain().focus().addRowAfter().run()}>+ Row</ToolbarButton>
+        <ToolbarButton title="Add column" onClick={() => editor.chain().focus().addColumnAfter().run()}>+ Column</ToolbarButton>
+      </>}
       <Divider />
 
       {/* Undo/Redo */}

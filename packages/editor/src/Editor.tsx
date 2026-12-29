@@ -3,20 +3,22 @@
  * Renders a Notion-like editing experience with Tome theme integration.
  */
 
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Placeholder from "@tiptap/extension-placeholder";
-import Link from "@tiptap/extension-link";
-import Image from "@tiptap/extension-image";
-import { Markdown } from "tiptap-markdown";
+import { checkInlineEdit, markdownOf, visualOptions } from "./visual.js";
+import type { PreparedBody } from "./blocks.js";
 import { EditorToolbar } from "./toolbar.js";
 
 export interface TomeEditorProps {
   /** Initial markdown content */
   content?: string;
-  /** Called when content changes (debounced) */
+  /** Called when content changes */
   onChange?: (markdown: string) => void;
+  /** Opt into deferred serialization. Read the latest document before using it. */
+  onPendingChange?: (read: () => string | undefined) => void;
+  prepared?: PreparedBody;
+  onInvalidChange?: (invalid: boolean) => void;
+  eol?: string;
   /** Placeholder text when editor is empty */
   placeholder?: string;
   /** Whether the editor is read-only */
@@ -28,49 +30,66 @@ export interface TomeEditorProps {
 export function TomeEditor({
   content = "",
   onChange,
+  onPendingChange,
+  prepared,
+  onInvalidChange,
+  eol,
   placeholder = "Start writing...",
   readOnly = false,
   className,
 }: TomeEditorProps) {
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4] },
-        codeBlock: false, // We'll use a custom code block
-      }),
-      Placeholder.configure({ placeholder }),
-      Link.configure({ openOnClick: false, HTMLAttributes: { class: "tome-editor-link" } }),
-      Image.configure({ inline: false, allowBase64: true }),
-      Markdown.configure({
-        html: true,
-        transformPastedText: true,
-        transformCopiedText: true,
-      }),
-    ],
-    content,
-    editable: !readOnly,
-    onUpdate: ({ editor }) => {
-      if (onChange) {
-        const md = editor.storage.markdown.getMarkdown();
-        onChange(md);
-      }
-    },
-  });
+  const [initial, setInitial] = useState({ content });
+  const options = useMemo(() => visualOptions(initial.content, placeholder, eol, prepared), [initial, placeholder, eol, prepared]);
+  const [invalid, setInvalid] = useState(false);
+  const emitted = useRef(content);
+  function validate(value: boolean) {
+    setInvalid(value);
+    onInvalidChange?.(value);
+  }
 
-  // Update content when prop changes (e.g. loading a different page)
-  useEffect(() => {
-    if (editor && content !== undefined) {
-      const currentMd = editor.storage.markdown?.getMarkdown() ?? "";
-      if (currentMd !== content) {
-        editor.commands.setContent(content);
+  const editor = useEditor({
+    ...options,
+    immediatelyRender: false,
+    editable: !readOnly,
+    onUpdate: ({ editor, transaction }) => {
+      function read() {
+        try {
+          emitted.current = markdownOf(editor);
+        } catch {
+          validate(true);
+          return undefined;
+        }
+        validate(false);
+        return emitted.current;
       }
+      if (onPendingChange) {
+        try {
+          checkInlineEdit(editor, transaction.before);
+          validate(false);
+        } catch {
+          validate(true);
+        }
+        onPendingChange(read);
+        return;
+      }
+      const markdown = read();
+      if (markdown !== undefined) onChange?.(markdown);
+    },
+  }, [initial]);
+
+  // Parent echoes must not replace the live document or clear undo history.
+  useEffect(() => {
+    if (content !== emitted.current) {
+      emitted.current = content;
+      setInvalid(false);
+      setInitial({ content });
     }
-  }, [editor, content]);
+  }, [content]);
 
   // Update editable state
   useEffect(() => {
     if (editor) {
-      editor.setEditable(!readOnly);
+      editor.setEditable(!readOnly, false);
     }
   }, [editor, readOnly]);
 
@@ -78,6 +97,7 @@ export function TomeEditor({
 
   return (
     <div className={`tome-editor ${className || ""}`} style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      {invalid && <div role="alert">This edit can’t be saved as Markdown. Your text is still here. Copy it or undo the edit to continue.</div>}
       {!readOnly && <EditorToolbar editor={editor} />}
       <div className="tome-editor-content" style={{ flex: 1, overflow: "auto" }}>
         <EditorContent editor={editor} />
@@ -88,10 +108,11 @@ export function TomeEditor({
 
 /**
  * Get the current markdown content from the editor instance.
+ * Throws if saving the current visual edit would lose content.
  */
 export function getEditorMarkdown(editor: ReturnType<typeof useEditor>): string {
   if (!editor) return "";
-  return editor.storage.markdown?.getMarkdown() ?? "";
+  return markdownOf(editor);
 }
 
 export default TomeEditor;

@@ -13,6 +13,20 @@
   line-height: 1.7;
 }
 
+.tome-locked {
+  border: 1px solid var(--bd, #ddd9d0);
+  border-radius: 6px;
+  padding: 12px;
+  margin-block: 16px;
+  font-size: 14px;
+}
+
+.tome-editor-content .tiptap .tome-locked pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Placeholder */
 .tome-editor-content .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
@@ -150,4 +164,10 @@
 .tome-editor-content .tiptap s {
   text-decoration: line-through;
   color: var(--txM, #696360);
+}
+
+.tome-editor-content table { border-collapse: collapse; width: 100%; }
+.tome-editor-content :is(td, th) { border: 1px solid var(--bd); padding: 6px; min-width: 3rem; }
+@media (pointer: coarse) {
+  .tome-editor button { min-height: 44px; }
 }

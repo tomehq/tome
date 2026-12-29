@@ -1,94 +1,164 @@
-/**
- * GitHub sync for the WYSIWYG editor.
- * When a page is published and the project has a connected GitHub repo,
- * this module commits the markdown file back to the repo.
- */
-
 import { githubRequest, type RepoGrant } from "../github-app.js";
 
-interface GitHubSyncOptions {
-  grant: RepoGrant;
-  branch: string;
-  filePath: string;
-  lastPublishedSha: string | null;
-  content: string;
-  commitMessage: string;
-}
-
-type GitHubSyncResult =
-  | { status: "success"; blobSha: string; commitSha?: string }
-  | { status: "conflict"; message: string }
-  | { status: "error" };
-
-const EXISTING_FILE = "A file already exists at this path in GitHub. This editor did not create it. Use another path or make the change in GitHub.";
-const CHANGED_FILE = "The file changed in GitHub since you last published. Make the change in GitHub or use another path.";
-const NON_FILE = "This path in GitHub is not a regular file. Use another path.";
-
-type GitHubEntry =
-  | { kind: "missing"; sha?: undefined }
-  | { kind: "file"; sha: string }
-  | { kind: "other" };
-
-async function lookupEntry(token: string, path: string): Promise<GitHubEntry> {
-  const response = await githubRequest(token, path);
-  if (response.status === 404) return { kind: "missing" };
-  if (!response.ok) throw new Error(`GitHub answered ${response.status} to the file lookup`);
-
-  const entry = await response.json() as { type?: string; sha?: string } | unknown[];
-  if (Array.isArray(entry)) return { kind: "other" };
-  if (!entry.type) throw new Error("GitHub returned no entry type");
-  // The Contents API can also report a submodule as type "file".
-  if (entry.type !== "file" || "submodule_git_url" in entry) return { kind: "other" };
-  if (typeof entry.sha !== "string" || !entry.sha) throw new Error("GitHub returned no file SHA");
-  return { kind: "file", sha: entry.sha };
-}
-
-/** Only replace the exact blob this page last published. */
-export async function syncToGitHub(options: GitHubSyncOptions): Promise<GitHubSyncResult> {
-  const { grant: { owner, repo, token }, branch, filePath, content, commitMessage } = options;
-  const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-  const contentsPath = `/repos/${owner}/${repo}/contents/${encodedPath}`;
-  const lookupPath = `${contentsPath}?ref=${encodeURIComponent(branch)}`;
-  const conflictMessage = options.lastPublishedSha ? CHANGED_FILE : EXISTING_FILE;
-
-  try {
-    const before = await lookupEntry(token, lookupPath);
-    if (before.kind === "other") return { status: "conflict", message: NON_FILE };
-    if (before.kind === "file" && before.sha !== options.lastPublishedSha) {
-      return { status: "conflict", message: conflictMessage };
-    }
-
-    const putRes = await githubRequest(token, contentsPath, {
-      method: "PUT",
-      body: {
-        message: commitMessage,
-        content: btoa(unescape(encodeURIComponent(content))), // UTF-8 safe base64
-        branch,
-        sha: before.sha,
-      },
-    });
-
-    if (!putRes.ok) {
-      // Branch rules and unrelated commits can also cause a 409 or 422.
-      if (putRes.status === 409 || putRes.status === 422) {
-        const after = await lookupEntry(token, lookupPath);
-        if (after.kind === "other") return { status: "conflict", message: NON_FILE };
-        if (before.sha !== after.sha) {
-          return { status: "conflict", message: conflictMessage };
-        }
-      }
-      const err = await putRes.text();
-      console.error(`GitHub sync failed (${putRes.status}): ${err}`);
-      return { status: "error" };
-    }
-
-    const result = await putRes.json() as { content?: { sha?: string }; commit?: { sha?: string } };
-    const blobSha = result.content?.sha;
-    if (typeof blobSha !== "string" || !blobSha) throw new Error("GitHub returned no published file SHA");
-    const commitSha = result.commit?.sha;
-    return { status: "success", blobSha, commitSha: typeof commitSha === "string" && commitSha ? commitSha : undefined };
-  } catch (err) {
-    console.error("GitHub sync error:", err);
-    return { status: "error" };
+export class EditorError extends Error {
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 413 | 500 = 500) {
+    super(message);
   }
+}
+
+export function checkPageSize(bytes: number) {
+  if (bytes > 1024 * 1024) throw new EditorError("Pages can be at most 1 MiB of UTF-8 text.", 413);
+}
+
+export function validPath(path: string) {
+  return typeof path === "string" && !/[\\\x00-\x1f\x7f]/.test(path) &&
+    path.split("/").every(part => part && part !== "." && part !== ".." && !/%(?:25|2e|2f|5c)/i.test(part));
+}
+
+export function pagePath(path: string) {
+  return validPath(path) && /[^/]\.mdx?$/i.test(path) && path.split("/").slice(0, -1).includes("pages");
+}
+
+interface Entry { path: string; type: string; mode: string; sha: string; size?: number }
+interface Tree { tree: Entry[]; truncated: boolean }
+interface File { sha: string; source: string }
+
+async function failure(response: Response, permission = "Contents") {
+  const detail = await response.text();
+  if (/protected branch|pull request|repository rule|GH006|GH013/i.test(detail) && permission === "Contents") {
+    throw new EditorError("GitHub branch protection blocked this commit. Open a pull request instead.", 403);
+  }
+  if (response.status === 403 || response.status === 404) {
+    throw new EditorError(`GitHub denied access. Check the branch and the Tome Deploy app’s ${permission} permission on this repository.`, 403);
+  }
+  throw new EditorError(`GitHub rejected the request (${response.status}). Check the branch rules and try again.`);
+}
+
+/** All reads in one operation refer to an immutable commit on the connected branch. */
+export class EditorRepository {
+  private readonly base: string;
+
+  constructor(private grant: RepoGrant, readonly branch: string) {
+    this.base = `/repos/${grant.owner}/${grant.repo}`;
+    if (!validPath(branch)) throw new EditorError("Invalid GitHub branch.", 400);
+  }
+
+  private async request<T>(path: string, body?: unknown): Promise<T> {
+    const response = await githubRequest(this.grant.token, this.base + path,
+      body ? { method: "POST", body } : {});
+    if (!response.ok) await failure(response, path === "/pulls" ? "Pull requests" : "Contents");
+    return response.json() as Promise<T>;
+  }
+
+  private async head() {
+    const name = this.branch.split("/").map(encodeURIComponent).join("/");
+    const ref = await this.request<{ object: { sha: string } }>(`/git/ref/heads/${name}`);
+    if (!ref.object?.sha) throw new EditorError("GitHub returned no branch head.");
+    return ref.object.sha;
+  }
+
+  private async tree(sha: string, recursive = false) {
+    const result = await this.request<Tree>(`/git/trees/${encodeURIComponent(sha)}${recursive ? "?recursive=1" : ""}`);
+    if (!Array.isArray(result.tree) || (result.truncated && !recursive)) {
+      throw new EditorError("GitHub returned an incomplete directory.");
+    }
+    return result;
+  }
+
+  private async entries(sha: string, prefix = ""): Promise<Entry[]> {
+    const result = await this.tree(sha, true);
+    if (!result.truncated) return result.tree.map(entry => ({ ...entry, path: prefix + entry.path }));
+    // Discard the partial response. Descend by tree SHA, never by a moving branch name.
+    const entries: Entry[] = [];
+    for (const entry of (await this.tree(sha)).tree) {
+      const path = prefix + entry.path;
+      entries.push({ ...entry, path });
+      if (entry.type === "tree") {
+        for (const child of await this.entries(entry.sha, path + "/")) entries.push(child);
+      }
+    }
+    return entries;
+  }
+
+  async list() {
+    const head = await this.head();
+    const entries = await this.entries(head);
+    const roots = new Set(entries.filter(e => e.type === "tree" && /(^|\/)pages$/.test(e.path) && validPath(e.path))
+      .map(e => e.path));
+    const configs = entries.filter(e => regular(e) && /(^|\/)tome\.config\.[cm]?[jt]s$/.test(e.path))
+      .map(e => e.path.slice(0, e.path.lastIndexOf("/") + 1) + "pages").filter(validPath);
+    const folders = configs.length ? [...new Set(configs)] : roots.size ? [...roots] : ["pages"];
+    const files = entries.filter(e => regular(e) && pagePath(e.path) && folders.some(root => e.path.startsWith(root + "/")));
+    return { head, folders, files: files.map(e => e.path) };
+  }
+
+  async read(head: string, path: string): Promise<File | null> {
+    if (!pagePath(path)) throw new EditorError("Invalid page path.", 400);
+    // Contents can follow symlinks. Walk actual trees and only read regular blobs.
+    const parts = path.split("/");
+    let sha = head;
+    for (const [index, name] of parts.entries()) {
+      const entry = (await this.tree(sha)).tree.find(e => e.path === name);
+      if (!entry) return null;
+      if (index === parts.length - 1 ? !regular(entry) : entry.type !== "tree") {
+        throw new EditorError("This path in GitHub is not a regular file. Use another path.", 409);
+      }
+      if (!entry.sha) throw new EditorError("GitHub returned no object SHA.");
+      if (entry.size != null && index === parts.length - 1) checkPageSize(entry.size);
+      sha = entry.sha;
+    }
+    const blob = await this.request<{ encoding: string; content: string }>(`/git/blobs/${encodeURIComponent(sha)}`);
+    if (blob.encoding !== "base64" || typeof blob.content !== "string") throw new EditorError("Cannot read this file.");
+    try {
+      const bytes = Uint8Array.from(atob(blob.content), ch => ch.charCodeAt(0));
+      checkPageSize(bytes.byteLength);
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (!source.includes("\0")) return { source, sha };
+    } catch (error) {
+      if (error instanceof EditorError) throw error;
+      // Never replace invalid bytes with a replacement character.
+    }
+    throw new EditorError("The editor needs a UTF-8 text file.", 400);
+  }
+
+  async publish(path: string, source: string, baseSha: string | null, options: {
+    pull?: boolean; reviewed?: string | null; head?: string; needsReview?: boolean;
+  } = {}) {
+    const { pull, reviewed, needsReview } = options;
+    const head = options.head ?? await this.head();
+    const current = await this.read(head, path);
+    const sha = current?.sha ?? null;
+    if ((sha !== baseSha || (needsReview && current?.source !== source)) && !(pull && reviewed === sha)) {
+      return { conflict: current } as const;
+    }
+    if (current?.source === source) return { unchanged: true, sha } as const;
+
+    const branch = pull ? `tome/edit-${crypto.randomUUID()}` : this.branch;
+    if (pull) await this.request("/git/refs", { ref: `refs/heads/${branch}`, sha: head });
+    const title = `docs: update ${path}`;
+    const encoded = path.split("/").map(encodeURIComponent).join("/");
+    const response = await githubRequest(this.grant.token, `${this.base}/contents/${encoded}`, {
+      method: "PUT",
+      body: { branch, message: title, content: btoa(unescape(encodeURIComponent(source))), sha: current?.sha },
+    });
+    if (!response.ok) {
+      if (!pull && [409, 422].includes(response.status)) {
+        const latest = await this.read(await this.head(), path);
+        if (latest?.sha !== current?.sha) return { conflict: latest } as const;
+      }
+      await failure(response);
+    }
+    const result = await response.json() as { content?: { sha?: string }; commit?: { sha?: string } };
+    if (!result.content?.sha) throw new EditorError("GitHub returned no published file SHA.");
+    if (pull) {
+      const pr = await this.request<{ html_url: string }>("/pulls", { base: this.branch, head: branch, title });
+      if (!pr.html_url?.startsWith("https://github.com/")) throw new EditorError("Missing GitHub pull request URL.");
+      return { pullRequest: pr.html_url } as const;
+    }
+    return { sha: result.content.sha, commitSha: result.commit?.sha } as const;
+  }
+}
+
+function regular(entry: Entry) {
+  return entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755");
 }

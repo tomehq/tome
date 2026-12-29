@@ -1,0 +1,26 @@
+.page-editor { font: 14px Inter, sans-serif; color: var(--tx); }
+.page-editor .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.page-editor button { padding: 8px 12px; font-size: 14px; touch-action: manipulation; }
+.page-editor button[aria-pressed=true], .page-editor button[aria-current=true] { background: var(--coralD); color: var(--coral); }
+.page-editor button:disabled { opacity: .55; cursor: default; }
+.page-editor :focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+.page-editor .editor-layout { display: grid; grid-template-columns: minmax(210px, 25%) minmax(0, 1fr); gap: 18px; }
+.page-editor section, .page-editor aside { background: var(--sf); border: 1px solid var(--bd); border-radius: 12px; padding: 16px; min-width: 0; }
+.page-editor aside { max-height: 76vh; overflow: auto; }
+.page-editor .file { width: 100%; color: inherit; background: transparent; border: none; border-radius: 6px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.page-editor .file small { display: block; margin-top: 4px; color: var(--txM); }
+.page-editor .input-field { width: 100%; margin-bottom: 8px; }
+.page-editor .page-source, .page-editor pre { width: 100%; padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tx); background: var(--bg); border: 1px solid var(--bd); border-radius: 6px; font: 14px/1.6 monospace; }
+.page-editor .page-source { min-height: 55vh; resize: vertical; }
+.page-editor pre { max-height: 45vh; overflow: auto; }
+.page-editor .file-diff { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.page-editor [role=alert] { color: var(--red); margin-bottom: 12px; }
+.page-editor .tome-editor { height: auto !important; min-height: 45vh; }
+@media (max-width: 760px) {
+  .page-editor .editor-layout { grid-template-columns: minmax(0,1fr); }
+  .page-editor aside { max-height: 24vh; }
+}
+@media (pointer: coarse) {
+  .page-editor button { min-height: 44px; }
+  .page-editor :is(input,textarea,select) { font-size: 16px; }
+}

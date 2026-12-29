@@ -1,9 +1,4 @@
-/**
- * Frontmatter generation utilities for the WYSIWYG editor.
- *
- * When the editor saves a page, this module builds the YAML frontmatter
- * block that precedes the markdown content.
- */
+import { Document, parseDocument, Scalar, visit } from "yaml";
 
 export interface FrontmatterFields {
   title: string;
@@ -11,71 +6,39 @@ export interface FrontmatterFields {
   [key: string]: unknown;
 }
 
-/**
- * Build a YAML frontmatter block from structured fields.
- * Returns a string like:
- * ```
- * ---
- * title: My Page
- * description: A short description
- * ---
- * ```
- */
 export function buildFrontmatter(fields: FrontmatterFields): string {
-  const lines: string[] = ["---"];
-
-  for (const [key, value] of Object.entries(fields)) {
-    if (value === undefined || value === null || value === "") continue;
-
-    if (typeof value === "string") {
-      // Quote strings that contain colons, hash signs, or leading/trailing spaces
-      if (/[:#\[\]{}>|]/.test(value) || value !== value.trim()) {
-        lines.push(`${key}: "${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      } else {
-        lines.push(`${key}: ${value}`);
+  const entries = Object.entries(fields).filter(([, value]) => value != null && value !== "");
+  const doc = new Document(Object.fromEntries(entries));
+  visit(doc, {
+    Scalar(_, node) {
+      if (typeof node.value === "string" && /[:#\[\]{}>|]/.test(node.value)) {
+        node.type = Scalar.QUOTE_DOUBLE;
       }
-    } else if (typeof value === "boolean" || typeof value === "number") {
-      lines.push(`${key}: ${value}`);
-    } else if (Array.isArray(value)) {
-      lines.push(`${key}:`);
-      for (const item of value) {
-        lines.push(`  - ${item}`);
-      }
-    }
-  }
-
-  lines.push("---");
-  return lines.join("\n");
+    },
+  });
+  return `---\n${doc.toString()}---`;
 }
 
-/**
- * Combine frontmatter and markdown body into a complete document.
- */
 export function buildDocument(fields: FrontmatterFields, body: string): string {
-  const fm = buildFrontmatter(fields);
-  return `${fm}\n\n${body}`;
+  return `${buildFrontmatter(fields)}\n\n${body}`;
 }
 
-/**
- * Parse frontmatter from a markdown document.
- * Returns the fields and the body content.
- */
-export function parseFrontmatter(doc: string): { fields: Record<string, string>; body: string } {
-  const match = doc.match(/^---\n([\s\S]*?)\n---\n?\n?([\s\S]*)$/);
-  if (!match) return { fields: {}, body: doc };
+function header(source: string) {
+  const match = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n(?:\r?\n)?|$)/m.exec(source);
+  const prefix = match?.index === 0 ? match[0] : "";
+  const yaml = prefix ? match![1] : "";
+  return { prefix, yaml, doc: parseDocument(yaml) };
+}
 
+export function parseFrontmatter(source: string) {
+  const { prefix, doc } = header(source);
   const fields: Record<string, string> = {};
-  for (const line of match[1].split("\n")) {
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) continue;
-    const key = line.slice(0, colonIdx).trim();
-    let value = line.slice(colonIdx + 1).trim();
-    // Remove surrounding quotes
-    if (value.startsWith('"') && value.endsWith('"')) {
-      value = value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  if (doc.contents && !doc.errors.length) {
+    for (const [key, value] of Object.entries(doc.toJS({ maxAliasCount: 0 }) ?? {})) {
+      if (typeof value === "string") fields[key] = value;
     }
-    fields[key] = value;
   }
-
-  return { fields, body: match[2] };
+  return { fields, body: source.slice(prefix.length) };
 }
+
+export { header };
