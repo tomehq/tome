@@ -1,6 +1,6 @@
 import { Editor } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
-import { Locked, openBlocks } from "./blocks.js";
+import { Locked, openBlocks, type PreparedBody } from "./blocks.js";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
@@ -30,14 +30,14 @@ export function extensions(placeholder = "") {
 
 const documents = new WeakMap<Editor, ReturnType<typeof openBlocks>>();
 
-export function visualOptions(body: string, placeholder = "", eol?: string) {
+export function visualOptions(body: string, placeholder = "", eol?: string, prepared?: PreparedBody) {
   return {
     extensions: extensions(placeholder),
     content: "",
     onBeforeCreate({ editor }: { editor: Editor }) {
-      const page = openBlocks(editor, body, eol);
+      const page = openBlocks(editor, body, eol, prepared);
       documents.set(editor, page);
-      editor.options.content = page.doc.toJSON();
+      editor.options.content = prepared?.body === body ? prepared.content : page.doc.toJSON();
     },
   };
 }
@@ -47,11 +47,19 @@ export function markdownOf(editor: Editor): string {
   return page ? page.save(editor.state.doc) : editor.storage.markdown?.getMarkdown() ?? "";
 }
 
+export function checkInlineEdit(editor: Editor, before: Editor["state"]["doc"]) {
+  documents.get(editor)?.checkInlineEdit(before, editor.state.doc);
+}
+
 export function inspectBody(body: string) {
-  const editor = new Editor({ ...visualOptions(body), editable: false });
+  // Check the same JSON round trip as the live editor without mounting a
+  // second view of the entire document.
+  const editor = new Editor({ extensions: extensions(), editable: false });
   try {
-    const page = documents.get(editor)!;
-    return { markdown: markdownOf(editor), editable: page.editable, total: page.blocks.length };
+    const page = openBlocks(editor, body);
+    const prepared: PreparedBody = { body, tree: page.tree, content: page.doc.toJSON() };
+    const markdown = page.save(editor.schema.nodeFromJSON(prepared.content));
+    return { markdown, editable: page.editable, total: page.blocks.length, prepared };
   } finally {
     editor.destroy();
   }

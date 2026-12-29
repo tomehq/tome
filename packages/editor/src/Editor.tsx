@@ -5,7 +5,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import { markdownOf, visualOptions } from "./visual.js";
+import { checkInlineEdit, markdownOf, visualOptions } from "./visual.js";
+import type { PreparedBody } from "./blocks.js";
 import { EditorToolbar } from "./toolbar.js";
 
 export interface TomeEditorProps {
@@ -13,6 +14,9 @@ export interface TomeEditorProps {
   content?: string;
   /** Called when content changes */
   onChange?: (markdown: string) => void;
+  /** Opt into deferred serialization. Read the latest document before using it. */
+  onPendingChange?: (read: () => string | undefined) => void;
+  prepared?: PreparedBody;
   onInvalidChange?: (invalid: boolean) => void;
   eol?: string;
   /** Placeholder text when editor is empty */
@@ -26,6 +30,8 @@ export interface TomeEditorProps {
 export function TomeEditor({
   content = "",
   onChange,
+  onPendingChange,
+  prepared,
   onInvalidChange,
   eol,
   placeholder = "Start writing...",
@@ -33,25 +39,41 @@ export function TomeEditor({
   className,
 }: TomeEditorProps) {
   const [initial, setInitial] = useState({ content });
-  const options = useMemo(() => visualOptions(initial.content, placeholder, eol), [initial, placeholder, eol]);
+  const options = useMemo(() => visualOptions(initial.content, placeholder, eol, prepared), [initial, placeholder, eol, prepared]);
   const [invalid, setInvalid] = useState(false);
   const emitted = useRef(content);
+  function validate(value: boolean) {
+    setInvalid(value);
+    onInvalidChange?.(value);
+  }
+
   const editor = useEditor({
     ...options,
+    immediatelyRender: false,
     editable: !readOnly,
-    onUpdate: ({ editor }) => {
-      let markdown: string;
-      try {
-        markdown = markdownOf(editor);
-      } catch {
-        setInvalid(true);
-        onInvalidChange?.(true);
+    onUpdate: ({ editor, transaction }) => {
+      function read() {
+        try {
+          emitted.current = markdownOf(editor);
+        } catch {
+          validate(true);
+          return undefined;
+        }
+        validate(false);
+        return emitted.current;
+      }
+      if (onPendingChange) {
+        try {
+          checkInlineEdit(editor, transaction.before);
+          validate(false);
+        } catch {
+          validate(true);
+        }
+        onPendingChange(read);
         return;
       }
-      setInvalid(false);
-      onInvalidChange?.(false);
-      emitted.current = markdown;
-      onChange?.(markdown);
+      const markdown = read();
+      if (markdown !== undefined) onChange?.(markdown);
     },
   }, [initial]);
 

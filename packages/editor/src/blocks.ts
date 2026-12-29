@@ -114,15 +114,15 @@ function writeBlock(editor: Editor, node: ProseNode): string {
   return parsed && readBlock(editor, literal)?.eq(parsed) ? literal : text;
 }
 
-function openBlock(editor: Editor, block: Block, source: string, origin: number) {
+function openBlock(editor: Editor, block: Block, source: string, expected: string) {
   const reason = lockReason(block);
   if (!reason) {
     try {
       const node = readBlock(editor, source);
       if (node) {
         const roundTrip = parseBlocks(writeBlock(editor, node));
-        if (roundTrip.length === 1 && meaning(roundTrip[0]) === meaning(block)) {
-          return node.type.create({ ...node.attrs, origin }, node.content, node.marks);
+        if (roundTrip.length === 1 && meaning(roundTrip[0]) === expected) {
+          return node;
         }
       }
     } catch {
@@ -130,20 +130,64 @@ function openBlock(editor: Editor, block: Block, source: string, origin: number)
     }
   }
   return editor.schema.nodes.locked.create({
-    origin, source, reason: reason ?? "Visual editing could change this block.",
+    source, reason: reason ?? "Visual editing could change this block.",
   });
 }
 
-export function openBlocks(editor: Editor, body: string, eol = body.match(/\r?\n/)?.[0] ?? "\n") {
-  const tree = parseBlocks(body);
+export interface PreparedBody {
+  body: string;
+  tree: Block[];
+  content: ReturnType<ProseNode["toJSON"]>;
+}
+
+export function openBlocks(editor: Editor, body: string, eol = body.match(/\r?\n/)?.[0] ?? "\n", prepared?: PreparedBody) {
+  // Nodes belong to one schema. Rehydrate the checked document in the live editor.
+  const ready = prepared?.body === body ? prepared : undefined;
+  const checked = ready && editor.schema.nodeFromJSON(ready.content);
+  const tree = ready?.tree ?? parseBlocks(body);
+  const cache = new Map<string, { meaning: string; node: ProseNode }>();
   const blocks = tree.map((block, index) => {
     const start = block.position!.start.offset!;
     const end = block.position!.end.offset!;
     const source = body.slice(start, end);
-    return { start, end, source, node: openBlock(editor, block, source, index) };
+    if (checked) return { start, end, source, node: checked.child(index) };
+    // Identical spelling can still resolve differently (e.g. link references).
+    const previous = cache.get(source);
+    const value = meaning(block);
+    const parsed = previous?.meaning === value ? previous.node : openBlock(editor, block, source, value);
+    cache.set(source, { meaning: value, node: parsed });
+    const node = parsed.type.create({ ...parsed.attrs, origin: index }, parsed.content, parsed.marks);
+    return { start, end, source, node };
   });
   const doc = editor.schema.topNodeType.createAndFill(null, blocks.map(b => b.node))!;
   const editable = blocks.filter(b => b.node.type.name !== "locked").length;
+
+  function checkBlock(node: ProseNode) {
+    const text = writeBlock(editor, node);
+    const parsed = readBlock(editor, text);
+    if (!parsed || editorContent(node) !== editorContent(parsed)) {
+      throw new Error("Markdown cannot preserve this edit.");
+    }
+    const standalone = parseBlocks(text);
+    if (standalone.length !== 1 || lockReason(standalone[0])) {
+      throw new Error("This block needs Source mode.");
+    }
+    return { text, block: standalone[0] };
+  }
+
+  // Give immediate feedback on possible MDX in the edited paragraph.
+  // Other changes, including interactions between blocks, are checked at save.
+  function checkInlineEdit(before: ProseNode, current: ProseNode) {
+    const pos = before.content.findDiffStart(current.content);
+    if (pos === null) return;
+    const resolved = current.resolve(pos);
+    if (resolved.depth !== 1) return;
+    const node = resolved.parent;
+    if (blocks[node.attrs.origin]?.node.eq(node)) return;
+    if (node.type.name === "paragraph" && /[{}<]|^(import|export)\s/m.test(node.textContent)) {
+      checkBlock(node);
+    }
+  }
 
   function save(current: ProseNode) {
     if (doc.eq(current)) return body;
@@ -167,17 +211,9 @@ export function openBlocks(editor: Editor, body: string, eol = body.match(/\r?\n
         return;
       }
       if (node.type.name === "paragraph" && !node.content.size) return;
-      const text = writeBlock(editor, node);
-      const parsed = readBlock(editor, text);
-      if (!parsed || editorContent(node) !== editorContent(parsed)) {
-        throw new Error("Markdown cannot preserve this edit.");
-      }
+      const { text, block } = checkBlock(node);
       output += text.replace(/\n/g, eol);
-      const standalone = parseBlocks(text);
-      if (standalone.length !== 1 || lockReason(standalone[0])) {
-        throw new Error("This block needs Source mode.");
-      }
-      expected.push({ start, end: output.length, block: standalone[0] });
+      expected.push({ start, end: output.length, block });
     });
     if (blocks.length) output += body.slice(blocks[blocks.length - 1].end);
 
@@ -191,5 +227,5 @@ export function openBlocks(editor: Editor, body: string, eol = body.match(/\r?\n
     })) throw new Error("This edit would change the page structure.");
     return output;
   }
-  return { doc, blocks, editable, save };
+  return { doc, blocks, tree, editable, save, checkInlineEdit };
 }

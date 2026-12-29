@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { applyTextEdit, canEditVisually, splitSource } from "./source.js";
+import { applyTextEdit, canEditVisually, prepareVisual, splitSource } from "./source.js";
 import { Editor } from "@tiptap/core";
 import { parseBlocks } from "./blocks.js";
 import { markdownOf, visualOptions, visualRoundTrip } from "./visual.js";
@@ -27,6 +27,29 @@ function check(source: string) {
 }
 
 describe("editor source", () => {
+  it("mounts a checked page without converting its blocks again", () => {
+    const body = "Same _word_\n\n<Thing />\n\nSame _word_";
+    const { prepared } = prepareVisual(body)!;
+    const options = visualOptions(body, "", "\n", prepared);
+    const editor = new Editor({
+      ...options,
+      onBeforeCreate({ editor }) {
+        const parse = vi.spyOn(editor.storage.markdown.parser, "parse");
+        options.onBeforeCreate({ editor });
+        expect(parse).not.toHaveBeenCalled();
+        parse.mockRestore();
+      },
+    });
+    try {
+      expect(markdownOf(editor)).toBe(body);
+      const pos = editor.state.doc.resolve(0).posAtIndex(2) + 1;
+      editor.view.dispatch(editor.state.tr.insertText("New", pos, pos + 4));
+      expect(markdownOf(editor)).toBe("Same _word_\n\n<Thing />\n\nNew *word*");
+      editor.commands.undo();
+      expect(markdownOf(editor)).toBe(body);
+    } finally { editor.destroy(); }
+  });
+
   it.each(fixtures)("checks %s", source => {
     const visual = check(source);
     if (/[<{]|title=custom/.test(source)) expect(visual).toBe(false);

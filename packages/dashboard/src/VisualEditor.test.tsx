@@ -11,15 +11,26 @@ const original = [
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-async function open() {
-  const page = { id: "a", path: "pages/a.mdx", status: "draft", source: original, revision: 0 };
+async function open(status = "draft") {
+  const page = { id: "a", path: "pages/a.mdx", status, source: original, revision: 0 };
+  const other = { ...page, id: "b", path: "pages/b.md", source: "Second page" };
   const saves: string[] = [];
+  const requests: string[] = [];
+  const publishes: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
-    if (path.endsWith("/pages")) return Response.json({ branch: "main", folders: ["pages"], pages: [page] });
+    requests.push(init.method + " " + path);
+    if (path.endsWith("/pages")) return Response.json({ branch: "main", folders: ["pages"], pages: [page, other] });
+    if (path.endsWith("/b")) return Response.json(other);
+    if (path.endsWith("/publish")) {
+      const body = JSON.parse(String(init.body));
+      publishes.push(body);
+      return Response.json(body.pull ? { pullRequest: "https://example.org/pull/1" } : { revision: 2 });
+    }
     if (init.method === "PUT") {
       saves.push(JSON.parse(String(init.body)).source);
       return Response.json({ revision: saves.length });
@@ -40,7 +51,7 @@ async function open() {
       editor.view.dispatch(editor.state.tr.insertText(text, 1, end));
     });
   }
-  return { saves, type };
+  return { saves, type, requests, publishes, editor };
 }
 
 it("saves a visual edit exactly and restores a snapshot with its original bytes", async () => {
@@ -72,3 +83,122 @@ it("keeps unsafe edits on screen and stops autosave and switching modes until fi
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(saves).toEqual([original.replace("world", "reader")]);
 });
+
+const latest = original.replace("world", "world!");
+
+it("saves edits made while viewing a snapshot before restoring it", async () => {
+  const { saves, type } = await open();
+  fireEvent.click(screen.getByText("History"));
+  fireEvent.click(await screen.findByText("Yesterday UTC"));
+  const restore = await screen.findByText("Restore as draft");
+  await type("Hello world!");
+  await act(async () => { fireEvent.click(restore); });
+  fireEvent.click(screen.getByText("Save now"));
+  await screen.findByText("Saved");
+  expect(saves).toEqual([latest, original]);
+});
+
+it("marks edits immediately, converts once after a pause and saves after two seconds", async () => {
+  const { saves, type, editor } = await open();
+  const serialize = vi.spyOn(editor.storage.markdown.serializer, "serialize");
+  vi.useFakeTimers();
+  await type("Hello");
+  await type("Hello world!");
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(399));
+  expect(serialize).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(serialize).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1599));
+  expect(saves).toEqual([]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(saves).toEqual([latest]);
+  expect(serialize).toHaveBeenCalledTimes(1);
+});
+
+it.each(["Save now", "pages/b.md", "Publish", "Open pull request", "History"])(
+  "saves the last keystroke before %s", async action => {
+    const { saves, type, requests, publishes } = await open("published");
+    await type("Hello world!");
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByText(action)); });
+    expect(requests[2]).toBe("PUT /api/editor/pages/a");
+    expect(saves).toEqual([latest]);
+    if (action === "pages/b.md") expect(await screen.findByText("Second page")).toBeVisible();
+    if (action === "History") expect(await screen.findByText("Yesterday UTC")).toBeVisible();
+    if (action === "Publish" || action === "Open pull request") {
+      expect(publishes).toEqual([{ revision: 1, pull: action !== "Publish" }]);
+      fireEvent.click(screen.getByText("Source"));
+      expect(screen.getByLabelText("Page source")).toHaveValue(latest.replace(/\r\n/g, "\n"));
+    }
+  },
+);
+
+it("joins pending body edits with new metadata before switching mode", async () => {
+  const { type, saves } = await open();
+  await type("Hello world!");
+  fireEvent.change(screen.getByLabelText("Page title"), { target: { value: "New" } });
+  fireEvent.click(screen.getByText("Source"));
+  const changed = latest.replace("'Guide'", '"New"');
+  expect(screen.getByLabelText("Page source")).toHaveValue(changed.replace(/\r\n/g, "\n"));
+  fireEvent.click(screen.getByText("Save now"));
+  await screen.findByText("Saved");
+  expect(saves).toEqual([changed]);
+});
+
+it("downloads the newest bytes even without an API save", async () => {
+  const { type, saves } = await open();
+  const create = vi.fn((_blob: Blob) => "blob:test");
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = create;
+    static revokeObjectURL = vi.fn();
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.useFakeTimers();
+  await type("Hello world!");
+  fireEvent.click(screen.getByText("Download"));
+  vi.useRealTimers();
+  const reader = new FileReader();
+  const content = new Promise(resolve => { reader.onload = () => resolve(reader.result); });
+  reader.readAsText(create.mock.calls[0][0]);
+  expect(await content).toBe(latest);
+  expect(saves).toEqual([]);
+});
+
+it.each(["Back", "popstate", "beforeunload"])("flushes the newest text on %s", async action => {
+  const { type, saves } = await open();
+  const assign = vi.fn();
+  vi.stubGlobal("location", { assign, href: "https://example.org/project" });
+  await type("Hello world!");
+  await act(async () => {
+    if (action === "Back") fireEvent.click(screen.getByText("‹ Back to demo"));
+    else {
+      const event = new Event(action, { cancelable: true });
+      window.dispatchEvent(event);
+      if (action === "beforeunload") expect(event.defaultPrevented).toBe(true);
+    }
+  });
+  expect(saves).toEqual([latest]);
+  if (action !== "beforeunload") expect(assign).toHaveBeenCalledOnce();
+});
+
+it.each(["Source", "Download", "Save now", "History", "Publish", "Open pull request", "pages/b.md", "‹ Back to demo", "beforeunload", "popstate"])(
+  "blocks %s when the pending edit cannot be saved", async action => {
+    const { saves, type, requests } = await open();
+    // A leading space changes the Markdown round trip, detected on flush.
+    await type(" Hello world");
+    expect(screen.getByText("Save now")).toBeVisible();
+    await act(async () => {
+      if (action === "beforeunload" || action === "popstate") {
+        const event = new Event(action, { cancelable: true });
+        window.dispatchEvent(event);
+        if (action === "beforeunload") expect(event.defaultPrevented).toBe(true);
+      } else fireEvent.click(screen.getByText(action));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("can’t be saved");
+    expect(screen.getByText("Source")).toBeDisabled();
+    expect(document.querySelector(".tiptap > p")?.textContent).toBe(" Hello world");
+    expect(requests).toHaveLength(2);
+    expect(saves).toEqual([]);
+  },
+);

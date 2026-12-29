@@ -1,8 +1,13 @@
 import { DeploymentHistory, type Deployment } from "./DeploymentHistory";
 import type { AnalyticsSummary } from "../../api/src/analytics-summary.js";
 import React, { useState, useEffect, useCallback } from "react";
-import EditorPage from "./EditorPage";
 import ChatPage from "./ChatPage";
+
+const EditorPage = React.lazy(() => import("./EditorPage").catch(() => ({
+  default: () => <div role="alert">
+    The editor couldn’t load. <button className="btn-ghost" onClick={() => window.location.reload()}>Try again</button>
+  </div>,
+})));
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -2410,7 +2415,9 @@ export function App() {
       content = <ChatPage key={params.slug} slug={params.slug} token={token} api={api} />;
       break;
     case "editor":
-      content = <EditorPage slug={params.slug} token={token} user={user} />;
+      content = <React.Suspense fallback={<p role="status">Loading editor…</p>}>
+        <EditorPage key={params.slug} slug={params.slug} token={token} user={user} />
+      </React.Suspense>;
       break;
     case "project":
       content = <ProjectDetailPage slug={params.slug} token={token} user={user} />;

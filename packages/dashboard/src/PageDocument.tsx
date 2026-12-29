@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { TomeEditor, applyTextEdit, canEditVisually, filterSlashCommands, splitSource } from "@tomehq/editor";
+import { TomeEditor, applyTextEdit, prepareVisual, filterSlashCommands, splitSource } from "@tomehq/editor";
 
 const templates: Record<string, string> = {
   heading1: "# ", heading2: "## ", heading3: "### ", bulletList: "- ", orderedList: "1. ",
@@ -40,24 +40,28 @@ function SourceEditor({ source, onChange }: { source: string; onChange: (value: 
 interface Props {
   source: string;
   onChange: (value: string) => void;
+  onPendingChange: (read: (source: string) => string | undefined) => void;
+  sync: () => boolean;
   invalid: boolean;
   onInvalidChange: (invalid: boolean) => void;
 }
-export function PageDocument({ source, onChange, invalid, onInvalidChange }: Props) {
-  const [ending, setEnding] = useState(() => canEditVisually(source) ? splitSource(source).suffix : undefined);
-  const visual = ending !== undefined;
+export function PageDocument({ source, onChange, onPendingChange, sync, invalid, onInvalidChange }: Props) {
+  const [session, setSession] = useState(() => prepareVisual(source));
+  const visual = !!session;
   const [supported, setSupported] = useState(visual);
   // Keep line endings and YAML outside the visual editor for this entire session.
-  const doc = visual ? splitSource(source, ending) : null;
+  const doc = session ? splitSource(source, session.suffix) : null;
   return <>
     <div className="editor-actions">
       <button className="btn-ghost" aria-pressed={visual} onClick={() => {
         if (visual) return;
-        const allowed = canEditVisually(source);
-        setSupported(allowed);
-        if (allowed) setEnding(splitSource(source).suffix);
+        const next = prepareVisual(source);
+        setSupported(!!next);
+        setSession(next);
       }}>Visual</button>
-      <button className="btn-ghost" aria-pressed={!visual} disabled={invalid} onClick={() => setEnding(undefined)}>Source</button>
+      <button className="btn-ghost" aria-pressed={!visual} disabled={invalid} onClick={() => {
+        if (sync()) setSession(undefined);
+      }}>Source</button>
       {!supported && <span>Source mode preserves syntax or formatting the visual editor could change.</span>}
     </div>
     {doc ? <>
@@ -65,7 +69,12 @@ export function PageDocument({ source, onChange, invalid, onInvalidChange }: Pro
         onChange={e => onChange(doc.change("title", e.target.value))} />
       <textarea className="input-field" aria-label="Page description" placeholder="Page description (optional)"
         value={doc.fields.description} onChange={e => onChange(doc.change("description", e.target.value))} />
-      <TomeEditor content={doc.rawBody} eol={doc.eol} onInvalidChange={onInvalidChange}
+      <TomeEditor content={doc.rawBody} prepared={session?.prepared} eol={doc.eol} onInvalidChange={onInvalidChange}
+        onPendingChange={read => onPendingChange(latest => {
+          const body = read();
+          // Metadata may have changed while the body was waiting to be serialized.
+          return body === undefined ? undefined : splitSource(latest, doc.suffix).joinRaw(body);
+        })}
         onChange={markdown => onChange(doc.joinRaw(markdown))} />
     </> : <SourceEditor source={source} onChange={onChange} />}
   </>;

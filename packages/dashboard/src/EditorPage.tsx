@@ -5,6 +5,7 @@ import "./EditorPage.css";
 
 interface Entry { id?: string; path: string; status: "draft" | "published" }
 interface Page extends Entry { id: string; source: string; revision: number }
+type ReadSource = (source: string) => string | undefined;
 interface Listing { branch: string | null; folders: string[]; pages: Entry[] }
 interface Version { id: string; created_at: string }
 interface Published { revision: number; unchanged?: boolean; commitSha?: string; pullRequest?: string }
@@ -87,6 +88,8 @@ export default function EditorPage({ slug, token }: Props) {
   const [invalid, setInvalid] = useState(false);
 
   const pending = useRef<Page | undefined>(undefined);
+  const readSource = useRef<ReadSource | undefined>(undefined);
+  const conversion = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const running = useRef<Promise<boolean> | undefined>(undefined);
 
@@ -98,7 +101,22 @@ export default function EditorPage({ slug, token }: Props) {
     if (value) {
       clearTimeout(timer.current);
       timer.current = undefined;
-    } else if (pending.current && !timer.current) timer.current = setTimeout(() => flush(false), 2000);
+    }
+  }
+
+  // Read synchronously, including from navigation handlers installed on mount.
+  // A failed conversion leaves the document and its pending edit intact.
+  function sync() {
+    clearTimeout(conversion.current);
+    if (blocked.current) return false;
+    if (pending.current && readSource.current) {
+      const source = readSource.current(pending.current.source);
+      if (source === undefined) return false;
+      readSource.current = undefined;
+      pending.current = { ...pending.current, source };
+      setPage(pending.current);
+    }
+    return true;
   }
 
   function select(next?: Page) {
@@ -139,26 +157,33 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   async function flush(force = true) {
-    if (blocked.current) return false;
     while (pending.current) {
+      if (!sync()) return false;
       clearTimeout(timer.current);
       timer.current = undefined;
       running.current ??= save(pending.current).finally(() => { running.current = undefined; });
       if (!(await running.current)) return false;
       if (!force && timer.current) break;
     }
-    return true;
+    return !blocked.current;
   }
 
-  function edit(source: string) {
-    if (!page || source === page.source) return;
-    const next = { ...page, source, status: "draft" as const };
-    setPage(next);
-    setPr("");
-    updateStatus(page.path, "draft");
-    pending.current = next;
-    setStatus("Unsaved changes");
+  function edit(change: string | ReadSource, current = pending.current ?? page) {
+    if (!current || change === current.source) return;
+    const source = typeof change === "string" ? change : current.source;
+    // A new object prevents an older PUT from clearing a newer edit.
+    pending.current = { ...current, source, status: "draft" };
+    if (typeof change === "string" || !readSource.current) {
+      setPage(pending.current);
+      setPr("");
+      updateStatus(current.path, "draft");
+      setStatus("Unsaved changes");
+    }
+    if (typeof change === "function") readSource.current = change;
+    clearTimeout(conversion.current);
     clearTimeout(timer.current);
+    if (blocked.current) return;
+    if (readSource.current) conversion.current = setTimeout(sync, 400);
     timer.current = setTimeout(() => flush(false), 2000);
   }
 
@@ -200,7 +225,11 @@ export default function EditorPage({ slug, token }: Props) {
     load(undefined, () => cancelled).catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
     function warn(event: BeforeUnloadEvent) {
-      if (pending.current || blocked.current) { event.preventDefault(); event.returnValue = ""; }
+      if (pending.current || blocked.current) {
+        event.preventDefault();
+        event.returnValue = "";
+        void flush();
+      }
     }
     function back(event: PopStateEvent) {
       if (!pending.current && !blocked.current) return;
@@ -214,6 +243,7 @@ export default function EditorPage({ slug, token }: Props) {
     window.addEventListener("popstate", back, true);
     return () => {
       cancelled = true;
+      clearTimeout(conversion.current);
       clearTimeout(timer.current);
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("popstate", back, true);
@@ -234,7 +264,7 @@ export default function EditorPage({ slug, token }: Props) {
         return;
       }
       revision.current = result.revision;
-      setPage({ ...page, status: "published" });
+      setPage(current => current && { ...current, status: "published" });
       updateStatus(page.path, "published");
       setStatus(result.unchanged ? "No changes to commit" :
         "Committed to GitHub" + (result.commitSha ? ` (${result.commitSha.slice(0, 7)})` : ""));
@@ -248,6 +278,20 @@ export default function EditorPage({ slug, token }: Props) {
       select();
       await load(page.path);
     });
+  }
+
+  function restore(source: string) {
+    if (!sync()) return;
+    const current = pending.current ?? page;
+    function replaceDraft() {
+      edit(source, current);
+      setSession(n => n + 1);
+      setVersions(undefined);
+      setSnapshot(undefined);
+    }
+    // Edits made with history open must reach the server before replacement.
+    if (pending.current) void action(async () => replaceDraft());
+    else replaceDraft();
   }
 
   function create(path: string, title: string) {
@@ -296,7 +340,9 @@ export default function EditorPage({ slug, token }: Props) {
                 to {listing.branch}
                 <button className="btn-ghost" disabled={busy || page.status === "published"} onClick={() => publish(true)}>Open pull request</button>
               </>}
-              <button className="btn-ghost" onClick={() => download(page)}>Download</button>
+              <button className="btn-ghost" onClick={() => {
+                if (sync()) download(pending.current ?? page);
+              }}>Download</button>
               <button className="btn-ghost" onClick={() => action(async () => {
                 setSnapshot(undefined);
                 setVersions(versions ? undefined : await api<Version[]>(`${endpoint}/${page.id}/versions`, { token }));
@@ -313,9 +359,7 @@ export default function EditorPage({ slug, token }: Props) {
               </div>
               {snapshot !== undefined && <>
                 <pre>{snapshot}</pre>
-                <button className="btn-ghost" onClick={() => {
-                  edit(snapshot); setSession(n => n + 1); setVersions(undefined); setSnapshot(undefined);
-                }}>Restore as draft</button>
+                <button className="btn-ghost" onClick={() => restore(snapshot)}>Restore as draft</button>
               </>}
             </>}
             {conflict && <>
@@ -326,7 +370,8 @@ export default function EditorPage({ slug, token }: Props) {
               </div>
             </>}
           </div>
-          <PageDocument key={session} source={page.source} onChange={edit} invalid={invalid} onInvalidChange={validationChanged} />
+          <PageDocument key={session} source={page.source} onChange={edit} invalid={invalid}
+            sync={sync} onPendingChange={edit} onInvalidChange={validationChanged} />
         </>}
       </section>
     </div>

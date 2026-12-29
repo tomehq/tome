@@ -39,15 +39,20 @@ export function splitSource(source: string, ending?: string) {
   return { supported, fields, body, join, change, suffix, rawBody, joinRaw, eol };
 }
 
-export function canEditVisually(source: string) {
+export function prepareVisual(source: string) {
   try {
-    const { supported, rawBody, joinRaw } = splitSource(source);
-    if (!supported || /\r(?!\n)|^\uFEFF/.test(source)) return false;
-    const { total, editable, markdown } = inspectBody(rawBody);
-    return (total === 0 || editable > 0) && joinRaw(markdown) === source;
+    const { supported, rawBody, joinRaw, suffix } = splitSource(source);
+    if (!supported || /\r(?!\n)|^\uFEFF/.test(source)) return;
+    const { total, editable, markdown, prepared } = inspectBody(rawBody);
+    if ((total === 0 || editable > 0) && joinRaw(markdown) === source) return { suffix, prepared };
   } catch {
-    return false;
+    // Unsupported Markdown stays editable in Source mode.
+    return undefined;
   }
+}
+
+export function canEditVisually(source: string) {
+  return !!prepareVisual(source);
 }
 
 // A textarea exposes LF even for CRLF files. Splice only the changed range
