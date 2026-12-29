@@ -7,17 +7,22 @@ const pending = new Map<string, Promise<Availability>>();
 
 async function check(endpoint: string): Promise<Availability> {
   const key = "tome:chat:" + endpoint;
-  try {
-    const cached = sessionStorage.getItem(key);
-    if (cached === "yes" || cached === "no") return { available: cached === "yes" };
-  } catch { /* Storage may be disabled. */ }
+  if (!import.meta.env.DEV) {
+    try {
+      const cached = sessionStorage.getItem(key);
+      if (cached === "yes" || cached === "no") return { available: cached === "yes" };
+    } catch { /* Storage may be disabled. */ }
+  }
 
   const response = await fetch(endpoint, { headers: { Accept: "application/json" }, redirect: "error" });
   const json = response.ok && response.headers.get("content-type")?.split(";")[0] === "application/json";
   const data = json ? await response.json() : null;
   const available = data?.available === true;
-  if (import.meta.env.DEV && !available && typeof data?.missingKey === "string" && data.missingKey) {
-    return { available: true, missingKey: data.missingKey };
+  if (import.meta.env.DEV) {
+    if (!available && typeof data?.missingKey === "string" && data.missingKey) {
+      return { available: true, missingKey: data.missingKey };
+    }
+    return { available };
   }
   try { sessionStorage.setItem(key, available ? "yes" : "no"); } catch { /* Private mode */ }
   return { available };

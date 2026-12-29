@@ -7,7 +7,7 @@ const href = "/docs/setup/?mode=cli#install";
 const options = { search: "?mode=cli", hash: "#install" };
 
 vi.mock("@docsearch/react", () => ({
-  DocSearch: ({ navigator, hitComponent: Hit }: any) => {
+  DocSearchModal: ({ navigator, hitComponent: Hit }: any) => {
     const url = "https://example.org" + href;
     return <>
       <button onClick={() => navigator.navigate({ itemUrl: url })}>Select hit</button>

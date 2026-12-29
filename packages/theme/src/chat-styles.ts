@@ -56,8 +56,10 @@ export const chatStyles = `
   .tome-chat a:hover { text-decoration-thickness: 2px; }
 }
 @media (any-pointer:coarse) {
-  .tome-chat .chat-answer a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
-  .tome-chat .chat-sources a { justify-content: start; }
+  .tome-chat .chat-answer :is(p, li) a { position: relative; white-space: nowrap; }
+  .tome-chat .chat-answer :is(p, li) a::after {
+    content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, 50% - 22px);
+  }
 }
 @media (max-width:767px) {
   .tome-chat { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0;

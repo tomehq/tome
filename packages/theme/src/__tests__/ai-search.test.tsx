@@ -3,6 +3,10 @@ import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import Shell from "../Shell.js";
 
+vi.mock("@docsearch/react", () => ({
+  DocSearchModal: ({ initialQuery }: { initialQuery: string }) => <input aria-label="DocSearch" defaultValue={initialQuery} />,
+}));
+
 // jsdom doesn't provide matchMedia
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -85,6 +89,70 @@ afterEach(() => {
 // ── Tests ────────────────────────────────────────────────
 
 describe("AI Search in SearchModal", () => {
+  async function searchFor(value: string) {
+    renderShell();
+    await screen.findByTestId("ai-chat-button");
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    const input = screen.getByPlaceholderText("Search documentation...");
+    fireEvent.change(input, { target: { value } });
+    return input;
+  }
+
+  it("puts Ask AI after the last result and outside the scrolling list", async () => {
+    await searchFor("Configure");
+    const result = await screen.findByText("How to configure");
+    const list = result.closest("button")!.parentElement!;
+    const ask = screen.getByRole("button", { name: "Ask AI: Configure" });
+    expect(list.style.overflow).toBe("auto");
+    expect(list).not.toContainElement(ask);
+    expect(list.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("ignores quick Enter until this query finishes without results", async () => {
+    const input = await searchFor("unknown");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toBeInTheDocument();
+    expect(chatFetch).toHaveBeenCalledTimes(1);
+    await screen.findByText("No results found");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(chatFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("never selects a previous query's result and allows explicit selection while pending", async () => {
+    const input = await searchFor("Configure");
+    await screen.findByText("How to configure");
+    fireEvent.change(input, { target: { value: "Theming" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("Search docs");
+    expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages[0].content).toBe("Theming");
+  });
+
+  it("ignores an empty Pagefind response for a superseded query", async () => {
+    const path = "/_pagefind/pagefind.js";
+    let finishFirst!: () => void;
+    const first = new Promise(resolve => { finishFirst = () => resolve({ results: [] }); });
+    const search = vi.fn().mockReturnValueOnce(first).mockResolvedValue({
+      results: [{ data: async () => ({ url: "/latest", meta: { title: "Latest match" } }) }],
+    });
+    vi.doMock(path, () => ({ options: vi.fn(), init: vi.fn(), search }));
+    try {
+      const input = await searchFor("old");
+      await vi.waitFor(() => expect(search).toHaveBeenCalledWith("old"));
+      fireEvent.change(input, { target: { value: "new" } });
+      await screen.findByText("Latest match");
+      await act(async () => finishFirst());
+      expect(screen.getByText("Latest match")).toBeVisible();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(chatFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock(path);
+    }
+  });
+
   it("waits for a keyboard selection, then opens chat and can search for an unanswered question", async () => {
     renderShell();
     await screen.findByTestId("ai-chat-button");
@@ -102,6 +170,16 @@ describe("AI Search in SearchModal", () => {
     expect(JSON.parse(String(chatFetch.mock.calls[1][1]?.body)).messages).toEqual([{ role: "user", content: "Configure" }]);
     fireEvent.click(screen.getByText("Search docs"));
     expect(screen.getByPlaceholderText("Search documentation...")).toHaveValue("Configure");
+  });
+
+  it("opens Algolia with the unanswered question", async () => {
+    renderShell({ search: { provider: "algolia", appId: "app", apiKey: "test", indexName: "docs" } });
+    fireEvent.click(await screen.findByTestId("ai-chat-button"));
+    const input = await screen.findByLabelText("Ask a question");
+    fireEvent.change(input, { target: { value: "Where is it?" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(await screen.findByText("Search docs"));
+    expect(await screen.findByLabelText("DocSearch")).toHaveValue("Where is it?");
   });
 
   it("keeps keyword search available without AI on a built site", async () => {

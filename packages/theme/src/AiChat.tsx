@@ -69,7 +69,7 @@ export function AiChat(props: AiChatProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  const followedTop = useRef<number | null>(0);
   const active = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Exchange[]>([]);
@@ -106,7 +106,11 @@ export function AiChat(props: AiChatProps) {
 
   useLayoutEffect(() => {
     const list = log.current;
-    if (request && list && following.current) list.scrollTop = list.scrollHeight;
+    if (!request || !list || followedTop.current === null) return;
+    // A chunk can arrive after the reader moves but before the scroll event.
+    if (list.scrollTop < followedTop.current - 1) return;
+    list.scrollTop = list.scrollHeight;
+    followedTop.current = list.scrollTop;
   }, [request, turns]);
 
   useEffect(() => () => active.current?.abort(), []);
@@ -121,7 +125,7 @@ export function AiChat(props: AiChatProps) {
     const history = retry ? turns.slice(0, -1) : turns;
     const controller = new AbortController();
     active.current = controller;
-    following.current = true;
+    followedTop.current = 0;
     setDraft("");
     input.current?.focus();
     void streamChat(props, question, history.at(-1), controller.signal, turn => {
@@ -164,7 +168,8 @@ export function AiChat(props: AiChatProps) {
     <div className="chat-log" ref={log} tabIndex={0} aria-label="Conversation" role="region"
       onScroll={event => {
         const list = event.currentTarget;
-        following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+        const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+        followedTop.current = atBottom ? list.scrollTop : null;
       }}>
       {missingKey ? <div className="chat-welcome">
         <strong>Set up chat</strong>

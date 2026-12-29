@@ -67,6 +67,7 @@ it.each([
 });
 
 it("checks only enabled sites and caches availability across mounts", async () => {
+  vi.stubEnv("DEV", false);
   const view = render(<Site enabled={false} />);
   expect(fetchChat).not.toHaveBeenCalled();
   view.rerender(<Site />);
@@ -75,6 +76,36 @@ it("checks only enabled sites and caches availability across mounts", async () =
   await open();
   expect(fetchChat).toHaveBeenCalledTimes(1);
   expect(fetchChat.mock.calls[0][0]).toBe("/docs/_tome/chat");
+});
+
+it("rechecks the development server after a key is removed, even with a cached yes", async () => {
+  const key = "tome:chat:/docs/_tome/chat";
+  const view = await open();
+  view.unmount();
+  expect(sessionStorage.getItem(key)).toBeNull();
+  sessionStorage.setItem(key, "yes");
+  fetchChat.mockResolvedValueOnce(Response.json({ available: false, missingKey: "NEW_KEY" }));
+  await open();
+  expect(screen.getByText("NEW_KEY")).toBeVisible();
+  expect(fetchChat).toHaveBeenCalledTimes(2);
+});
+
+it("grows the touch area vertically without sizing inline citations like source rows", async () => {
+  await open(true);
+  ask();
+  await events(sources, text("See [1][2]."), done);
+  const dialog = screen.getByRole("dialog");
+  const sheet = dialog.querySelector("style")!.sheet!;
+  const touch = Array.from(sheet.cssRules).find(rule =>
+    rule instanceof CSSMediaRule && rule.conditionText.includes("any-pointer")) as CSSMediaRule;
+  const citation = within(dialog).getByRole("link", { name: "[1]" });
+  const rules = Array.from(touch.cssRules) as CSSStyleRule[];
+  const target = rules.find(rule => rule.selectorText.endsWith("::after") &&
+    citation.matches(rule.selectorText.replace("::after", "")));
+  expect(target?.style.getPropertyValue("inset-inline")).toBe("0px");
+  expect(target?.style.getPropertyValue("inset-block")).toContain("22px");
+  expect(rules.some(rule => citation.matches(rule.selectorText) && rule.style.minHeight)).toBe(false);
+  expect(getComputedStyle(dialog.querySelector(".chat-sources a")!).minHeight).toBe("44px");
 });
 
 it("explains missing dev keys without offering submission", async () => {
@@ -148,6 +179,33 @@ it("renders only safe formatting, joins split citations, lists cited sources in 
     messages: [{ role: "user", content: "Next?" }, { role: "assistant", content: "Latest" }, { role: "user", content: "More?" }],
     version: "v3", locale: "ja", page: location.pathname,
   });
+});
+
+it("respects a scroll up even if the next chunk arrives before the scroll event", async () => {
+  await open();
+  const log = screen.getByRole("region", { name: "Conversation" });
+  let height = 500;
+  let top = 0;
+  Object.defineProperties(log, {
+    scrollHeight: { get: () => height },
+    clientHeight: { value: 200 },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => { top = Math.min(value, height - 200); },
+    },
+  });
+  ask();
+  await events(text("First"));
+  expect(log.scrollTop).toBe(300);
+  log.scrollTop = 100;
+  height += 50;
+  await events(text("Second"));
+  expect(log.scrollTop).toBe(100);
+  log.scrollTop = 350;
+  fireEvent.scroll(log);
+  height += 50;
+  await events(text("Third"), done);
+  expect(log.scrollTop).toBe(400);
 });
 
 it("keeps a stopped answer, copies it, and starts over", async () => {

@@ -18,7 +18,7 @@ The config file (`tome.config.js`, `.mjs`, or `.ts`) is validated at startup. In
 | `theme` | `ThemeConfig` | `{}` | Theme configuration (see below) |
 | `navigation` | `NavigationGroup[]` | `[]` | Sidebar navigation structure |
 | `topNav` | `TopNavItem[]` | — | Header navigation links |
-| `search` | `SearchConfig` | `{ provider: "local" }` | Search provider configuration |
+| `search` | `SearchConfig` | `{ provider: "local", ai: false }` | Keyword search and optional chat shortcut |
 | `api` | `ApiConfig` | — | OpenAPI spec and playground settings |
 | `ai` | `AiConfig` | — | AI chat widget configuration |
 | `mcp` | `McpConfig` | `{ enabled: true }` | MCP server manifest generation |
@@ -61,6 +61,7 @@ Page IDs are filenames without extensions, relative to `pages/`. Nested groups a
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `provider` | `"local" \| "algolia"` | `"local"` | Search provider |
+| `ai` | `boolean` | `false` | Show **Ask AI** below built-in results when chat is available. Typing a query never sends it to the AI provider. |
 | `appId` | `string` | — | Algolia application ID |
 | `apiKey` | `string` | — | Algolia search-only API key |
 | `indexName` | `string` | — | Algolia index name |
@@ -79,10 +80,12 @@ Page IDs are filenames without extensions, relative to `pages/`. Nested groups a
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | `boolean` | `false` | Enable AI chat during local development. Set `search.ai` to `true` for AI search too. Published sites need a server-side proxy, which Tome does not ship yet. |
-| `provider` | `"openai" \| "anthropic" \| "custom"` | `"anthropic"` | AI provider |
+| `enabled` | `boolean` | `false` | Enable chat in `tome dev` and generate `_tome/chat-index.json` at build time. |
+| `provider` | `"openai" \| "anthropic" \| "custom"` | `"anthropic"` | Chat supports Anthropic and OpenAI. The reserved `"custom"` value disables the button. |
 | `model` | `string` | `"claude-sonnet-5-6"` (Anthropic), `"gpt-6-luna"` (OpenAI) | Model identifier |
-| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Name of the environment variable that holds the provider key for `tome dev` only. `tome build` omits the key. |
+| `apiKeyEnv` | `string` | `"TOME_AI_KEY"` | Name of the server environment variable that `tome dev` reads for the provider key. |
+
+Published sites show **Ask AI** only when `<basePath>/_tome/chat` reports that chat is available. Serve this route with `createChatHandler` from `@tomehq/core/chat-handler`. The server keeps the provider key private. Static sites still have keyword search. See [AI chat and search](/guides/ai-search).
 
 ## McpConfig
 

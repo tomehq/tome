@@ -1,5 +1,7 @@
 declare const __TOME_VERSION__: string | undefined;
 
+declare module "@docsearch/css/dist/style.css";
+
 declare module "virtual:tome/config" {
   const config: any;
   export default config;
