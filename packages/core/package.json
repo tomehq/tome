@@ -1,6 +1,6 @@
 {
   "name": "@tomehq/core",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Tome build engine — Vite plugin, Markdown pipeline, config loader",
   "type": "module",
   "engines": {
