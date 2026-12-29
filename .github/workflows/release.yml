@@ -75,9 +75,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # ── Rebuild and deploy docs + dashboard to Vercel ──
+      # Deploy after publishing or retry manually from main.
       - name: Rebuild and deploy to Vercel
-        if: steps.changesets.outputs.published == 'true'
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (steps.changesets.outputs.published == 'true' || github.event_name == 'workflow_dispatch')
         run: |
           # Build docs with the package CLI.
           cd packages/docs && node ../cli/dist/cli.js build && cd ../..
