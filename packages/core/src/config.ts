@@ -149,7 +149,8 @@ export const EditLinkSchema = z.object({
 
 export const TomeConfigSchema = z.object({
   name: z.string().default("My Docs"),
-  logo: z.string().optional(),
+  logo: z.union([z.string(), z.object({ light: z.string(), dark: z.string() })]).optional(),
+  pageMenu: z.boolean().optional(),
   favicon: z.string().optional(),
   baseUrl: z.string().optional(),
   basePath: z.string().optional(),

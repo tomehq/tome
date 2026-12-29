@@ -57,9 +57,11 @@ The `current` directory always serves at the root — no version prefix. Older v
 
 ## Version switcher
 
-When versioning is configured, Tome automatically adds a version dropdown to the header. Users can switch between versions, and the URL updates to reflect the selected version.
+At widths of 960 pixels or more, use the version and language selectors in the header. On narrower screens, open the sidebar to reach both selectors, the top navigation links, and social links.
 
-If the current page exists in the target version, the user stays on that page. Otherwise, they're redirected to the version's index page.
+When you switch versions or languages, Tome opens the same page if available. Otherwise it opens the start page for that version and language, or their first visible page if there is no start page. Include an `index.md` or `index.mdx` in each folder.
+
+If you use both features, put versions inside each language folder. For example, `pages/ar/v1/index.md` appears at `/ar/v1` when Arabic is a secondary language. This layout keeps the version in the URL even for the current version.
 
 ## Best practices
 

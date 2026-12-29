@@ -1,3 +1,5 @@
+import { MOBILE_MEDIA } from "./breakpoints.js";
+
 export const chatStyles = `
 .tome-chat {
   position: fixed; inset: auto; inset-inline-end: 20px; bottom: 20px; z-index: 220;
@@ -61,7 +63,7 @@ export const chatStyles = `
     content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, 50% - 22px);
   }
 }
-@media (max-width:767px) {
+@media ${MOBILE_MEDIA} {
   .tome-chat { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0;
     padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
 }

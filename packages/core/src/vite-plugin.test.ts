@@ -312,6 +312,105 @@ describe("vite-plugin load", () => {
   });
 });
 
+describe("reader assets", () => {
+  it.each([
+    ["brand/icon.svg", "/docs/brand/icon.svg"],
+    ["https://cdn.example/icon.svg", "https://cdn.example/icon.svg"],
+    ["//cdn.example/logo.svg", "//cdn.example/logo.svg"],
+    ["data:image/svg+xml,%3Csvg%2F%3E", "data:image/svg+xml,%3Csvg%2F%3E"],
+  ])("builds nested pages with the configured favicon %s and logo URLs", async (favicon, expected) => {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": `export default {
+        name: "Guide", basePath: "/docs/", favicon: "${favicon}",
+        logo: { light: "/brand/light.svg", dark: "https://cdn.example/dark.svg" }
+      }`,
+      "public/brand/light.svg": "<svg/>",
+      "public/brand/icon.svg": "<svg/>",
+      "pages/index.md": "# Home",
+      "pages/guide/start.md": "# Start",
+      "index.html": '<html><head></head><body><script type="module" src="/entry.ts"></script></body></html>',
+      "entry.ts": 'import config from "virtual:tome/config"; document.title = JSON.stringify(config.logo);',
+    });
+    await build({ root, configFile: false, plugins: tomePlugin({ root }), build: { outDir: "out" } });
+    const read = (path: string) => readFileSync(resolve(root, "out", path), "utf8");
+    for (const path of ["index.html", "guide/start/index.html"]) {
+      const html = read(path);
+      expect(html).toContain(`<link rel="icon" href="${expected}">`);
+      const script = html.match(/src="\/docs\/([^"]+\.js)"/);
+      expect(script).not.toBeNull();
+      const entry = read(script![1]);
+      expect(entry).toContain("/docs/brand/light.svg");
+      expect(entry).toContain("https://cdn.example/dark.svg");
+    }
+    expect(read("brand/light.svg")).toBe("<svg/>");
+    expect(read("brand/icon.svg")).toBe("<svg/>");
+  });
+
+  it.each(["md", "mdx"])("includes the title once in standalone .%s downloads and dev responses", async ext => {
+    const plugin = await createPlugin({
+      [`pages/intro.${ext}`]: "---\ntitle: Intro\ndescription: Read this first.\n---\nWelcome.",
+      [`pages/start.${ext}`]: "---\ntitle: Start\ndescription: First steps.\n---\n\n# Start\n\nInstall.",
+      [`pages/help.${ext}`]: "---\ntitle: Help\n---\n# FAQ\n\nAnswers.",
+      [`pages/end.${ext}`]: "---\ntitle: End\n---\nEnd\n===\n\nDone.",
+      [`pages/format.${ext}`]: "---\ntitle: Use Tome\n---\n# Use **Tome** ##\n\nExample.",
+    });
+    const files = new Map<string, string>();
+    await (plugin.generateBundle as Function).call({
+      emitFile: ({ fileName, source }: { fileName: string; source: string }) => files.set(fileName, source),
+    }, {}, {});
+    const middleware: Function[] = [];
+    (plugin.configureServer as Function)({
+      middlewares: { use: (fn: Function) => middleware.push(fn) },
+      watcher: { add: vi.fn(), on: vi.fn() },
+    });
+    for (const [url, expected] of [
+      ["intro.md", "# Intro\n\nRead this first.\n\nWelcome."],
+      ["start.md", "# Start\n\nFirst steps.\n\nInstall."],
+      ["help.md", "# Help\n\n# FAQ\n\nAnswers."],
+      ["end.md", "# End\n\nDone."],
+      ["format.md", "# Use Tome\n\nExample."],
+    ]) {
+      expect(files.get(url)).toBe(expected);
+      const end = vi.fn();
+      await middleware[0]({ url: "/" + url, headers: {} }, { writeHead: vi.fn(), end }, vi.fn());
+      expect(end).toHaveBeenCalledWith(expected);
+    }
+    expect(files.get("llms-full.txt")).toContain("## Intro\n\nWelcome.");
+    expect(JSON.parse(files.get("mcp.json")!).pages).toContainEqual(
+      expect.objectContaining({ title: "Intro", description: "Read this first.", content: "Welcome." }),
+    );
+  });
+
+  it("serves the same readable MDX in dev and in versioned multilingual downloads", async () => {
+    const plugin = await createPlugin({
+      "pages/ar/v1/guide/start.mdx": [
+        "---", "title: Guide", "---", "export const internal = 42", "",
+        "## Setup", "", "<Note>Run **install** first.</Note>",
+      ].join("\n"),
+    }, `export default {
+      basePath: "/docs/", versioning: { current: "v2", versions: ["v2", "v1"] },
+      i18n: { defaultLocale: "en", locales: ["en", "ar"] }
+    }`);
+    const files = new Map<string, string>();
+    await (plugin.generateBundle as Function).call({
+      emitFile: ({ fileName, source }: { fileName: string; source: string }) => files.set(fileName, source),
+    }, {}, {});
+    const markdown = files.get("ar/v1/guide/start.md");
+    expect(markdown).toContain("## Setup");
+    expect(markdown).toContain("Run **install** first.");
+    expect(markdown).not.toMatch(/export|internal|<Note>|title:/);
+    const middleware: Function[] = [];
+    (plugin.configureServer as Function)({
+      middlewares: { use: (fn: Function) => middleware.push(fn) },
+      watcher: { add: vi.fn(), on: vi.fn() },
+    });
+    const end = vi.fn();
+    await middleware[0]({ url: "/docs/ar/v1/guide/start.md", headers: {} }, { writeHead: vi.fn(), end }, vi.fn());
+    expect(end).toHaveBeenCalledWith(markdown);
+  });
+});
+
 // ── generateBundle: api-reference exclusion ──────────────
 
 describe("vite-plugin generateBundle", () => {

@@ -112,7 +112,12 @@ Tags are indexed by both Pagefind and Algolia (when configured) and appear in MC
 
 ## Icons
 
-The `icon` field accepts identifiers displayed in the sidebar. Common values: `rocket`, `gear`, `code`, `terminal`, `puzzle`, `search`, `layers`, `cloud`, `file-text`, `palette`.
+Use a single emoji or one of these built-in names for the sidebar icon. Tome skips unknown names.
+
+- `arrow-right-arrow-left`, `arrow-turn-right`, `book`, `cloud`, `cloud-download`
+- `code`, `download`, `eye-off`, `file-code`, `file-text`, `folder`
+- `gear`, `globe`, `layers`, `lock`, `map`, `palette`
+- `puzzle`, `rocket`, `search`, `swatches`, `terminal`, `zap`
 
 ## OpenGraph images
 

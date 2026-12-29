@@ -363,6 +363,13 @@ describe("loadPage", () => {
 // ── detectCurrentVersion ──────────────────────────────────
 
 describe("detectCurrentVersion", () => {
+  it("recognizes an older version inside a locale directory", () => {
+    expect(detectCurrentVersion(
+      { locale: "ar", filePath: "ar/v1/guide.md" },
+      { current: "v2", versions: ["v2", "v1"] },
+    )).toBe("v1");
+  });
+
   it("returns route version when present", () => {
     expect(detectCurrentVersion({ version: "v1" }, { current: "v2" })).toBe("v1");
   });

@@ -9,9 +9,10 @@ import { getSiteAddress } from "./site-address.js";
 import { discoverPages, buildNavigation, versionPrefixFor, type PageRoute, type NavigationGroup, type I18nConfig } from "./routes.js";
 import { collectPageLinks, type LinkCheckData } from "./link-checker.js";
 import type { Root } from "hast";
+import { visit } from "unist-util-visit";
 import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
-import { processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
+import { createRemarkParser, processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
 import { parseAsyncApiSpec, type AsyncApiManifest } from "./asyncapi.js";
 import { recmaSandbox } from "./recma-sandbox.js";
@@ -87,8 +88,47 @@ function generateSitemap(siteUrl: string, routes: PageRoute[]) {
   ].join("\n");
 }
 
+function publicAsset(path: string, basePath: string) {
+  if (path.startsWith("//") || /^(https?:\/\/|data:)/i.test(path)) return path;
+  return basePath + "/" + path.replace(/^\.?\/+/, "");
+}
+
+const markdownParser = createRemarkParser();
+const leadingBlankLines = /^(?:[ \t]*\r?\n)+/;
+
+function standaloneMarkdown({ frontmatter, page }: PageRoute & { page: { markdown: string } }) {
+  const { title, description } = frontmatter;
+  let body = page.markdown.replace(leadingBlankLines, "");
+  // Parse only the opening block so formatted and underlined headings work too.
+  const firstBlock = body.split(/\r?\n[ \t]*\r?\n/, 1)[0];
+  const first = markdownParser.parse(firstBlock).children[0];
+  if (first?.type === "heading" && first.depth === 1) {
+    let text = "";
+    visit(first, node => {
+      if (node.type === "text" || node.type === "inlineCode") text += node.value;
+    });
+    const end = first.position!.end.offset;
+    const source = body.slice(0, end).replace(/^ *#\s+/, "").trim();
+    if (text.trim() === title || source === title) body = body.slice(end).replace(leadingBlankLines, "");
+  }
+  return [`# ${title}`, description, body].filter(Boolean).join("\n\n");
+}
+
+function faviconTag(config: TomeConfig, basePath: string) {
+  if (!config.favicon) return "";
+  return `<link rel="icon" href="${escapeHtml(publicAsset(config.favicon, basePath))}">`;
+}
+
 function getBrowserConfig(config: TomeConfig) {
   const { webhooks, contentSources, tomePlugins, plugins, ai, ...browserConfig } = config;
+  const { basePath } = getSiteAddress(config);
+  const { logo } = config;
+  if (logo) {
+    browserConfig.logo = typeof logo === "string" ? publicAsset(logo, basePath) : {
+      light: publicAsset(logo.light, basePath),
+      dark: publicAsset(logo.dark, basePath),
+    };
+  }
   if (!ai) return browserConfig;
 
   const { apiKeyEnv, ...publicAi } = ai;
@@ -382,7 +422,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
     const source = readFileSync(route.absolutePath, "utf-8");
     const mathOpts: MarkdownMathOptions = { math: config.math === true };
-    // MDX also passes through here for raw downloads. Its JSX is rendered by Rollup.
     const indexChat = config.ai?.enabled;
     const collect = (linkCheck || indexChat) && !route.isMdx
       ? (tree: Root, offset: number) => {
@@ -443,21 +482,23 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     };
   }
 
+  async function readPageContent(route: PageRoute) {
+    if (route.isMdx) {
+      const page = readMdxText(route, config.ai?.enabled
+        ? tree => passages.set(route.absolutePath, collectPassages(tree))
+        : undefined);
+      return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
+    }
+    const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
+    const markdown = processed?.raw ?? "";
+    const headings = processed?.headings.map(h => h.text) ?? [];
+    return { ...route, page: { markdown, text: markdown.trim(), headings } };
+  }
+
   async function visiblePages() {
     return Promise.all(routes
       .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
-      .map(async route => {
-        if (route.isMdx) {
-          const page = readMdxText(route, config.ai?.enabled
-            ? tree => passages.set(route.absolutePath, collectPassages(tree))
-            : undefined);
-          return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
-        }
-        const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
-        const markdown = processed?.raw ?? "";
-        const headings = processed?.headings.map(h => h.text) ?? [];
-        return { ...route, page: { markdown, text: markdown.trim(), headings } };
-      }));
+      .map(readPageContent));
   }
 
   async function loadDevIndex() {
@@ -515,7 +556,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       // Content negotiation: link to llms.txt for AI agent discovery
       const { basePath, siteUrl } = getSiteAddress(config);
       const llmsLink = `<link rel="alternate" type="text/markdown" href="${basePath}/llms.txt" title="LLM-optimized documentation" />`;
-      result = result.replace('</head>', `${llmsLink}\n</head>`);
+      result = result.replace('</head>', () => `${llmsLink}\n${faviconTag(config, basePath)}\n</head>`);
 
       // Inject WebSite JSON-LD schema into the main index.html
       result = result.replace(
@@ -563,18 +604,21 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         const wantsMarkdown = acceptHeader.includes("text/markdown") || acceptHeader.includes("text/plain");
 
         if (isMdRequest || wantsMarkdown) {
-          // Strip .md suffix to find the page route
-          const pagePath = isMdRequest ? urlPath.replace(/\.md$/, "") : urlPath;
-          const normalizedPath = pagePath === "" || pagePath === "/index" ? "/" : pagePath;
-          const route = routes.find((r) => r.urlPath === normalizedPath);
-
-          if (route && route.filePath !== "__api-reference__") {
+          const { basePath } = getSiteAddress(config);
+          if (urlPath !== basePath && !urlPath.startsWith(basePath + "/")) return next();
+          const path = urlPath.slice(basePath.length);
+          const pagePath = isMdRequest ? path.slice(0, -3) : path.replace(/\/$/, "");
+          const normalizedPath = !pagePath || pagePath === "/index" ? "/" : pagePath;
+          const route = routes.find(r => r.urlPath === normalizedPath);
+          if (route && !route.frontmatter.hidden && !route.frontmatter.draft && route.filePath !== "__api-reference__") {
             try {
-              const source = readFileSync(route.absolutePath, "utf-8");
+              const markdown = standaloneMarkdown(await readPageContent(route));
               res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8" });
-              res.end(source);
+              res.end(markdown);
               return;
-            } catch {}
+            } catch (error) {
+              return next(error);
+            }
           }
         }
 
@@ -921,30 +965,11 @@ export default { ${exportNames.join(", ")} };
       // ── Per-page .md files for content negotiation ────────
       for (const r of visibleRoutes) {
         if (r.filePath === "__api-reference__") continue;
-        try {
-          const page = await getPage(r.id);
-          const rawContent = page?.raw;
-          if (rawContent) {
-            // Emit as {urlPath}.md (strip leading slash)
-            const mdPath = r.urlPath === "/" ? "index.md" : `${r.urlPath.replace(/^\//, "")}.md`;
-            this.emitFile({
-              type: "asset",
-              fileName: mdPath,
-              source: rawContent,
-            });
-          } else if (r.isMdx) {
-            // For MDX files, read raw source and emit
-            try {
-              const rawMdx = readFileSync(r.absolutePath, "utf-8");
-              const mdPath = r.urlPath === "/" ? "index.md" : `${r.urlPath.replace(/^\//, "")}.md`;
-              this.emitFile({
-                type: "asset",
-                fileName: mdPath,
-                source: rawMdx,
-              });
-            } catch {}
-          }
-        } catch {}
+        this.emitFile({
+          type: "asset",
+          fileName: r.urlPath === "/" ? "index.md" : r.urlPath.slice(1) + ".md",
+          source: standaloneMarkdown(r),
+        });
       }
 
       // ── Redirect generation ───────────────────────────────
@@ -977,7 +1002,7 @@ export default { ${exportNames.join(", ")} };
           this.emitFile({
             type: "asset",
             fileName: `${filePath}.html`,
-            source: `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=${r.to}"><link rel="canonical" href="${r.to}"></head><body><a href="${r.to}">Moved here</a></body></html>`,
+            source: `<!DOCTYPE html><html><head>${faviconTag(config, bp)}<meta http-equiv="refresh" content="0;url=${r.to}"><link rel="canonical" href="${r.to}"></head><body><a href="${r.to}">Moved here</a></body></html>`,
           });
         }
       }
@@ -1021,6 +1046,7 @@ export default { ${exportNames.join(", ")} };
           `<meta charset="utf-8">`,
           `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
           `<title>${title} | ${escapeHtml(config.name)}</title>`,
+          faviconTag(config, bp),
           description ? `<meta name="description" content="${description}">` : "",
           `<link rel="canonical" href="${canonical}">`,
           entryCss ? `<link rel="stylesheet" href="${bp}/${entryCss}">` : "",
