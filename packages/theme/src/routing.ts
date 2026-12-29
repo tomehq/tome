@@ -6,6 +6,9 @@
 export interface MinimalRoute {
   id: string;
   urlPath: string;
+  filePath?: string;
+  locale?: string;
+  frontmatter?: { hidden?: boolean; draft?: boolean };
 }
 
 export interface NavigationOptions {
@@ -77,4 +80,26 @@ export function pageIdToPath(
   const route = routes.find((r) => r.id === id);
   if (route) return basePath + route.urlPath;
   return basePath + "/" + id;
+}
+
+/** Match the published URL because version and locale start pages have different IDs. */
+export function switchPageId(
+  routes: MinimalRoute[] | undefined,
+  currentPath: string,
+  from: string,
+  to: string,
+): string {
+  const suffix = currentPath === from ? "" : currentPath.startsWith(from + "/")
+    ? currentPath.slice(from.length) : currentPath;
+  const target = to + (suffix === "/" ? "" : suffix) || "/";
+  if (!routes) return target.slice(1) || "index";
+
+  const available = (url: string) => routes.find(r =>
+    r.urlPath === url && !r.frontmatter?.draft && !r.frontmatter?.hidden);
+  const page = available(target);
+  // A fallback route points at another language's source file.
+  if (page && (!page.locale || !page.filePath || page.filePath.startsWith(page.locale + "/"))) {
+    return page.id;
+  }
+  return available(to || "/")?.id ?? page?.id ?? "index";
 }

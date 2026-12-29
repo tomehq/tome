@@ -2,7 +2,11 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from
 import { usePageFeedback } from "./usePageFeedback.js";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
 import { ChatLauncher, useChat } from "./ChatLauncher.js";
-import { matchRoute, parseInternalHref, siteRelativePath, type MinimalRoute, type NavigationOptions } from "./routing.js";
+import { matchRoute, parseInternalHref, siteRelativePath, switchPageId, type MinimalRoute, type NavigationOptions } from "./routing.js";
+import { PageMenu, pageMenuStyles } from "./PageMenu.js";
+import { Sidebar, mobileMenuStyles } from "./MobileMenu.js";
+import { SidebarIcon } from "./SidebarIcon.js";
+import { MOBILE_BREAKPOINT } from "./breakpoints.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -371,6 +375,8 @@ function getBreadcrumbs(
 interface ShellProps {
   config: {
     name: string;
+    logo?: string | { light: string; dark: string };
+    pageMenu?: boolean;
     theme?: { preset?: string; mode?: string; accent?: string; fonts?: { heading?: string; body?: string; code?: string } };
     search?: { provider?: string; ai?: boolean; appId?: string; apiKey?: string; indexName?: string };
     ai?: { enabled?: boolean; provider?: "openai" | "anthropic" | "custom"; model?: string; apiKeyEnv?: string };
@@ -439,15 +445,18 @@ export function Shell({
 
   const themeMode = config.theme?.mode || "auto";
 
-  // TOM-12: Initialize dark mode from config.theme.mode + system preference
-  const [isDark, setDark] = useState(() => {
-    if (themeMode === "dark") return true;
-    if (themeMode === "light") return false;
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-  });
-
-  const [mobile, setMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
-  const [sbOpen, setSb] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768);
+  // Use the same initial layout on the server and during hydration.
+  const [isDark, setDark] = useState(themeMode === "dark");
+  const [mobile, setMobile] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(true);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const sbOpen = mobile ? mobileOpen : desktopOpen;
+  const setSb = mobile ? setMobileOpen : setDesktopOpen;
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const route = routes?.find(r => r.id === currentPageId);
+  const showPageMenu = config.pageMenu !== false && !route?.frontmatter?.hidden &&
+    !route?.frontmatter?.draft && !isDraft && route?.filePath !== "__api-reference__" && !apiManifest && !asyncApiManifest;
+  const logo = typeof config.logo === "string" ? config.logo : config.logo?.[isDark ? "dark" : "light"];
   const [searchOpen, setSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath, currentPageId);
@@ -459,26 +468,18 @@ export function Shell({
   const [localeDropdownOpen, setLocaleDropdown] = useState(false);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const feedback = usePageFeedback(currentPageId, config.feedback);
-  const [bannerDismissed, setBannerDismissed] = useState(() => {
-    if (!config.banner?.text) return true;
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const bannerText = config.banner?.text;
+  useLayoutEffect(() => {
+    if (!bannerText) return;
     try {
-      const hash = Array.from(config.banner.text).reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0).toString(36);
-      return localStorage.getItem("tome-banner-dismissed") === hash;
-    } catch { return false; }
-  });
+      const hash = Array.from(bannerText).reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0).toString(36);
+      setBannerDismissed(localStorage.getItem("tome-banner-dismissed") === hash);
+    } catch { setBannerDismissed(false); }
+  }, [bannerText]);
 
   // TOM-30: Determine if viewing an old version
   const isOldVersion = versioning && currentVersion && currentVersion !== versioning.current;
-  function switchVersion(version: string) {
-    // Locale discovery keeps version folders even for the current version.
-    if (i18n && routes) {
-      const pages = routes.filter(r => r.locale === resolvedLocale && r.version === version);
-      const prefix = resolvedLocale === i18n.defaultLocale ? "" : resolvedLocale + "/";
-      const home = pages.find(r => r.id === prefix + version || r.id === prefix + "index");
-      if (pages.length) return onNavigate((home ?? pages[0]).id);
-    }
-    onNavigate(version === versioning?.current ? "index" : `${version}/index`);
-  }
 
   const [expanded, setExpanded] = useState<string[]>(() => {
     const sections: string[] = [];
@@ -496,7 +497,7 @@ export function Shell({
   const contentRef = useRef<HTMLDivElement>(null);
   const htmlContentRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.innerWidth > 1100);
+  const [wide, setWide] = useState(false);
 
   const preset = (config.theme?.preset || "amber") as PresetName;
   const baseTokens = THEME_PRESETS[preset]?.[isDark ? "dark" : "light"] || THEME_PRESETS.amber.dark;
@@ -519,9 +520,10 @@ export function Shell({
   };
 
   // TOM-12: Listen to system preference changes when mode is "auto"
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (themeMode !== "auto") return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setDark(mq.matches);
     const handler = (e: MediaQueryListEvent) => setDark(e.matches);
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
@@ -532,24 +534,36 @@ export function Shell({
     document.documentElement.classList.toggle("dark", isDark);
   }, [isDark]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handleResize = () => {
       const w = window.innerWidth;
       setWide(w > 1100);
-      setMobile(w < 768);
+      setMobile(w < MOBILE_BREAKPOINT);
+      if (w >= MOBILE_BREAKPOINT) setMobileOpen(false);
     };
     handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  // Lock body scroll when mobile sidebar is open
-  useEffect(() => {
-    if (mobile && sbOpen) {
-      document.body.style.overflow = "hidden";
-      return () => { document.body.style.overflow = ""; };
+  function closeMobileMenu() {
+    setMobileOpen(false);
+  }
+
+  function switchPage(version = currentVersion ?? versioning?.current, locale = resolvedLocale) {
+    // Locale sites keep the current version in the URL when it has a directory.
+    function prefix(v: string | undefined, lang: string) {
+      const language = i18n && lang !== i18n.defaultLocale ? "/" + lang : "";
+      const versioned = v && versioning && (v !== versioning.current ||
+        (i18n && routes?.some(r => r.urlPath === language + "/" + v || r.urlPath.startsWith(language + "/" + v + "/"))));
+      return language + (versioned ? "/" + v : "");
     }
-  }, [mobile, sbOpen]);
+    const from = prefix(currentVersion ?? versioning?.current, resolvedLocale);
+    const to = prefix(version, locale);
+    const path = route?.urlPath ?? "/" + currentPageId;
+    if (mobile) closeMobileMenu();
+    onNavigate(switchPageId(routes, path, from, to));
+  }
 
   const navigateToHref = useCallback((href: string, knownId?: string) => {
     const { id, hash, search } = parseInternalHref(href, basePath, routes);
@@ -705,7 +719,7 @@ export function Shell({
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setSearch(true); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setMobileOpen(false); setSearch(true); }
       if (e.key === "Escape") closeSearch();
     };
     window.addEventListener("keydown", h);
@@ -786,7 +800,7 @@ export function Shell({
   function renderNavItem(p: NavItem) {
     const active = currentPageId === p.id;
     return (
-      <button key={p.id} onClick={() => { onNavigate(p.id); if (mobile) setSb(false); }} style={{
+      <button key={p.id} onClick={() => { onNavigate(p.id); if (mobile) closeMobileMenu(); }} style={{
         display: "flex", alignItems: "center", gap: 10, width: "100%",
         textAlign: isRtl ? "right" : "left", background: "none",
         border: "none", borderRadius: 0,
@@ -796,6 +810,7 @@ export function Shell({
         fontWeight: active ? 500 : 400, fontFamily: "var(--font-body)",
         transition: "all .12s",
       }}>
+        {p.icon && <SidebarIcon name={p.icon} />}
         {p.title}
         {p.badge && (() => {
           const bc = badgeColors[p.badge!.variant || "default"] || badgeColors.default;
@@ -852,7 +867,8 @@ export function Shell({
   }
 
   return (
-    <div dir={dir} className="tome-grain" style={{ ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100vh", overflow: "clip" }}>
+    <div dir={dir} className="tome-grain" style={{ ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100dvh", overflow: "clip" }}>
+      <style>{mobileMenuStyles + pageMenuStyles}</style>
       {/* Banner */}
       {config.banner?.text && !bannerDismissed && (
         <div style={{
@@ -914,14 +930,7 @@ export function Shell({
         />
       ) : null}
 
-      <div style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, height: config.banner?.text && !bannerDismissed ? "calc(100vh - 32px)" : "100vh" }}>
-        {/* Mobile sidebar backdrop */}
-        {mobile && sbOpen && (
-          <div onClick={() => setSb(false)} style={{
-            position: "fixed", inset: 0, zIndex: 200,
-            background: "rgba(0,0,0,0.4)", backdropFilter: "blur(2px)",
-          }} />
-        )}
+      <div style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, height: config.banner?.text && !bannerDismissed ? "calc(100dvh - 32px)" : "100dvh" }}>
         {/* Sidebar */}
         {overrides?.Sidebar ? (
           <overrides.Sidebar
@@ -936,18 +945,16 @@ export function Shell({
             currentVersion={currentVersion}
           />
         ) : (
-        <aside style={{
-          width: sbOpen ? 270 : 0, minWidth: sbOpen ? 270 : 0,
-          background: "var(--sbBg)", [isRtl ? "borderLeft" : "borderRight"]: "1px solid var(--bd)",
-          display: "flex", flexDirection: "column",
-          transition: "width .2s, min-width .2s", overflow: "hidden",
-          ...(mobile ? { position: "fixed" as const, top: 0, [isRtl ? "right" : "left"]: 0, bottom: 0, zIndex: 201 } : {}),
-        }}>
-          <a href="/" style={{ padding: "18px 20px", display: "flex", alignItems: "baseline", gap: 6, borderBottom: "1px solid var(--bd)", textDecoration: "none", color: "inherit" }}>
-            <span style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700, fontStyle: "italic" }}>
-              {config.name}
-            </span>
-            <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--ac)", display: "inline-block" }} />
+        <Sidebar trigger={sidebarToggle} mobile={mobile} rtl={isRtl} open={sbOpen} onClose={closeMobileMenu}>
+          <a href={basePath.replace(/\/$/, "") + "/"} style={{ padding: "18px 20px", paddingInlineEnd: mobile ? 56 : 20, display: "flex", alignItems: "baseline", gap: 6, borderBottom: "1px solid var(--bd)", textDecoration: "none", color: "inherit" }}>
+            {logo ? <img src={logo} alt={config.name} style={{ maxWidth: "100%", height: 28, objectFit: "contain" }} /> : (
+              <>
+                <span style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700, fontStyle: "italic" }}>
+                  {config.name}
+                </span>
+                <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--ac)", display: "inline-block" }} />
+              </>
+            )}
           </a>
 
           <div style={{ padding: "12px 14px" }}>
@@ -961,6 +968,40 @@ export function Shell({
               <kbd style={{ fontFamily: "var(--font-code)", fontSize: 9, background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2, padding: "2px 6px" }}>{"\u2318K"}</kbd>
             </button>
           </div>
+
+          {mobile && (
+            <nav className="tome-mobile-links" aria-label="Site links">
+              {versioning && (
+                <label>Version
+                  <select value={currentVersion ?? versioning.current} onChange={e => switchPage(e.target.value)}>
+                    {versioning.versions.map(v => (
+                      <option value={v} key={v}>{v}{v === versioning.current ? " (latest)" : ""}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {i18n && i18n.locales.length > 1 && (
+                <label>Language
+                  <select value={resolvedLocale} onChange={e => switchPage(undefined, e.target.value)}>
+                    {i18n.locales.map(locale => (
+                      <option value={locale} key={locale} lang={locale} dir={i18n.localeDirs?.[locale]}>
+                        {i18n.localeNames?.[locale] || locale}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {config.topNav?.map(link => {
+                const props = navigationLinkProps(link.href);
+                return <a key={link.href} {...props}>{link.label}{props.target && <ExtLinkIcon />}</a>;
+              })}
+              {config.socialLinks?.map(link => (
+                <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer">
+                  {link.label || link.platform}<SocialIcon platform={link.platform} customIcon={link.icon} />
+                </a>
+              ))}
+            </nav>
+          )}
 
           <nav style={{ flex: 1, overflow: "auto", padding: "4px 10px 20px" }}>
             {navigation.map(sec => (
@@ -978,27 +1019,6 @@ export function Shell({
             ))}
           </nav>
 
-          {/* Mobile version switcher in sidebar footer */}
-          {versioning && mobile && (
-            <div style={{ padding: "8px 16px", borderTop: "1px solid var(--bd)", display: "flex", gap: 6 }}>
-              {versioning.versions.map(v => (
-                <button
-                  key={v}
-                  onClick={() => switchVersion(v)}
-                  style={{
-                    flex: 1, padding: "3px 0", textAlign: "center",
-                    background: v === (currentVersion || versioning.current) ? "var(--acD)" : "var(--sf)",
-                    border: "1px solid var(--bd)", borderRadius: 2, cursor: "pointer",
-                    color: v === (currentVersion || versioning.current) ? "var(--ac)" : "var(--tx2)",
-                    fontSize: 11, fontFamily: "var(--font-code)",
-                    fontWeight: v === versioning.current ? 600 : 400,
-                  }}
-                >
-                  {v}{v === versioning.current ? " (latest)" : ""}
-                </button>
-              ))}
-            </div>
-          )}
           <div style={{ padding: "12px 16px", borderTop: "1px solid var(--bd)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             {/* TOM-12: Only show toggle when mode is "auto" */}
             {themeMode === "auto" ? (
@@ -1009,7 +1029,7 @@ export function Shell({
             {config.branding?.powered !== false && <span style={{ fontSize: 11, color: "var(--txM)", letterSpacing: 0.2 }}>Built with {"\u2661"} by Tome</span>}
             <span style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)" }}>{typeof __TOME_VERSION__ !== "undefined" && __TOME_VERSION__ ? `v${__TOME_VERSION__}` : "v0.1.0"}</span>
           </div>
-        </aside>
+        </Sidebar>
         )}
 
         {/* Main area */}
@@ -1034,12 +1054,12 @@ export function Shell({
               basePath={basePath}
             />
           ) : (
-          <header style={{
+          <header className={mobile ? "tome-header-mobile" : undefined} style={{
             display: "flex", alignItems: "center", gap: mobile ? 8 : 12, padding: mobile ? "8px 12px" : "10px 24px",
             borderBottom: "1px solid var(--bd)", background: "var(--hdBg)", backdropFilter: "blur(12px)",
             maxWidth: "100vw", overflow: "visible", position: "relative", zIndex: 200,
           }}>
-            <button aria-label={sbOpen ? "Close sidebar" : "Open sidebar"} onClick={() => setSb(!sbOpen)} style={{ background: "none", border: "none", color: "var(--txM)", cursor: "pointer", display: "flex" }}>
+            <button ref={sidebarToggle} aria-expanded={sbOpen} aria-label={sbOpen ? "Close sidebar" : "Open sidebar"} onClick={() => setSb(!sbOpen)} style={{ background: "none", border: "none", color: "var(--txM)", cursor: "pointer", display: "flex" }}>
               {sbOpen ? <XIcon /> : <MenuIcon />}
             </button>
             {mobile ? (
@@ -1136,7 +1156,7 @@ export function Shell({
                   <div
                     data-testid="version-dropdown"
                     style={{
-                      position: "absolute", top: "100%", right: 0, marginTop: 4,
+                      position: "absolute", top: "100%", insetInlineEnd: 0, marginTop: 4,
                       background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
                       boxShadow: "0 8px 32px rgba(0,0,0,0.2)", overflow: "hidden", zIndex: 100,
                       minWidth: 120,
@@ -1147,7 +1167,7 @@ export function Shell({
                         key={v}
                         onClick={() => {
                           setVersionDropdown(false);
-                          switchVersion(v);
+                          switchPage(v);
                         }}
                         style={{
                           display: "block", width: "100%", textAlign: "left",
@@ -1187,7 +1207,7 @@ export function Shell({
                   <div
                     data-testid="language-dropdown"
                     style={{
-                      position: "absolute", top: "100%", right: 0, marginTop: 4,
+                      position: "absolute", top: "100%", insetInlineEnd: 0, marginTop: 4,
                       background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
                       boxShadow: "0 8px 32px rgba(0,0,0,0.2)", overflow: "hidden", zIndex: 100,
                       minWidth: 120,
@@ -1197,26 +1217,15 @@ export function Shell({
                       const isActive = locale === (currentLocale || i18n.defaultLocale);
                       const displayName = i18n.localeNames?.[locale] || locale;
 
-                      // Compute the target URL: switch locale but keep the same page
-                      const activeLocale = currentLocale || i18n.defaultLocale;
-                      // Get the base page path (strip locale prefix from current page ID)
-                      let basePageId = currentPageId;
-                      if (activeLocale !== i18n.defaultLocale && currentPageId.startsWith(`${activeLocale}/`)) {
-                        basePageId = currentPageId.slice(activeLocale.length + 1);
-                      }
-                      const targetId = locale === i18n.defaultLocale
-                        ? basePageId
-                        : `${locale}/${basePageId}`;
-
                       return (
                         <button
                           key={locale}
                           onClick={() => {
                             setLocaleDropdown(false);
-                            onNavigate(targetId);
+                            switchPage(undefined, locale);
                           }}
                           style={{
-                            display: "block", width: "100%", textAlign: "left",
+                            display: "block", width: "100%", textAlign: "start",
                             background: isActive ? "var(--acD)" : "none",
                             border: "none", padding: "8px 14px", cursor: "pointer",
                             color: isActive ? "var(--ac)" : "var(--tx2)",
@@ -1247,7 +1256,7 @@ export function Shell({
             >
               <span>You're viewing docs for {currentVersion}.</span>
               <button
-                onClick={() => switchVersion(versioning.current)}
+                onClick={() => switchPage(versioning.current)}
                 style={{
                   background: "none", border: "none", color: "var(--ac)",
                   cursor: "pointer", fontWeight: 600, fontSize: 13,
@@ -1260,11 +1269,11 @@ export function Shell({
           )}
 
           {/* Content + TOC */}
-          <div ref={contentRef} style={{ flex: 1, overflow: "auto", display: "flex" }}>
+          <div ref={contentRef} style={{ flex: 1, overflow: mobileOpen ? "hidden" : "auto", display: "flex" }}>
             <main style={{ flex: 1, maxWidth: mobile ? "100%" : (apiManifest || asyncApiManifest) ? 1100 : 760, padding: mobile ? "24px 16px 60px" : "40px 48px 80px", margin: "0 auto", minWidth: 0 }}>
               {breadcrumbs.length > 0 && (
                 <nav aria-label="Breadcrumbs" data-testid="breadcrumbs" style={{
-                  display: "flex", alignItems: "center", gap: 6,
+                  display: "flex", flexWrap: "wrap", overflowWrap: "anywhere", alignItems: "center", gap: 6,
                   fontSize: 13, color: "var(--tx2)", marginBottom: 8,
                 }}>
                   {breadcrumbs.map((crumb, i) => (
@@ -1289,9 +1298,14 @@ export function Shell({
                   ))}
                 </nav>
               )}
-              <h1 ref={titleRef} style={{ fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, marginBottom: 8 }}>
-                {pageTitle}
-              </h1>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: 8 }}>
+                <h1 ref={titleRef} style={{ flex: "1 1 auto", overflowWrap: "anywhere", fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, margin: 0 }}>
+                  {pageTitle}
+                </h1>
+                {showPageMenu && route && (
+                  <PageMenu key={currentPageId} urlPath={route.urlPath} basePath={basePath} />
+                )}
+              </div>
               {isDraft && (
                 <div data-testid="draft-banner" style={{ background: "#fef3c7", color: "#92400e", padding: "8px 16px", borderRadius: 6, fontSize: 13, marginBottom: 16 }}>
                   Draft — This page is only visible in development

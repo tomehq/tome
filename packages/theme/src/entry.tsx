@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Shell } from "./Shell.js";
+import { MOBILE_MEDIA } from "./breakpoints.js";
 import {
   isSiteRoot,
   pathnameToPageId as _pathnameToPageId,
@@ -118,7 +119,7 @@ const contentStyles = `
   html.dark .tome-mermaid svg text { fill: #f0f0f0 !important; }
 
   /* Mobile responsive content */
-  @media (max-width: 767px) {
+  @media ${MOBILE_MEDIA} {
     .tome-content h2 { font-size: 1.2em; margin-top: 1.5em; }
     .tome-content h3 { font-size: 1.05em; }
     .tome-content pre code { font-size: 12px; padding: 0.8em 1em; }

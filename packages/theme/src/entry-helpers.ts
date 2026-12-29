@@ -142,8 +142,11 @@ export async function loadPage(
 
 // ── VERSION DETECTION ─────────────────────────────────────
 export function detectCurrentVersion(
-  currentRoute: { version?: string } | undefined,
-  versions: { current?: string } | undefined,
+  currentRoute: { version?: string; locale?: string; filePath?: string } | undefined,
+  versions: { current?: string; versions?: string[] } | undefined,
 ): string | undefined {
-  return currentRoute?.version || (versions?.current ?? undefined);
+  if (currentRoute?.version) return currentRoute.version;
+  // Locale discovery keeps version directories, including the current version.
+  const folder = currentRoute?.locale && currentRoute.filePath?.split("/")[1];
+  return folder && versions?.versions?.includes(folder) ? folder : versions?.current;
 }

@@ -11,8 +11,9 @@ The config file (`tome.config.js`, `.mjs`, or `.ts`) is validated at startup. In
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | `string` | `"My Docs"` | Site name shown in the header and browser tab |
-| `logo` | `string` | — | Path to logo image, relative to `public/` |
-| `favicon` | `string` | — | Path to favicon, relative to `public/` |
+| `logo` | `string` or `{ light, dark }` | — | Sidebar image that links to the home page |
+| `favicon` | `string` | — | Browser tab icon for the site |
+| `pageMenu` | `boolean` | `true` | Show **Copy page** and the page options menu |
 | `baseUrl` | `string` | — | Full URL where the site is hosted (for canonical links) |
 | `basePath` | `string` | — | URL subpath prefix (e.g., `"/docs/"`) — sets Vite's `base` option |
 | `theme` | `ThemeConfig` | `{}` | Theme configuration (see below) |
@@ -32,6 +33,26 @@ The config file (`tome.config.js`, `.mjs`, or `.ts`) is validated at startup. In
 | `overrides` | `OverridesConfig` | — | Custom React components to replace default UI sections |
 | `tomePlugins` | `TomePlugin[]` | — | Plugins that hook into the build lifecycle |
 | `contentSources` | `ContentSource[]` | — | Remote content sources (GitHub, Notion) |
+
+## Logo and favicon
+
+Put local images in `public/`. Tome adds `basePath` to local paths such as `/logo.svg`. It leaves HTTPS URLs, addresses such as `//cdn.example/logo.svg`, and data URLs unchanged. The logo uses the site name as its text alternative.
+
+Use `logo: "/logo.svg"` for one image, or choose a different image for each theme.
+
+```js
+export default {
+  name: "Handbook",
+  logo: { light: "/logo.svg", dark: "/logo-dark.svg" },
+  favicon: "/icon.svg",
+}
+```
+
+## Page menu
+
+**Copy page** copies the page’s Markdown, starting with the title and optional description. Open the menu beside it to view the Markdown or start a chat in ChatGPT or Claude. The prompt includes the Markdown URL. The service needs access to that URL. On localhost, copy the page and paste it into your chat.
+
+Tome converts MDX to Markdown without running JavaScript. Dynamic content may be missing. The menu stays off for drafts, hidden pages, and the API reference. Set `pageMenu: false` to hide it everywhere. This setting leaves the Markdown files available.
 
 ## ThemeConfig
 
