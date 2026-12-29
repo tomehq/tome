@@ -93,19 +93,17 @@ The `cols` prop accepts `2`, `3`, or `4`. Defaults to `2`.
 
 ## Steps
 
-Ordered procedural instructions with visual step indicators:
+`<Steps>` numbers each child in order. Use the optional `title` prop on `<Step>` to show a title above the instructions.
 
 <Steps>
-  <div>**Install dependencies** — Run `npm install` in your project directory.</div>
-  <div>**Configure** — Edit `tome.config.js` with your settings.</div>
-  <div>**Deploy** — Run `tome deploy` to publish your site.</div>
+  <Step title="Create project">Run `npx @tomehq/cli init my-docs`.</Step>
+  <Step title="Start dev server">Run `npm run dev` in `my-docs`.</Step>
 </Steps>
 
 ```mdx
 <Steps>
-  <div>**Install dependencies** — Run `npm install` in your project directory.</div>
-  <div>**Configure** — Edit `tome.config.js` with your settings.</div>
-  <div>**Deploy** — Run `tome deploy` to publish your site.</div>
+  <Step title="Create project">Run `npx @tomehq/cli init my-docs`.</Step>
+  <Step title="Start dev server">Run `npm run dev` in `my-docs`.</Step>
 </Steps>
 ```
 

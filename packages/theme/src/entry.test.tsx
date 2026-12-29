@@ -269,7 +269,7 @@ describe("entry.tsx — Shell prop wiring", () => {
     const { mdxComponents } = capturedShellProps;
     expect(typeof mdxComponents).toBe("object");
     for (const name of [
-      "Callout", "Tabs", "Tab", "Card", "CardGroup", "Steps", "Accordion",
+      "Callout", "Tabs", "Tab", "Card", "CardGroup", "Steps", "Step", "Accordion",
       "ChangelogTimeline", "PackageManager", "TypeTable", "FileTree",
       "FileTree.File", "FileTree.Folder", "CodeSamples", "LinkCard", "CardGrid",
     ]) {

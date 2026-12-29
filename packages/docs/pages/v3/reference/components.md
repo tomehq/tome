@@ -83,22 +83,16 @@ Arranges cards in a responsive grid.
 
 ## Steps
 
-Sequential instructions with numbered indicators.
+`<Steps>` numbers each child in order. You can use `<Step>` or other elements such as `<div>`.
 
 ```mdx
 <Steps>
-  <div>
-    **Create a project**
-    Run `tome init my-docs`.
-  </div>
-  <div>
-    **Install dependencies**
-    Run `npm install`.
-  </div>
+  <Step title="Create a project">Run `tome init my-docs`.</Step>
+  <Step title="Install dependencies">Run `npm install` in `my-docs`.</Step>
 </Steps>
 ```
 
-Each child `<div>` becomes a numbered step. Use bold text on the first line for the step title.
+The optional `title` prop on `<Step>` takes a string. It appears above the content and stays out of the table of contents.
 
 ---
 
