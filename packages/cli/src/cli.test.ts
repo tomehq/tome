@@ -8,10 +8,12 @@ import {
   writeFileSync,
   mkdirSync,
 } from "fs";
-import { join, dirname } from "path";
+import { createRequire } from "module";
+import { join, dirname, matchesGlob } from "path";
 import { tmpdir } from "os";
 import { execSync, spawn, spawnSync } from "child_process";
 import { fileURLToPath } from "url";
+import { stripVTControlCharacters } from "util";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = join(__dir, "cli.ts");
@@ -243,6 +245,39 @@ describe("CLI init command", () => {
     expect(pkg.scripts.build).toBe("tome build");
     expect(pkg.devDependencies["@tomehq/cli"]).toBeDefined();
     expect(pkg.devDependencies["@tomehq/theme"]).toBeDefined();
+  });
+
+  it("deploys with the package manager and lockfile from the init instructions", () => {
+    const output = stripVTControlCharacters(runInit("test-docs"));
+    const read = (path: string) => readFileSync(join(tmpDir, "test-docs", path), "utf8");
+    const manager = output.match(/^\s*(\w+) install\s*$/m)?.[1];
+    expect(manager).toBe("npm");
+    expect(read("pages/tutorials/getting-started.md")).toContain(`\n${manager} install\n`);
+
+    // Use the YAML parser already installed for @tomehq/core.
+    const { parse } = createRequire(join(ROOT, "packages/core/package.json"))("yaml");
+    const workflow = parse(read(".github/workflows/deploy.yml"));
+    const steps: { uses?: string; with?: Record<string, string>; run?: string }[] =
+      workflow.jobs.deploy.steps;
+    const node = steps.find(step => step.uses?.startsWith("actions/setup-node@"));
+    expect(node?.with?.cache).toBe(manager);
+    expect(node?.with?.["cache-dependency-path"] ?? "package-lock.json").toBe("package-lock.json");
+    expect(node?.with?.["node-version"]).toBe("^22.22.2");
+    expect(steps.some(step => step.uses?.startsWith("pnpm/action-setup@"))).toBe(false);
+
+    const ignored = read(".gitignore").split(/\r?\n/).filter(Boolean);
+    expect(ignored.some(pattern => matchesGlob("package-lock.json", pattern.replace(/^\//, "")))).toBe(false);
+    const pkg = JSON.parse(read("package.json"));
+    const commands = steps.filter(step => step.run);
+    expect(commands[0].run).toBe(`${manager} ci`);
+    expect(commands[1].run).toBe(`${manager} run build`);
+    expect(pkg.scripts.build).toBe("tome build");
+
+    const env = { TOME_TOKEN: "${{ secrets.TOME_TOKEN }}" };
+    expect(commands.slice(2)).toMatchObject([
+      { if: "github.event_name == 'pull_request'", run: "npx tome deploy --preview", env },
+      { if: "github.event_name == 'push'", run: "npx tome deploy", env },
+    ]);
   });
 
   // ── Starter pages ────────────────────────────────────────
