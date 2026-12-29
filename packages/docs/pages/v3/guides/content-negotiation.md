@@ -49,7 +49,7 @@ The file contains your site name, a one-line description, and a list of all page
 
 ## llms-full.txt
 
-For agents that want the complete content, `llms-full.txt` concatenates the raw markdown of every page into a single file:
+`llms-full.txt` combines Markdown from public pages in one file. For MDX pages, Tome includes text and code examples. It also reads tab labels, type fields, and code samples written as literals in `Tabs`, `TypeTable`, and `CodeSamples`. It skips imports, JSX tags, and dynamic expressions.
 
 ```
 https://docs.example.com/llms-full.txt

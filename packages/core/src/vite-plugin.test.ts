@@ -343,6 +343,91 @@ describe("vite-plugin generateBundle", () => {
     };
   }
 
+  it("indexes the same visible MDX in Pagefind, MCP, llms-full, search metadata and chat", async () => {
+    const plugin = await createPlugin({
+      "pages/guide.mdx": [
+        'import Secret from "./private.js"', "",
+        "# Using <em>widgets</em> {privateName}", "",
+        "## Start **here**", "",
+        '<Callout title="First &amp; last" className="private">', "",
+        "Read **this** guide.", "", "</Callout>", "",
+        "{/* private note */}", "",
+        "```html", "<script>example()</script>", "```",
+      ].join("\n"),
+      "pages/hidden.mdx": "---\nhidden: true\n---\n# Hidden\n\nHidden body",
+      "pages/draft.mdx": "---\ndraft: true\n---\n# Draft\n\nDraft body",
+    });
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const file = (name: string) => emittedFiles.find(f => f.fileName === name)!.source;
+    const shell = file("guide/index.html");
+    expect(shell).toContain("data-pagefind-body");
+    expect(shell).toContain("First &amp; last");
+    expect(shell).toContain("Read this guide.");
+    expect(shell).toContain("&lt;script&gt;example()&lt;/script&gt;");
+    expect(shell).not.toMatch(/\*\*|<script>|##|<Callout/);
+    const [page] = JSON.parse(file("mcp.json")).pages;
+    expect(page.title).toBe("Using widgets");
+    expect(page.headings).toEqual(["Start here"]);
+    expect(page.content).toContain("First & last");
+    expect(page.content).toContain("Read **this** guide.");
+    expect(file("llms-full.txt")).toContain(page.content);
+    const [search] = JSON.parse(file("search.json")).pages;
+    expect(search.headings).toEqual(page.headings);
+    expect(search.wordCount).toBeGreaterThan(5);
+    const context = await (plugin.load as Function)("\0virtual:tome/doc-context");
+    expect(context).toContain(JSON.stringify(page.content));
+    for (const output of [context, shell, file("llms-full.txt"), file("mcp.json"), file("search.json")]) {
+      expect(output).not.toMatch(/private|Hidden|Draft|<Callout|import Secret/);
+    }
+    expect(emittedFiles.map(f => f.fileName)).not.toContain("hidden/index.html");
+    expect(emittedFiles.map(f => f.fileName)).not.toContain("draft/index.html");
+  });
+
+  it("uses each version's MDX source and respects MCP exclusions", async () => {
+    const plugin = await createPlugin({
+      "pages/v1/start.mdx": "# Old\n\nLegacy instructions",
+      "pages/v2/start.mdx": "# New\n\nCurrent instructions",
+    }, `export default { name: "Test", versioning: { current: "v2", versions: ["v2", "v1"] },
+      mcp: { excludePages: ["v1/start"], includeContent: false } };`);
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const file = (name: string) => emittedFiles.find(f => f.fileName === name)!.source;
+    expect(file("start/index.html")).toContain("Current instructions");
+    expect(file("v1/start/index.html")).toContain("Legacy instructions");
+    const pages = JSON.parse(file("mcp.json")).pages;
+    expect(pages.map((p: { url: string }) => p.url)).toEqual(["/start"]);
+    expect(pages[0]).not.toHaveProperty("content");
+  });
+
+  it("never uses the source of a dynamic heading as the page title", async () => {
+    const plugin = await createPlugin({ "pages/manual.mdx": "\uFEFF# {privateTitle}\n\n{ignored}\n\nPublic words" });
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    const manifest = emittedFiles.find(f => f.fileName === "mcp.json")!;
+    expect(JSON.parse(manifest.source).pages[0]).toMatchObject({ title: "manual", content: "Public words" });
+  });
+
+  it("indexes the default MDX source for missing translations", async () => {
+    const plugin = await createPlugin({
+      "pages/en/guide.mdx": '<Card title="Fallback title">English text</Card>',
+      "pages/fr/index.md": "# Bienvenue",
+    }, `export default { name: "Test", i18n: { locales: ["en", "fr"], fallback: true } };`);
+    const { ctx, emittedFiles } = makeMockContext();
+    await (plugin.generateBundle as Function).call(ctx, {}, {});
+    expect(emittedFiles.find(f => f.fileName === "fr/guide/index.html")!.source).toContain("English text");
+    const pages = JSON.parse(emittedFiles.find(f => f.fileName === "mcp.json")!.source).pages;
+    expect(pages).toContainEqual(expect.objectContaining({ url: "/fr/guide", content: expect.stringContaining("Fallback title") }));
+  });
+
+  it("reports the filename when an MDX page cannot be parsed even with MCP disabled", async () => {
+    const plugin = await createPlugin({ "pages/broken.mdx": "<Callout>Unclosed" },
+      'export default { name: "Test", mcp: { enabled: false } };');
+    const { ctx } = makeMockContext();
+    await expect((plugin.generateBundle as Function).call(ctx, {}, {})).rejects.toThrow("broken.mdx");
+    await expect((plugin.load as Function)("\0virtual:tome/doc-context")).rejects.toThrow("broken.mdx");
+  });
+
   it("does not crash when api-reference route exists (was ENOENT bug)", async () => {
     const plugin = await createPlugin(
       {

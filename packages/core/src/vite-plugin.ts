@@ -1,4 +1,4 @@
-import { resolve, join } from "path";
+import { basename, resolve, join } from "path";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from "fs";
 import { createRequire } from "module";
 import type { Plugin } from "vite";
@@ -19,6 +19,23 @@ import { generateAnalyticsScript } from "./analytics.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
+import { extractMdxText } from "./mdx-text.js";
+
+function escapeHtml(text: string) {
+  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+function readMdxText(route: PageRoute) {
+  try {
+    const source = readFileSync(route.absolutePath, "utf-8");
+    const page = extractMdxText(source);
+    // Route discovery may have inferred the title from an H1 containing JSX.
+    const title = matter(source).data.title || page.title || basename(route.filePath, ".mdx");
+    return { ...page, title };
+  } catch (error) {
+    throw new Error(`[tome] Failed to read MDX page ${route.filePath}: ${error instanceof Error ? error.message : error}`, { cause: error });
+  }
+}
 
 // ── VIRTUAL MODULE IDS ───────────────────────────────────
 const VIRTUAL_CONFIG = "virtual:tome/config";
@@ -720,19 +737,15 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         for (const route of routes) {
           if (route.frontmatter.hidden || route.frontmatter.draft || route.filePath === "__api-reference__") continue;
           if (totalChars >= MAX_CHARS) break;
-          try {
-            const source = readFileSync(route.absolutePath, "utf-8");
-            const { content } = matter(source);
-            const trimmed = content.slice(0, MAX_CHARS - totalChars);
-            docs.push({
-              id: route.id,
-              title: route.frontmatter.title || route.id,
-              content: trimmed,
-            });
-            totalChars += trimmed.length;
-          } catch {
-            // Skip unreadable files
-          }
+          const mdx = route.isMdx ? readMdxText(route) : null;
+          const content = mdx?.markdown ?? matter(readFileSync(route.absolutePath, "utf-8")).content;
+          const trimmed = content.slice(0, MAX_CHARS - totalChars);
+          docs.push({
+            id: route.id,
+            title: mdx?.title || route.frontmatter.title || route.id,
+            content: trimmed,
+          });
+          totalChars += trimmed.length;
         }
 
         return `export default ${JSON.stringify(docs)};`;
@@ -824,7 +837,18 @@ export default { ${exportNames.join(", ")} };
 
       const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
-      const visibleRoutes = routes.filter((r) => !r.frontmatter.hidden && !r.frontmatter.draft);
+      const visibleRoutes = await Promise.all(routes
+        .filter(r => !r.frontmatter.hidden && !r.frontmatter.draft)
+        .map(async route => {
+          if (route.isMdx) {
+            const page = readMdxText(route);
+            return { ...route, frontmatter: { ...route.frontmatter, title: page.title }, page };
+          }
+          const processed = route.filePath === "__api-reference__" ? null : await getPage(route.id);
+          const markdown = processed?.raw ?? "";
+          const headings = processed?.headings.map(h => h.text) ?? [];
+          return { ...route, page: { markdown, text: markdown.trim(), headings } };
+        }));
 
       // Generate MCP manifest at build time (TOM-33)
       if (config.mcp?.enabled !== false) {
@@ -832,24 +856,17 @@ export default { ${exportNames.join(", ")} };
           name: config.name,
           version: "1.0.0",
           searchEndpoint,
-          pages: await Promise.all(
-            visibleRoutes
-              .filter((r) => r.filePath !== "__api-reference__")
-              .filter((r) => !config.mcp?.excludePages?.includes(r.id))
-              .map(async (r) => {
-                const page = r.isMdx ? null : await getPage(r.id);
-                return {
-                  url: bp + r.urlPath,
-                  title: r.frontmatter.title,
-                  description: r.frontmatter.description || "",
-                  headings: page?.headings.map((h) => h.text) || [],
-                  tags: r.frontmatter.tags || [],
-                  ...(config.mcp?.includeContent !== false
-                    ? { content: page?.raw || "" }
-                    : {}),
-                };
-              })
-          ),
+          pages: visibleRoutes
+            .filter((r) => r.filePath !== "__api-reference__")
+            .filter((r) => !config.mcp?.excludePages?.includes(r.id))
+            .map((r) => ({
+              url: bp + r.urlPath,
+              title: r.frontmatter.title,
+              description: r.frontmatter.description || "",
+              headings: r.page.headings,
+              tags: r.frontmatter.tags || [],
+              ...(config.mcp?.includeContent !== false ? { content: r.page.markdown } : {}),
+            })),
         };
 
         this.emitFile({
@@ -888,16 +905,12 @@ export default { ${exportNames.join(", ")} };
         source: llmsTxtLines.join("\n"),
       });
 
-      // llms-full.txt — full raw markdown of all non-hidden pages
+      // llms-full.txt — Markdown for all visible pages
       const fullParts: string[] = [`# ${config.name}\n`];
       for (const r of visibleRoutes) {
-        if (r.isMdx || r.filePath === "__api-reference__") continue;
-        try {
-          const page = await getPage(r.id);
-          if (page?.raw) {
-            fullParts.push(`## ${r.frontmatter.title}\n\n${page.raw.trim()}\n`);
-          }
-        } catch {}
+        if (r.page.markdown) {
+          fullParts.push(`## ${r.frontmatter.title}\n\n${r.page.markdown.trim()}\n`);
+        }
       }
 
       this.emitFile({
@@ -990,27 +1003,15 @@ export default { ${exportNames.join(", ")} };
         }
       }
 
-      for (const route of routes) {
-        if (route.frontmatter.hidden || route.frontmatter.draft) continue;
+      for (const route of visibleRoutes) {
         if (route.filePath === "__api-reference__") continue;
         // Skip root index — Vite already generates it
         if (route.urlPath === "/" || route.urlPath === "") continue;
 
-        const title = route.frontmatter.title || "Untitled";
-        const description = route.frontmatter.description || "";
+        const title = escapeHtml(route.frontmatter.title || "Untitled");
+        const description = escapeHtml(route.frontmatter.description || "");
         const canonical = siteUrl + route.urlPath;
-
-        // Get page text content for Pagefind indexing
-        let textContent = "";
-        if (!route.isMdx) {
-          try {
-            const page = await getPage(route.id);
-            if (page?.raw) {
-              // Use raw markdown (strip frontmatter) — plain text for search
-              textContent = page.raw.trim();
-            }
-          } catch {}
-        }
+        const textContent = escapeHtml(route.page.text);
 
         // Build the HTML shell
         const htmlParts = [
@@ -1019,8 +1020,8 @@ export default { ${exportNames.join(", ")} };
           `<head>`,
           `<meta charset="utf-8">`,
           `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
-          `<title>${title} | ${config.name}</title>`,
-          description ? `<meta name="description" content="${description.replace(/"/g, "&quot;")}">` : "",
+          `<title>${title} | ${escapeHtml(config.name)}</title>`,
+          description ? `<meta name="description" content="${description}">` : "",
           `<link rel="canonical" href="${canonical}">`,
           entryCss ? `<link rel="stylesheet" href="${bp}/${entryCss}">` : "",
           entryJs ? `<script type="module" src="${bp}/${entryJs}"></script>` : "",
@@ -1206,33 +1207,15 @@ export default { ${exportNames.join(", ")} };
         site: config.name,
         totalPages: visibleRoutes.length,
         searchEndpoint,
-        pages: await Promise.all(
-          visibleRoutes.map(async (r) => {
-            const url = siteUrl + r.urlPath;
-            let headings: string[] = [];
-            let wordCount = 0;
-
-            if (!r.isMdx && r.filePath !== "__api-reference__") {
-              try {
-                const page = await getPage(r.id);
-                if (page) {
-                  headings = page.headings.map((h) => h.text);
-                  wordCount = (page.raw || "").split(/\s+/).filter(Boolean).length;
-                }
-              } catch {}
-            }
-
-            return {
-              id: r.id,
-              url,
-              title: r.frontmatter.title,
-              description: r.frontmatter.description || "",
-              headings,
-              tags: r.frontmatter.tags || [],
-              wordCount,
-            };
-          })
-        ),
+        pages: visibleRoutes.map((r) => ({
+          id: r.id,
+          url: siteUrl + r.urlPath,
+          title: r.frontmatter.title,
+          description: r.frontmatter.description || "",
+          headings: r.page.headings,
+          tags: r.frontmatter.tags || [],
+          wordCount: r.page.text.split(/\s+/).filter(Boolean).length,
+        })),
       };
 
       this.emitFile({
