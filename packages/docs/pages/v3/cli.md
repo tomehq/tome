@@ -74,9 +74,12 @@ Produces a static site and runs Pagefind to build the search index.
 
 ### `tome deploy`
 
-Deploy the site to Tome Cloud. Requires `tome login` first.
+Upload the last build to Tome Cloud. Sign in with `tome login` first. After each change, run `tome build` before you deploy.
+
+Tome Cloud serves docs from the root of their address. For production and previews, omit `basePath` or set it to `"/"` before building.
 
 ```bash
+tome build
 tome deploy
 ```
 

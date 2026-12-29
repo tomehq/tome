@@ -6,6 +6,7 @@ import { chatStyles } from "./chat-styles.js";
 export interface AiChatProps extends ChatScope {
   request: { question?: string } | null;
   missingKey?: string;
+  saved?: boolean;
   mobile: boolean;
   onNavigate: (href: string) => void;
   onSearch: (question: string) => void;
@@ -204,7 +205,7 @@ export function AiChat(props: AiChatProps) {
       {count >= 1800 && <div id="chat-limit" role="status">
         {count > limit && "Question too long. "}{count.toLocaleString()} / 2,000
       </div>}
-      <small>AI answers can be wrong. Check the sources.</small>
+      <small>AI answers can be wrong. Check the sources.{props.saved && " Questions are saved for the site owner."}</small>
     </footer>}
   </dialog>;
 }

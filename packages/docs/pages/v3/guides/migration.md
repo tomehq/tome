@@ -121,6 +121,7 @@ Once everything looks good, deploy to Tome Cloud:
 
 ```bash
 npx @tomehq/cli login
+npx @tomehq/cli build
 npx @tomehq/cli deploy
 ```
 

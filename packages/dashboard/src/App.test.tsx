@@ -265,6 +265,14 @@ describe("Project Detail", () => {
     window.history.replaceState(null, "", "/dashboard/project/my-docs");
   });
 
+  it("opens AI chat from the project header", async () => {
+    vi.stubGlobal("fetch", mockFetch());
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "AI chat" }));
+    expect(window.location.pathname).toBe("/dashboard/project/my-docs/chat");
+    expect(screen.getByRole("heading", { name: "AI chat" })).toHaveFocus();
+  });
+
   it("replaces a legacy SAML configuration through the OIDC endpoint", async () => {
     const fallback = mockFetch();
     const requests: unknown[] = [];
@@ -471,12 +479,24 @@ describe("Billing", () => {
     }));
   });
 
+  it("lists unlimited custom domains for Team", async () => {
+    vi.stubGlobal("fetch", mockFetch({ user: { ...mockUser, plan: "team" } }));
+    render(<App />);
+    expect(await screen.findByText("Unlimited custom domains")).toBeInTheDocument();
+  });
+
   it("shows billing page heading", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
     await waitFor(() => {
       expect(screen.getByText("Billing & Subscription")).toBeInTheDocument();
     });
+  });
+
+  it.each([["cloud", "500"], ["team", "2,000"]])("shows the %s chat allowance", async (plan, answers) => {
+    vi.stubGlobal("fetch", mockFetch({ user: { ...mockUser, plan } }));
+    render(<App />);
+    expect(await screen.findByText(`AI chat (${answers} answers/month)`)).toBeVisible();
   });
 
   it("shows included features with check icons", async () => {

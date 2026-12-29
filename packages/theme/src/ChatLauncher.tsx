@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { AiChatProps } from "./AiChat.js";
 
 const Chat = lazy(() => import("./AiChat.js"));
-type Availability = { available: boolean; missingKey?: string };
+type Availability = { available: boolean; saved?: boolean; missingKey?: string };
 const ttl = 3 * 60_000;
 const cache = new Map<string, Availability & { expires: number }>();
 
@@ -24,7 +24,7 @@ async function check(endpoint: string): Promise<Availability | null> {
   if (import.meta.env.DEV && !data.available && typeof data.missingKey === "string" && data.missingKey) {
     return { available: true, missingKey: data.missingKey };
   }
-  return { available: data.available };
+  return { available: data.available, saved: data.available && data.saved === true };
 }
 
 /** Checks again on each new page, at most once per cache period. */
@@ -57,7 +57,7 @@ export function useChat(enabled: boolean, basePath: string, pageId: string) {
 
   return {
     // Keep an open conversation visible until the reader closes it.
-    endpoint, available: enabled && (status.available || !!request), missingKey: status.missingKey, request,
+    endpoint, available: enabled && (status.available || !!request), saved: status.saved, missingKey: status.missingKey, request,
     unavailable: () => {
       // A failed question takes precedence over a check already in flight.
       pending.current = null;
@@ -88,7 +88,7 @@ export function ChatLauncher({ chat, ...props }: LauncherProps) {
       Ask AI
     </button>
     {chat.request !== undefined && <Suspense fallback={null}>
-      <Chat {...props} onUnavailable={chat.unavailable} endpoint={chat.endpoint} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
+      <Chat {...props} onUnavailable={chat.unavailable} endpoint={chat.endpoint} saved={chat.saved} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
     </Suspense>}
   </>;
 }

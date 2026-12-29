@@ -68,8 +68,8 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 tome init [name]              Scaffold a new docs project (includes CI/CD workflow)
 tome dev                      Start the dev server
 tome build                    Build static site for production
-tome deploy                   Deploy to Tome Cloud
-tome deploy --preview         Deploy a branch preview
+tome deploy                   Upload the last build to Tome Cloud
+tome deploy --preview         Upload the last build as a branch preview
 tome migrate gitbook <dir>    Migrate from GitBook
 tome migrate mintlify <dir>   Migrate from Mintlify
 tome lint                     Lint content for common issues

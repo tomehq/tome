@@ -139,6 +139,6 @@ This outputs a static site to `out/` with a pre-built search index. The output i
 
 ## Next steps
 
-- **[Deploy to Tome Cloud](./tutorials/deploy-to-cloud)** to publish with a single command
+- **[Deploy to Tome Cloud](./tutorials/deploy-to-cloud)** to publish your build
 - **[Configuration guide](./guides/configuration)** for all available options
 - **[Components reference](./reference/components)** for the full list of MDX components

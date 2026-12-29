@@ -42,6 +42,7 @@ export const PLANS: Record<string, Plan> = {
       "Custom domain",
       "Algolia search",
       "Analytics",
+      "AI chat (500 answers/month)",
       "Priority support",
     ],
     limits: {
@@ -60,7 +61,7 @@ export const PLANS: Record<string, Plan> = {
       "Everything in Cloud",
       "Unlimited custom domains",
       "Team collaboration",
-      "AI chat",
+      "AI chat (2,000 answers/month)",
       "SSO",
     ],
     limits: {

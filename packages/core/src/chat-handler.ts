@@ -2,12 +2,24 @@ import { chatSectionSize, defaultChatBudget, searchChatIndex, type ChatIndex, ty
 import { defaultChatModel, ProviderBusy, streamAnswer } from "./chat-provider.js";
 import { readBytes } from "./chat-stream.js";
 
+export interface ChatResult {
+  question: string;
+  page?: string;
+  outcome: "answered" | "no_answer" | "stopped" | "failed";
+  providerRequested: boolean;
+  textSent: boolean;
+}
+
 export interface ChatHandlerOptions {
   loadIndex: (signal: AbortSignal) => ChatIndex | Promise<ChatIndex>;
   provider: "anthropic" | "openai";
   apiKey: string;
   model?: string;
   siteName: string;
+  /** Called only after finding matching sections. Return false to decline the request. */
+  beforeProvider?: () => boolean | Promise<boolean>;
+  /** Called once per valid question, including timeouts and cancellations. Never awaited. */
+  onOutcome?: (result: ChatResult) => void | Promise<void>;
 }
 
 export type ChatEvent =
@@ -112,6 +124,7 @@ function searchConversation(index: ChatIndex, { messages, page, version, locale 
 
 async function answer(
   options: Required<ChatHandlerOptions>, input: ChatInput, signal: AbortSignal, send: Send,
+  result: ChatResult,
 ) {
   let index: ChatIndex;
   try {
@@ -124,6 +137,7 @@ async function answer(
   signal.throwIfAborted();
   const { matches, question, previousQuestion, previousAnswer } = searchConversation(index, input);
   if (!matches.length) {
+    result.outcome = "no_answer";
     send({ type: "no_answer" });
     return;
   }
@@ -133,10 +147,16 @@ async function answer(
   const content = JSON.stringify({ site: options.siteName, sections, previousQuestion, previousAnswer, question });
 
   let prefix = "";
-  let started = false;
+  const allowed = await options.beforeProvider();
+  signal.throwIfAborted();
+  if (!allowed) {
+    send({ type: "error", available: false, message: "Chat isn't available right now. Try searching the docs." });
+    return;
+  }
+  result.providerRequested = true;
   for await (const text of streamAnswer(options, system, content, signal)) {
     if (typeof text !== "string") throw new Error("Invalid provider text");
-    if (started) {
+    if (result.textSent) {
       send({ type: "text", text });
       continue;
     }
@@ -145,18 +165,23 @@ async function answer(
     if (marker.startsWith(prefix) || prefix.startsWith(marker)) continue;
     send({ type: "sources", sources });
     send({ type: "text", text: prefix });
-    started = true;
+    result.textSent = true;
   }
-  if (started) send({ type: "done" });
-  else if (prefix.trim() === marker) send({ type: "no_answer" });
-  else throw new Error("Empty or incomplete reply");
+  if (!result.textSent && prefix.trim() !== marker) throw new Error("Empty or incomplete reply");
+  result.outcome = result.textSent ? "answered" : "no_answer";
+  send({ type: result.textSent ? "done" : "no_answer" });
 }
 
 const headers = { "Cache-Control": "no-store" };
 
 /** Create a server-only handler. Each NDJSON stream ends with done, no_answer or error. */
 export function createChatHandler(settings: ChatHandlerOptions) {
-  const options = { ...settings, model: settings.model ?? defaultChatModel[settings.provider] };
+  const options = {
+    ...settings,
+    model: settings.model ?? defaultChatModel[settings.provider],
+    beforeProvider: settings.beforeProvider ?? (() => true),
+    onOutcome: settings.onOutcome ?? (() => {}),
+  };
   if (!options.model?.trim() || !options.apiKey?.trim() || !options.siteName?.trim()
     || !["anthropic", "openai"].includes(options.provider) || typeof options.loadIndex !== "function") {
     throw new Error("Invalid chat handler options");
@@ -184,27 +209,44 @@ export function createChatHandler(settings: ChatHandlerOptions) {
       return new Response(null, { status: input, headers });
     }
 
+    const result: ChatResult = {
+      question: input.messages[input.messages.length - 1].content,
+      page: input.page, outcome: "failed", providerRequested: false, textSent: false,
+    };
+    let reported = false;
+    function report() {
+      if (reported) return;
+      reported = true;
+      void Promise.resolve().then(() => options.onOutcome(result)).catch(() => {
+        console.error("Chat outcome hook failed");
+      });
+    }
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(output) {
         const send: Send = event => output.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         signal.onabort = () => {
           cleanup();
-          if (!request.signal.aborted) send({ type: "error", message: unavailable });
+          if (request.signal.aborted) result.outcome = "stopped";
+          else send({ type: "error", message: unavailable });
           output.close();
+          report();
         };
-        void answer(options, input, signal, send).catch(error => {
+        void answer(options, input, signal, send, result).catch(error => {
           if (!signal.aborted) send({ type: "error", message: error instanceof ProviderBusy ? busy : unavailable });
         }).finally(() => {
           cleanup();
           signal.onabort = null;
           if (!signal.aborted) output.close();
+          report();
         });
       },
       cancel() {
         signal.onabort = null;
         cleanup();
+        result.outcome = "stopped";
         abort();
+        report();
       },
     });
     return new Response(stream, { headers: { ...headers, "Content-Type": "application/x-ndjson; charset=utf-8" } });

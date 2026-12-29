@@ -254,6 +254,9 @@ describe("CLI init command", () => {
     expect(manager).toBe("npm");
     expect(read("pages/tutorials/getting-started.md")).toContain(`\n${manager} install\n`);
 
+    expect(read("pages/tutorials/deploy.md")).toContain("npm run build\nnpm run deploy");
+    expect(read("pages/reference/cli.md")).toContain("tome build\ntome deploy");
+
     // Use the YAML parser already installed for @tomehq/core.
     const { parse } = createRequire(join(ROOT, "packages/core/package.json"))("yaml");
     const workflow = parse(read(".github/workflows/deploy.yml"));
@@ -454,6 +457,29 @@ describe("CLI deploy command", () => {
 
   afterEach(() => {
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const deploy = (args: string[]) => spawnSync(TSX, [CLI_PATH, "deploy", ...args], {
+    cwd: tmpDir, encoding: "utf-8", env: { ...process.env, TOME_TOKEN: "local-test" },
+  });
+
+  describe.each([{ args: [] }, { args: ["--preview", "--branch", "test"] }])("deploy $args", ({ args }) => {
+    it("rejects a subpath before collecting files", () => {
+      writeFileSync(join(tmpDir, "tome.config.mjs"), 'export default { basePath: "/docs/" }');
+      const result = deploy(args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Tome Cloud serves docs from the root");
+      expect(result.stderr).toContain("basePath");
+      expect(result.stderr).toContain("tome build");
+    });
+
+    it("explains missing builds at the root", () => {
+      writeFileSync(join(tmpDir, "tome.config.js"), 'export default { basePath: "/" }');
+      const result = deploy(args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("tome build");
+      expect(result.stderr).not.toContain("basePath");
+    });
   });
 
   it("fails when not logged in (no auth token)", () => {

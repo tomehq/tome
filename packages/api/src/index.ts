@@ -9,6 +9,8 @@ import { domains } from "./routes/domains.js";
 import { billing } from "./routes/billing.js";
 import { webhooks } from "./routes/webhooks.js";
 import { analytics } from "./routes/analytics.js";
+import { chat } from "./routes/chat.js";
+import { cleanUpChat, hostedChat } from "./chat.js";
 import { authRoutes } from "./routes/auth.js";
 import { parseSiteLabel, sitePrefix } from "./site-address.js";
 import { isApiHost, PRIVATE_CACHE_CONTROL, resolveHostname, serveFromR2 } from "./serve.js";
@@ -41,6 +43,10 @@ app.use("*", async (c, next) => {
   const site = label && parseSiteLabel(label);
   if (!site) return c.text("Site not found", 404);
   const { slug, branchSlug } = site;
+
+  if (c.req.path === "/_tome/chat" && (c.req.method === "GET" || c.req.method === "POST")) {
+    return hostedChat(c.req.raw, c.env, slug, !!branchSlug, work => c.executionCtx.waitUntil(work));
+  }
 
   // Single query for all access control fields (SSO, password, project ID)
   const row = await c.env.TOME_DB.prepare(
@@ -193,6 +199,11 @@ app.post("/api/sso/config", requirePlan("team"));
 app.use("/api/roles", auth);
 app.use("/api/roles/*", auth);
 app.use("/api/editor/*", auth);
+app.use("/api/chat/*", auth);
+app.use("/api/chat/*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  await next();
+});
 
 app.route("/api/deploy", deploy);
 app.route("/api/domains", domains);
@@ -203,6 +214,7 @@ app.route("/api/github", github);
 app.route("/api/sso", sso);
 app.route("/api/roles", roles);
 app.route("/api/editor", editor);
+app.route("/api/chat", chat);
 
 // ── Global error handler ─────────────────────────────────
 app.onError((err, c) => {
@@ -218,4 +230,10 @@ app.notFound((c) =>
   c.json({ error: "Not found" }, 404)
 );
 
-export default app;
+export default Object.assign(app, {
+  async scheduled(_event: ScheduledController, env: Env, _ctx: ExecutionContext) {
+    await Promise.all([
+      cleanUpChat(env.TOME_DB),
+    ]);
+  },
+});

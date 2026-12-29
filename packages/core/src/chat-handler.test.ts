@@ -412,3 +412,61 @@ it("includes a stalled index load in the deadline", async () => {
   expect(await read(response)).toEqual([unavailable]);
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("runs the provider gate only for matches and reports declines without sending sources", async () => {
+  const beforeProvider = vi.fn(async () => false);
+  const onOutcome = vi.fn();
+  const options = { ...settings, beforeProvider, onOutcome };
+  expect(await ask(options, { messages: [{ ...user, content: "quux" }] })).toEqual([{ type: "no_answer" }]);
+  expect(beforeProvider).not.toHaveBeenCalled();
+  expect(onOutcome).toHaveBeenCalledWith(expect.objectContaining({ outcome: "no_answer", providerRequested: false }));
+  expect(await ask(options)).toEqual([
+    { type: "error", available: false, message: "Chat isn't available right now. Try searching the docs." },
+  ]);
+  expect(beforeProvider).toHaveBeenCalledOnce();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(onOutcome).toHaveBeenCalledTimes(2);
+  expect(onOutcome).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "failed", providerRequested: false }));
+});
+
+it("delivers answers even if the outcome hook throws, rejects or never resolves", async () => {
+  const failure = new Error(apiKey + question);
+  const onOutcome = vi.fn()
+    .mockImplementationOnce(() => { throw failure; })
+    .mockRejectedValueOnce(failure)
+    .mockImplementationOnce(() => new Promise(() => {}));
+  for (let i = 0; i < 3; i++) {
+    stream(anthropicText("Run setup.") + anthropicStop());
+    const events = await ask({ ...settings, onOutcome }, { ...input, page: "/guide" });
+    expect(events.at(-1)).toEqual({ type: "done" });
+    expect(onOutcome).toHaveBeenCalledTimes(i + 1);
+    expect(onOutcome).toHaveBeenLastCalledWith({ question, page: "/guide", outcome: "answered", providerRequested: true, textSent: true });
+  }
+});
+
+it("reports a disconnect during reservation once and never starts the provider", async () => {
+  const visitor = new AbortController();
+  const onOutcome = vi.fn();
+  const beforeProvider = async () => {
+    visitor.abort();
+    return true;
+  };
+  const response = await createChatHandler({ ...settings, beforeProvider, onOutcome })(
+    request(input, { signal: visitor.signal }),
+  );
+  expect(await response.text()).toBe("");
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(onOutcome).toHaveBeenCalledOnce();
+  expect(onOutcome).toHaveBeenCalledWith(expect.objectContaining({ outcome: "stopped", providerRequested: false }));
+});
+
+it("reports a provider timeout as one failure even if the provider never settles", async () => {
+  vi.useFakeTimers();
+  const onOutcome = vi.fn();
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  const response = await createChatHandler({ ...settings, onOutcome })(request());
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await read(response)).toEqual([unavailable]);
+  expect(onOutcome).toHaveBeenCalledOnce();
+  expect(onOutcome).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed", providerRequested: true }));
+});

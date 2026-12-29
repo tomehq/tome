@@ -80,6 +80,7 @@ it("checks only enabled sites and caches across mounts even when storage is bloc
   await open();
   expect(fetchChat).toHaveBeenCalledTimes(1);
   expect(fetchChat.mock.calls[0][0]).toBe(basePath + "_tome/chat");
+  expect(screen.getByText("AI answers can be wrong. Check the sources.")).toBeVisible();
 });
 
 it("checks again on a new page only after the cached answer expires", async () => {
@@ -192,6 +193,31 @@ it("omits invalid history from a follow-up", async () => {
   }, new AbortController().signal, vi.fn());
   expect(JSON.parse(String(fetchChat.mock.calls[0][1]?.body)).messages)
     .toEqual([{ role: "user", content: "Next?" }]);
+});
+
+it("shows the saving notice on Cloud and keeps it when reopening from the cache", async () => {
+  vi.stubEnv("DEV", false);
+  fetchChat.mockResolvedValueOnce(Response.json({ available: true, saved: true }));
+  const view = await open();
+  expect(screen.getByText(/Questions are saved for the site owner/)).toBeVisible();
+  view.unmount();
+  await open();
+  expect(screen.getByText(/Questions are saved for the site owner/)).toBeVisible();
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+});
+
+it("lets readers retry the same question after a rate limit", async () => {
+  await open();
+  fetchChat.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "60" } }));
+  ask("How do I deploy?");
+  const turn = within(await screen.findByRole("article"));
+  expect(await turn.findByText("Too many questions. Please try again later.")).toBeVisible();
+  expect(turn.getByText("How do I deploy?")).toBeVisible();
+  fireEvent.click(button("Try again"));
+  expect(fetchChat.mock.calls[2][1]?.body).toEqual(fetchChat.mock.calls[1][1]?.body);
+  await events(text("Run tome deploy."), done);
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(turn.getByText("Run tome deploy.", { selector: "p" })).toBeVisible();
 });
 
 it("rechecks the development server after a key is removed, even with a cached yes", async () => {

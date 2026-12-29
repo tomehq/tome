@@ -313,10 +313,11 @@ npx wrangler pages deploy ./out
 ### Tome Cloud
 
 \`\`\`bash
+npm run build
 npm run deploy
 \`\`\`
 
-This uses \`tome deploy\` which uploads your site to Tome Cloud with hash-based deduplication.
+\`tome deploy\` uploads the last build from \`out/\`. Tome Cloud serves docs from the root of their address. Omit \`basePath\` or set it to \`"/"\` before building.
 
 ## CI/CD
 
@@ -710,9 +711,10 @@ Outputs static files to the \`out/\` directory.
 
 ## tome deploy
 
-Deploy to Tome Cloud.
+Upload the last build to Tome Cloud. After each change, build again before you deploy.
 
 \`\`\`bash
+tome build
 tome deploy
 \`\`\`
 
@@ -1174,28 +1176,17 @@ program
       process.exit(1);
     }
 
-    // Load config for project slug
     const root = process.cwd();
-    let slug = "my-docs";
-
-    for (const configFile of ["tome.config.js", "tome.config.mjs", "tome.config.ts"]) {
-      const configPath = join(root, configFile);
-      if (existsSync(configPath)) {
-        try {
-          const { pathToFileURL } = await import("url");
-          const configUrl = pathToFileURL(configPath).href;
-          const mod = await import(configUrl);
-          const config = mod.default || mod;
-          if (config.name) {
-            slug = config.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-          }
-        } catch {
-          // Use default slug
-        }
-        break;
-      }
+    const { loadConfig } = await import("@tomehq/core/config");
+    const config = await loadConfig(root).catch(error => {
+      console.error(pc.red(error.message));
+      process.exit(1);
+    });
+    if (config.basePath && config.basePath !== "/") {
+      console.error(pc.red('Tome Cloud serves docs from the root of their address. Remove basePath or set it to "/", then run tome build and tome deploy again.'));
+      process.exit(1);
     }
-
+    const slug = config.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const outDir = resolve(root, opts.outDir);
 
     // Preview deployment

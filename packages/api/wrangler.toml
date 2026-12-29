@@ -1,12 +1,16 @@
 name = "tome-api"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
+compatibility_flags = ["enable_request_signal", "fetch_redirect_error"]
 workers_dev = true
 
 routes = [
   { pattern = "*.tome.center/*", zone_name = "tome.center" },
   { pattern = "api.tome.center/*", zone_name = "tome.center" },
 ]
+
+[triggers]
+crons = ["0 0 * * *"]
 
 [observability]
 enabled = true
@@ -20,5 +24,12 @@ binding = "TOME_DB"
 database_name = "tome-db"
 database_id = "7da6a731-e26b-4f08-8563-9107269966a1"
 
+[[ratelimits]]
+name = "CHAT_RATE_LIMIT"
+namespace_id = "1210"
+simple = { limit = 10, period = 60 }
+
 [vars]
+CHAT_PROVIDER = "openai"
+CHAT_MODEL = "gpt-6-luna"
 ENVIRONMENT = "production"
