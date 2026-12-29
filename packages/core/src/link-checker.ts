@@ -143,7 +143,7 @@ function decode(value: string): string {
 // Like the theme, resolve links from the site root and prefer IDs over URL paths.
 function resolveLink(href: string, basePath = "") {
   const url = new URL(href, "https://tome.invalid/");
-  const base = basePath.replace(/\/+$/, "");
+  const base = basePath.replace(/\/$/, "");
   const path = url.pathname === base || url.pathname.startsWith(base + "/")
     ? url.pathname.slice(base.length)
     : url.pathname;
@@ -170,7 +170,7 @@ export function checkLinks(
   const broken: BrokenLink[] = [];
   let totalLinks = 0;
   const byId = new Map(routes.map(route => [route.id, route]));
-  const byPath = new Map(routes.map(route => [route.urlPath.replace(/\/+$/, ""), route]));
+  const byPath = new Map(routes.map(route => [route.urlPath.replace(/\/$/, ""), route]));
   const pages = new Map<string, PageLinks>();
   for (const route of routes) {
     if (route.filePath === "__api-reference__") continue;

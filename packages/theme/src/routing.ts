@@ -14,11 +14,11 @@ export interface NavigationOptions {
 }
 
 export function isSiteRoot(pathname: string, basePath: string): boolean {
-  return pathname.replace(/\/+$/, "") === basePath.replace(/\/+$/, "");
+  return pathname.replace(/\/+$/, "") === basePath.replace(/\/$/, "");
 }
 
 export function siteRelativePath(pathname: string, basePath: string): string | null {
-  const base = basePath.replace(/\/+$/, "");
+  const base = basePath.replace(/\/$/, "");
   if (pathname === base || pathname.startsWith(base + "/")) return pathname.slice(base.length);
   return null;
 }

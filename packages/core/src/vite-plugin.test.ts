@@ -365,7 +365,8 @@ describe("vite-plugin generateBundle", () => {
     expect(shell).toContain("First &amp; last");
     expect(shell).toContain("Read this guide.");
     expect(shell).toContain("&lt;script&gt;example()&lt;/script&gt;");
-    expect(shell).not.toMatch(/\*\*|<script>|##|<Callout/);
+    expect(shell).not.toMatch(/\*\*|##|<Callout/);
+    expect(shell).not.toContain("<script>");
     const [page] = JSON.parse(file("mcp.json")).pages;
     expect(page.title).toBe("Using widgets");
     expect(page.headings).toEqual(["Start here"]);

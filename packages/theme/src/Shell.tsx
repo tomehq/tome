@@ -75,7 +75,7 @@ interface PagefindClient {
 }
 
 async function initPagefind(basePath: string): Promise<PagefindClient | null> {
-  const baseUrl = basePath.replace(/\/+$/, "") + "/";
+  const baseUrl = basePath.replace(/\/$/, "") + "/";
   const path = baseUrl + "_pagefind/pagefind.js";
   try {
     const pagefind = await import(/* @vite-ignore */ path);
@@ -812,7 +812,7 @@ export function Shell({
     // Banner and top nav config also accept legacy #page-id links.
     let url = href;
     if (href.startsWith("#")) {
-      url = basePath.replace(/\/+$/, "") + "/" + href.slice(1);
+      url = basePath.replace(/\/$/, "") + "/" + href.slice(1);
     } else {
       const { id } = parseInternalHref(href, basePath);
       if (matchRoute(id, routes ?? []) === null) return external;
