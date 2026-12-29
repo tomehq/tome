@@ -32,6 +32,7 @@ function renderLinks(basePath = "/docs/", search = {}, navHref = href) {
       { id: "setup", urlPath: "/setup" },
       { id: "intro", urlPath: "/intro" },
       { id: "api-reference", urlPath: "/events-api" },
+      { id: "release", urlPath: "/release.v2" },
     ]}
     navigation={[{ section: "Guide", pages: [
       { id: "setup", title: "Setup", urlPath: href },
@@ -73,6 +74,39 @@ describe.each(["Banner", "Top nav"])("%s links", (label) => {
     if (label === "Top nav") expect.soft(anchor.querySelector("svg")).not.toBeNull();
     expect.soft(fireEvent.click(anchor)).toBe(true);
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("links in page content", () => {
+  it.each(["/docs/manual.pdf?download=1#page=2", "/docs/assets/file%2Ezip"])(
+    "lets the browser open %s", link => {
+      const onNavigate = renderLinks();
+      const anchor = screen.getByText("Markdown");
+      anchor.setAttribute("href", link);
+      // Observe cancellation before stopping jsdom from trying to navigate.
+      let intercepted = false;
+      document.addEventListener("click", event => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      }, { once: true });
+      fireEvent.click(anchor);
+      expect(intercepted).toBe(false);
+      expect(onNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["/docs/release.v2", "release"],
+    ["/docs/v1.2/missing", "v1.2/missing"],
+    ["/docs/missing.md", "missing"],
+    ["/docs/missing.mdx", "missing"],
+    ["/docs/missing.html", "missing"],
+  ])("keeps %s in the app", (link, id) => {
+    const onNavigate = renderLinks();
+    const anchor = screen.getByText("Markdown");
+    anchor.setAttribute("href", link);
+    expect(fireEvent.click(anchor)).toBe(false);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(id);
   });
 });
 

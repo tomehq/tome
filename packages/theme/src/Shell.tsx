@@ -294,6 +294,17 @@ function ChangelogView({ entries }: { entries: ChangelogViewEntry[] }) {
   );
 }
 
+function isFileLink(href: string): boolean {
+  let path = href.split(/[?#]/, 1)[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Match the routing fallback for malformed escapes.
+  }
+  const extension = /\.([^./]+)$/.exec(path)?.[1];
+  return !!extension && !/^(mdx?|html)$/i.test(extension);
+}
+
 function isExternalHref(href: string): boolean {
   return /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href);
 }
@@ -553,12 +564,13 @@ export function Shell({
       const anchor = (e.target as HTMLElement).closest(".tome-content a");
       const href = anchor?.getAttribute("href");
       if (!href || href.startsWith("#") || isExternalHref(href)) return;
+      if (isFileLink(href) && !matchRoute(parseInternalHref(href, basePath).id, routes ?? [])) return;
       e.preventDefault();
       navigateToHref(href);
     };
     el.addEventListener("click", handler);
     return () => el.removeEventListener("click", handler);
-  }, [navigateToHref]);
+  }, [basePath, navigateToHref, routes]);
 
   // ── Image zoom: Escape to dismiss ──
   useEffect(() => {
