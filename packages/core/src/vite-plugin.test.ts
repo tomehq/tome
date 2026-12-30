@@ -718,6 +718,42 @@ describe("vite-plugin generateBundle", () => {
     expect(apiRefPage).toBeUndefined();
   });
 
+  it("keeps custom home metadata and fills in missing tags from the site and page", async () => {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": 'export default { name: "A & B", baseUrl: "https://example.org" }',
+      "pages/index.md": "---\ntitle: Welcome\n---\n# Start",
+      "pages/guide.md": '---\ntitle: Guide\ndescription: "A & B guide"\n---\n# Guide',
+      "index.html": `<html><head>
+        <!-- <meta property="og:description" content="Old draft"> before </HEAD> -->
+        <meta content="Custom introduction for Node > 20 with name=search" name="description">
+        <meta content="Custom title" property='og:title'>
+        <meta name="twitter:card" content="summary_large_image">
+        <link href="https://example.org/custom" rel="canonical">
+        </HEAD><body><script type="module" src="/entry.js"></script></body></html>`,
+      "entry.js": 'import "virtual:tome/routes";',
+    });
+    await build({ root, configFile: false, plugins: tomePlugin({ root }), build: { outDir: "out" } });
+    const home = readFileSync(resolve(root, "out/index.html"), "utf8");
+    for (const key of ['name="description"', "og:title", "twitter:card", "canonical"]) {
+      expect(home.split(key)).toHaveLength(2);
+    }
+    for (const value of ["Custom title", "Custom introduction", "summary_large_image", "https://example.org/custom"]) {
+      expect(home).toContain(value);
+    }
+    expect(home).toContain('property="og:site_name" content="A &amp; B"');
+    // A tag inside a comment doesn't count, so the real one is still added.
+    expect(home.split('property="og:description"')).toHaveLength(3);
+    expect(home).toContain('property="og:url" content="https://example.org/"');
+    const guide = readFileSync(resolve(root, "out/guide/index.html"), "utf8");
+    expect(guide).toContain('<html lang="en">');
+    expect(guide).toContain('property="og:title" content="Guide"');
+    expect(guide).toContain('property="og:description" content="A &amp; B guide"');
+    expect(guide).toContain('property="og:type" content="article"');
+    expect(guide).toContain('name="twitter:card" content="summary"');
+    expect(guide).not.toMatch(/og:image|twitter:image/);
+  });
+
   it.each(["", "/docs"])("builds API navigation, HTML and sitemap under %s", async basePath => {
     const root = getTmpRoot();
     const pages = basePath ? ["api-reference", "quickstart"] : ["quickstart"];
@@ -748,6 +784,11 @@ describe("vite-plugin generateBundle", () => {
     expect(output("api/index.html")).toContain('src="' + basePath + '/assets/');
     expect(output("sitemap.xml")).toContain("<loc>https://docs.example.com" + basePath + "/api</loc>");
     expect(output("quickstart/index.html")).toContain("Quick Start");
+    const home = output("index.html");
+    expect(home).toContain('name="description" content="Documentation for Test"');
+    expect(home).toContain('property="og:title" content="Home"');
+    expect(home).toContain('property="og:description" content="Documentation for Test"');
+    expect(home).toContain(`rel="canonical" href="https://docs.example.com${basePath}/"`);
   });
 
   it("publishes only the settings needed to select a chat model", async () => {

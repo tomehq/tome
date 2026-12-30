@@ -17,7 +17,7 @@ import {
   type BundledLanguage, type Highlighter, type SpecialLanguage,
 } from "shiki";
 import { z } from "zod";
-import DOMPurify from "isomorphic-dompurify";
+import DOMPurify, { type UponSanitizeAttributeHook } from "isomorphic-dompurify";
 
 // ── HTML SANITIZATION ────────────────────────────────────
 // Whitelist safe tags/attrs while blocking script injection, event handlers, etc.
@@ -61,8 +61,21 @@ const SANITIZE_CONFIG = {
   ADD_URI_SAFE_ATTR: ["style"],
 };
 
+// DOMPurify drops ids that match a document or form property, such as "title" or
+// "name". A heading can't shadow those, and links to it need the id.
+const keepHeadingId: UponSanitizeAttributeHook = (node, attribute) => {
+  const { nodeName } = node as typeof node & { nodeName: string };
+  if (attribute.attrName === "id" && /^H[1-6]$/.test(nodeName)) attribute.forceKeepAttr = true;
+};
+
 export function sanitizeHtml(html: string): string {
-  return DOMPurify.sanitize(html, SANITIZE_CONFIG) as string;
+  // Plugins can share this DOMPurify instance, so leave it as it was.
+  DOMPurify.addHook("uponSanitizeAttribute", keepHeadingId);
+  try {
+    return DOMPurify.sanitize(html, SANITIZE_CONFIG) as string;
+  } finally {
+    DOMPurify.removeHook("uponSanitizeAttribute", keepHeadingId);
+  }
 }
 
 // ── FRONTMATTER SCHEMA (TOM-10) ───────────────────────────

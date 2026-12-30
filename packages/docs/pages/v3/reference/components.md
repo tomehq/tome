@@ -20,7 +20,7 @@ Draw attention to important information.
 
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
-| `type` | `"info" \| "tip" \| "warning" \| "danger"` | `"info"` | Visual style and icon |
+| `type` | `"info" \| "tip" \| "warning" \| "danger"` | `"info"` | Visual style |
 | `title` | `string` | — | Optional heading text |
 
 Types: `info` (blue), `tip` (green), `warning` (amber), `danger` (red).

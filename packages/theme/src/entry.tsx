@@ -350,7 +350,11 @@ if (typeof document !== "undefined") {
     font.media = "all";
   }
   const container = document.getElementById("tome-root");
-  if (container) mount(container).catch(error => console.error("[tome] Page load failed", error));
+  if (container) mount(container).catch(error => {
+    // No copy buttons will come, so give back the room held for them.
+    document.documentElement.classList.add("tome-ready");
+    console.error("[tome] Page load failed", error);
+  });
 }
 
 export default App;

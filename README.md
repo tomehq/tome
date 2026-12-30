@@ -39,7 +39,7 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 - **Syntax highlighting** — Shiki with every language and theme
 - **Built-in search** — Pagefind (local) or Algolia DocSearch
 - **API references** — Auto-generate from OpenAPI specs with interactive playground
-- **Theming** — Full CSS control, dark/light mode, 6 built-in presets
+- **Theming** — Full CSS control, dark/light mode, 10 built-in presets
 - **Content sources** — Pull docs from GitHub repos, Notion databases, or custom APIs
 - **Deploy anywhere** — Static output for Vercel, Netlify, S3, or self-host
 - **AI chat** — Stream answers with citations using your OpenAI or Anthropic key in `tome dev` or on your own server

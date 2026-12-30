@@ -1,5 +1,6 @@
 ---
 title: Search and Feedback Analytics
+sidebarTitle: Search & Feedback
 description: See what readers visit, what they search for and which pages they rate.
 ---
 
