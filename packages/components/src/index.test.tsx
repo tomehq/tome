@@ -165,12 +165,18 @@ describe("component customization", () => {
   });
 });
 
-it("puts the package manager in front of other commands and chains", () => {
-  const { container, rerender } = render(<PackageManager command="add foo" />);
+it.each([
+  ["add foo", "npm add foo", "pnpm add foo"],
+  ["install foo && cd site", "npm install foo && cd site", "pnpm add foo && cd site"],
+  ["install -E react", "npm install -E react", "pnpm add -E react"],
+  ["install --prod", "npm install --prod", "pnpm install --prod"],
+  ["ci --omit=dev", "npm ci --omit=dev", "pnpm ci --omit=dev"],
+  ['run say "two  spaces"', 'npm run say "two  spaces"', 'pnpm say "two  spaces"'],
+])("puts the package manager in front of %s", (command, npm, pnpm) => {
+  const { container } = render(<PackageManager command={command} />);
+  expect(container.querySelector("code")?.textContent).toBe(npm);
   fireEvent.click(screen.getByRole("tab", { name: "pnpm" }));
-  expect(container.querySelector("code")?.textContent).toBe("pnpm add foo");
-  rerender(<PackageManager command="install foo && cd site" />);
-  expect(container.querySelector("code")?.textContent).toBe("pnpm add foo && cd site");
+  expect(container.querySelector("code")?.textContent).toBe(pnpm);
 });
 
 it.each([
@@ -189,6 +195,7 @@ it.each([
   ["npm config list", "npm config list", "npm config list", "npm config list", "npm config list"],
   ["npm install foo && npm run dev", ...Array(4).fill("npm install foo && npm run dev")],
   ["yarn add foo", ...Array(4).fill("yarn add foo")],
+  ["npm install --save-exact foo", ...Array(4).fill("npm install --save-exact foo")],
 ])("shows working commands for %s", (input, ...expected) => {
   for (const command of /^(npm|npx|yarn) /.test(input) ? [input] : [input, "npm " + input]) {
     const { container, unmount } = render(<PackageManager command={command} />);

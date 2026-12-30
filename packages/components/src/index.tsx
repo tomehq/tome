@@ -286,46 +286,46 @@ const managers = ["npm", "yarn", "pnpm", "bun"] as const;
 function translateCommand(command: string, pm: typeof managers[number]): string {
   const input = command.replace(/^npm\s+/, "");
   const complete = input !== command;
-  const [verb, ...args] = input.split(/\s+/);
-  const rest = args.join(" ");
+  const [verb] = input.split(/\s/, 1);
+  const rest = input.slice(verb.length).trim();
+  const [first] = rest.split(/\s/, 1);
   const npm = complete ? command : `npm ${command}`;
+  const untranslated = complete || /^(npx|yarn|pnpm|bun|bunx)$/.test(verb) ? command : `${pm} ${command}`;
   // Only the first part of a chained command would be translated.
   if (complete && /[;&|\n]/.test(input)) return command;
 
   switch (verb) {
     case "i":
     case "install": {
-      if (!rest) return pm === "npm" ? npm : `${pm} install`;
-      // Modern Yarn has no global install command.
-      if (args[0] === "-g" || args[0] === "--global") {
-        if (args.length === 1) return command;
-        return pm === "yarn" || pm === "npm" ? npm : `${pm} add -g ${args.slice(1).join(" ")}`;
+      if (pm === "npm") return npm;
+      if (!rest) return `${pm} install`;
+      const names = rest.slice(first.length).trim();
+      if (names && /^(-g|--global)$/.test(first)) {
+        // Modern Yarn has no global install command.
+        return pm === "yarn" ? npm : `${pm} add -g ${names}`;
       }
-      if (args[0] === "-D" || args[0] === "--save-dev") {
-        if (args.length === 1) return command;
-        return pm === "npm" ? npm : `${pm} add -D ${args.slice(1).join(" ")}`;
-      }
-      if (args[0].startsWith("-")) return command;
-      return pm === "npm" ? npm : `${pm} add ${rest}`;
+      if (names && /^(-D|--save-dev)$/.test(first)) return `${pm} add -D ${names}`;
+      if (complete && first.startsWith("-")) return command;
+      const hasPackage = rest.split(/\s+/).some(part => !part.startsWith("-"));
+      return `${pm} ${hasPackage ? "add" : "install"} ${rest}`;
     }
     case "ci":
-      if (rest) return command;
-      return pm === "npm" ? npm : `${pm} install --frozen-lockfile`;
+      if (rest || pm === "npm") return untranslated;
+      return `${pm} install --frozen-lockfile`;
     case "uninstall":
-      if (!rest) return command;
-      return pm === "npm" ? npm : `${pm} remove ${rest}`;
+      return pm === "npm" || !rest ? untranslated : `${pm} remove ${rest}`;
     case "exec":
     case "npx":
-      if (!rest) return command;
+      if (!rest) return untranslated;
       return `${{ npm: "npx", yarn: "yarn dlx", pnpm: "pnpm dlx", bun: "bunx" }[pm]} ${rest}`;
     case "run":
-      if (!rest) return command;
+      if (!rest) return untranslated;
       return `${{ npm: "npm run", yarn: "yarn", pnpm: "pnpm", bun: "bun run" }[pm]} ${rest}`;
     case "init":
     case "create":
       return `${pm} ${input}`;
     default:
-      return complete || /^(yarn|pnpm|bun|bunx)$/.test(verb) ? command : `${pm} ${command}`;
+      return untranslated;
   }
 }
 
