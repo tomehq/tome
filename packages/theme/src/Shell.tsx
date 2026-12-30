@@ -6,6 +6,8 @@ import { ChatLauncher, useChat } from "./ChatLauncher.js";
 import { pageHref, matchRoute, parseInternalHref, siteRelativePath, switchPageId, type MinimalRoute, type NavigationOptions } from "./routing.js";
 import { PageMenu, pageMenuStyles } from "./PageMenu.js";
 import { Sidebar, mobileMenuStyles } from "./MobileMenu.js";
+import { ErrorBoundary } from "./ErrorBoundary.js";
+import { fitMobileDialog } from "./fitMobileDialog.js";
 import { SidebarIcon } from "./SidebarIcon.js";
 import { readerStyles } from "./reader-styles.js";
 import { MOBILE_BREAKPOINT } from "./breakpoints.js";
@@ -99,7 +101,10 @@ let docSearchLoaded: Promise<any> | null = null;
 function loadDocSearch(): Promise<any> {
   if (docSearchLoaded) return docSearchLoaded;
   docSearchLoaded = Promise.all([import("@docsearch/react"), import("@docsearch/css/dist/style.css")])
-    .then(([mod]) => mod.DocSearchModal).catch(() => null);
+    .then(([mod]) => mod.DocSearchModal).catch(() => {
+      console.warn("Algolia DocSearch is not available. Install @docsearch/react to enable it.");
+      return null;
+    });
   return docSearchLoaded;
 }
 
@@ -143,7 +148,7 @@ function AlgoliaSearchModal({
           width: "100%", maxWidth: 520, boxShadow: "0 24px 80px rgba(0,0,0,0.4)",
           padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14,
         }}>
-          Algolia DocSearch is not available. Install @docsearch/react to enable it.
+          Search is unavailable. Browse the sidebar instead.
         </div>
       </div>
     );
@@ -682,14 +687,21 @@ export function Shell({
     }
   }, []);
 
+  function openSearch() {
+    setMobileOpen(false);
+    setZoomSrc(null);
+    if (chat.request) chat.close();
+    setSearch(true);
+  }
+
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setMobileOpen(false); setSearch(true); }
-      if (e.key === "Escape") closeSearch();
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); openSearch(); }
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) closeSearch();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+  });
 
   // Prev / Next
   const idx = allNavPages.findIndex(p => p.id === currentPageId);
@@ -825,31 +837,6 @@ export function Shell({
         </div>
       )}
 
-      {/* Search Modal (TOM-16: branch on provider) */}
-      {searchOpen && config.search?.provider === "algolia" && config.search.appId && config.search.apiKey && config.search.indexName ? (
-        <AlgoliaSearchModal
-          initialQuery={searchQuery}
-          appId={config.search.appId}
-          apiKey={config.search.apiKey}
-          indexName={config.search.indexName}
-          onSelect={href => selectSearchResult({ href })}
-          onClose={closeSearch}
-        />
-      ) : searchOpen ? (
-        <SearchModal
-          allPages={allPages}
-          basePath={basePath}
-          onSelect={selectSearchResult}
-          onClose={closeSearch}
-          mobile={mobile}
-          initialQuery={searchQuery}
-          onAsk={config.search?.ai && chat.available ? question => {
-            closeSearch();
-            chat.show(question);
-          } : undefined}
-        />
-      ) : null}
-
       <div className="tome-layout" style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, minHeight: 0 }}>
         {/* Sidebar */}
         {overrides?.Sidebar ? (
@@ -878,7 +865,7 @@ export function Shell({
           </a>
 
           <div className="tome-js" style={{ padding: "12px 14px" }}>
-            <button onClick={() => { setSearch(true); if (mobile) setSb(false); }} style={{
+            <button onClick={openSearch} style={{
               display: "flex", alignItems: "center", gap: 8, width: "100%",
               background: "var(--cdBg)", border: "1px solid var(--bd)", borderRadius: 2,
               padding: "8px 12px", cursor: "pointer", color: "var(--txM)", fontSize: 12.5,
@@ -964,7 +951,7 @@ export function Shell({
               currentVersion={currentVersion}
               i18n={i18n}
               currentLocale={currentLocale}
-              onSearchOpen={() => setSearch(true)}
+              onSearchOpen={openSearch}
               basePath={basePath}
             />
           ) : (
@@ -1183,7 +1170,7 @@ export function Shell({
           )}
 
           {/* Content + TOC */}
-          <div className="tome-scroller" ref={contentRef} style={{ flex: 1, overflow: mobileOpen ? "hidden" : "auto", display: "flex" }}>
+          <div className="tome-scroller" ref={contentRef} style={{ flex: 1, overflow: mobileOpen || searchOpen ? "hidden" : "auto", display: "flex" }}>
             <main style={{ flex: 1, maxWidth: mobile ? "100%" : (apiManifest || asyncApiManifest) ? 1100 : 760, padding: mobile ? "24px 16px 60px" : "40px 48px 80px", margin: "0 auto", minWidth: 0 }}>
               {breadcrumbs.length > 0 && (
                 <nav aria-label="Breadcrumbs" data-testid="breadcrumbs" style={{
@@ -1227,35 +1214,36 @@ export function Shell({
                   </div>
                 )}
                 {pageDescription && <p style={{ fontSize: 16, color: "var(--tx2)", lineHeight: 1.6, marginBottom: 32 }}>{pageDescription}</p>}
-                <div style={{ borderTop: "1px solid var(--bd)", paddingTop: 28 }}>
-                  {/* TOM-19 + TOM-66: API Reference page (OpenAPI + AsyncAPI) */}
-                  {(apiManifest || asyncApiManifest) && (ApiReferenceComponent || AsyncApiReferenceComponent) ? (
-                    <>
-                      {apiManifest && ApiReferenceComponent && (
-                        <ApiReferenceComponent manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
-                      )}
-                      {asyncApiManifest && AsyncApiReferenceComponent && (
-                        <>
-                          {apiManifest && <div style={{ borderTop: "1px solid var(--bd)", margin: "40px 0" }} />}
-                          <AsyncApiReferenceComponent manifest={asyncApiManifest} />
-                        </>
-                      )}
-                    </>
-                  ) : /* TOM-49: Changelog page type */
-                  changelogEntries && changelogEntries.length > 0 ? (
-                    <ChangelogTimeline entries={changelogEntries} initialLimit={5} />
-                  ) : PageComponent ? (
-                    <div className="tome-content">
-                      <PageComponent components={content.components} />
-                    </div>
-                  ) : (
-                    <div
-                      key={currentPageId}
-                      className="tome-content"
-                      dangerouslySetInnerHTML={content.html}
-                    />
-                  )}
-                </div>
+                <ErrorBoundary key={currentPageId} fallback={<p role="alert">This page couldn’t be displayed. Try another page.</p>}>
+                  <div style={{ borderTop: "1px solid var(--bd)", paddingTop: 28 }}>
+                    {/* TOM-19 + TOM-66: API Reference page (OpenAPI + AsyncAPI) */}
+                    {(apiManifest || asyncApiManifest) && (ApiReferenceComponent || AsyncApiReferenceComponent) ? (
+                      <>
+                        {apiManifest && ApiReferenceComponent && (
+                          <ApiReferenceComponent manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
+                        )}
+                        {asyncApiManifest && AsyncApiReferenceComponent && (
+                          <>
+                            {apiManifest && <div style={{ borderTop: "1px solid var(--bd)", margin: "40px 0" }} />}
+                            <AsyncApiReferenceComponent manifest={asyncApiManifest} />
+                          </>
+                        )}
+                      </>
+                    ) : /* TOM-49: Changelog page type */
+                    changelogEntries && changelogEntries.length > 0 ? (
+                      <ChangelogTimeline entries={changelogEntries} initialLimit={5} />
+                    ) : PageComponent ? (
+                      <div className="tome-content">
+                        <PageComponent components={content.components} />
+                      </div>
+                    ) : (
+                      <div
+                        className="tome-content"
+                        dangerouslySetInnerHTML={content.html}
+                      />
+                    )}
+                  </div>
+                </ErrorBoundary>
               </div>
               {/* TOM-48: Edit this page link + TOM-54: Last updated + Feedback + Prev/Next */}
               {!pageHtml && !pageComponent && !apiManifest && !asyncApiManifest ? null : overrides?.PageFooter ? (
@@ -1460,6 +1448,31 @@ export function Shell({
         />
       )}
 
+      {/* Search Modal (TOM-16: branch on provider) */}
+      {searchOpen && config.search?.provider === "algolia" && config.search.appId && config.search.apiKey && config.search.indexName ? (
+        <AlgoliaSearchModal
+          initialQuery={searchQuery}
+          appId={config.search.appId}
+          apiKey={config.search.apiKey}
+          indexName={config.search.indexName}
+          onSelect={href => selectSearchResult({ href })}
+          onClose={closeSearch}
+        />
+      ) : searchOpen ? (
+        <SearchModal
+          allPages={allPages}
+          basePath={basePath}
+          onSelect={selectSearchResult}
+          onClose={closeSearch}
+          mobile={mobile}
+          initialQuery={searchQuery}
+          onAsk={config.search?.ai && chat.available ? question => {
+            closeSearch();
+            chat.show(question);
+          } : undefined}
+        />
+      ) : null}
+
       {/* Image zoom overlay */}
       {zoomSrc && (
         <div onClick={() => setZoomSrc(null)} style={{
@@ -1504,9 +1517,26 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
   // Try to initialize Pagefind on mount
   useEffect(() => {
     pagefindReady.current = initPagefind(basePath);
-    const timer = setTimeout(() => inputRef.current?.focus(), 50);
-    return () => clearTimeout(timer);
   }, [basePath]);
+
+  const dialog = useRef<HTMLDialogElement>(null);
+  const listId = React.useId();
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.showModal();
+    inputRef.current?.focus({ preventScroll: true });
+    return () => {
+      panel.close();
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (mobile) return fitMobileDialog(dialog.current!);
+  }, [mobile]);
 
   // Fallback search: filter allPages by title/description
   const fallbackSearch = useCallback((query: string): SearchResult[] => {
@@ -1566,6 +1596,11 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
   const count = results.length + (ask ? 1 : 0);
   // No default selection while pending. An explicit Ask choice survives late results.
   const selected = selection === "ask" ? results.length : selection ?? (current ? 0 : -1);
+  const activeId = selected >= 0 && selected < count ? listId + "-" + selected : undefined;
+  useLayoutEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId, matches]);
+
   // Keyboard navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !count) return;
@@ -1581,19 +1616,34 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
   }, [results, selected, onSelect, count, ask]);
 
   return (
-    <div onClick={onClose} style={{
-      position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.55)",
-      backdropFilter: "blur(6px)", display: "flex",
-      alignItems: mobile ? "stretch" : "flex-start",
-      justifyContent: "center", paddingTop: mobile ? 0 : "12vh",
-    }}>
-      <div onClick={e => e.stopPropagation()} style={{
+    <dialog ref={dialog} aria-label="Search documentation" className="tome-search"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onKeyDown={event => {
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        if (event.target === inputRef.current) dialog.current?.querySelector("button")?.focus();
+        else inputRef.current?.focus();
+      }}
+      style={{
+        position: "fixed", inset: 0, margin: 0, padding: 0, border: 0, boxSizing: "border-box",
+        width: "100%", maxWidth: "none", height: "100dvh", maxHeight: "none", color: "var(--tx)",
+        background: "transparent", display: "flex",
+        alignItems: mobile ? "stretch" : "flex-start",
+        justifyContent: "center", paddingTop: mobile ? 0 : "12vh",
+      }}>
+      <style>{`
+        .tome-search::backdrop { background: rgba(0,0,0,.55); backdrop-filter: blur(6px); }
+        .tome-search kbd { display: none; }
+        @media (hover: hover) and (pointer: fine) { .tome-search kbd { display: inline; } }
+      `}</style>
+      <div style={{
         background: "var(--sf)", border: mobile ? "none" : "1px solid var(--bd)", borderRadius: mobile ? 0 : 2,
         width: "100%", maxWidth: mobile ? "100%" : 520, boxShadow: mobile ? "none" : "0 24px 80px rgba(0,0,0,0.4)",
-        overflow: "hidden", display: "flex", flexDirection: "column" as const,
+        maxHeight: "100%", overflow: "auto", overscrollBehavior: "contain", display: "flex", flexDirection: "column" as const,
         ...(mobile ? { height: "100%" } : {}),
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--bd)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 12px 4px 18px", borderBottom: "1px solid var(--bd)" }}>
           <SearchIcon />
           <input ref={inputRef} value={query.text} onChange={e => {
             const text = e.target.value;
@@ -1601,50 +1651,59 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
             if (!text.trim()) setMatches(null);
             setSelection(null);
           }}
+            role="combobox" aria-label="Search documentation" aria-autocomplete="list"
+            aria-expanded={count > 0} aria-controls={listId} aria-activedescendant={activeId}
             onKeyDown={handleKeyDown}
             placeholder="Search documentation..."
-            style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 16, fontFamily: "var(--font-body)" }}
+            style={{ flex: 1, minWidth: 0, background: "none", border: "none", outline: "none", color: "var(--tx)", fontSize: 16, fontFamily: "var(--font-body)" }}
           />
           <kbd style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)", background: "var(--cdBg)", padding: "2px 6px", borderRadius: 2, border: "1px solid var(--bd)" }}>ESC</kbd>
+          <button type="button" aria-label="Close search" onClick={onClose}
+            style={{ minWidth: 44, minHeight: 44, fontSize: 24, color: "inherit", background: "none", border: 0, cursor: "pointer" }}>×</button>
         </div>
-        {results.length > 0 && <div style={{ padding: 6, maxHeight: mobile ? "none" : 360, overflow: "auto", flex: mobile ? 1 : undefined }}>
-          {results.map((r, i) => (
-            <button key={r.title + i} onClick={() => onSelect(r)} style={{
-              display: "block", width: "100%", textAlign: "left",
-              background: i === selected ? "var(--acD)" : "none",
-              border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
-              fontFamily: "var(--font-body)",
-            }}
-            onMouseEnter={() => setSelection(i)}
-            >
-              <div style={{ fontWeight: 500, fontSize: 14, marginBottom: 2 }}>{r.title}</div>
-              {r.excerpt && <div style={{
-                fontSize: 12, color: "var(--txM)", lineHeight: 1.3,
-              }} dangerouslySetInnerHTML={{ __html: r.excerpt }} />}
+        <div role="status" aria-live="polite" style={current && !results.length
+          ? { padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14 }
+          : { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>
+          {current && (results.length ? `${results.length} result${results.length === 1 ? "" : "s"}` : "No results found")}
+        </div>
+        <div id={listId} role="listbox" aria-label="Search results" hidden={!count}
+          style={{ display: count ? "flex" : "none", flexDirection: "column", minHeight: 0, flex: mobile ? 1 : undefined }}>
+          {results.length > 0 && <div style={{ padding: 6, maxHeight: mobile ? "none" : 360, overflow: "auto", flex: mobile ? 1 : undefined }}>
+            {results.map((r, i) => (
+              <button role="option" tabIndex={-1} id={listId + "-" + i} aria-selected={i === selected}
+                key={r.title + i} onClick={() => onSelect(r)} style={{
+                display: "block", width: "100%", textAlign: "start",
+                background: i === selected ? "var(--acD)" : "none",
+                border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
+                fontFamily: "var(--font-body)",
+              }}
+              onMouseEnter={() => setSelection(i)}
+              >
+                <div style={{ fontWeight: 500, fontSize: 14, marginBottom: 2 }}>{r.title}</div>
+                {r.excerpt && <div style={{
+                  fontSize: 12, color: "var(--txM)", lineHeight: 1.3,
+                }} dangerouslySetInnerHTML={{ __html: r.excerpt }} />}
+              </button>
+            ))}
+          </div>}
+          {matches?.usingFallback && results.length > 0 && (
+            <div role="presentation" style={{ padding: "6px 18px 10px", fontSize: 11, color: "var(--txM)", textAlign: "center" }}>
+              Showing title matches only.
+            </div>
+          )}
+          {ask && (
+            <button role="option" tabIndex={-1} id={listId + "-" + results.length} aria-selected={selected === results.length}
+              onMouseEnter={() => setSelection("ask")} onClick={ask}
+              style={{ textAlign: "start", padding: "12px 18px", flexShrink: 0, minHeight: 44, cursor: "pointer",
+                background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
+                font: "inherit", fontSize: 14, border: "none", borderTop: "1px solid var(--bd)",
+                overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+              <strong>Ask AI:</strong> {question}
             </button>
-          ))}
-        </div>}
-        {current && results.length === 0 && (
-          <div style={{ padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14 }}>
-            No results found
-          </div>
-        )}
-        {matches?.usingFallback && results.length > 0 && (
-          <div style={{ padding: "6px 18px 10px", fontSize: 11, color: "var(--txM)", textAlign: "center" }}>
-            Showing title matches. Build your site for full-text search.
-          </div>
-        )}
-        {ask && (
-          <button onClick={ask}
-            style={{ textAlign: "start", padding: "12px 18px", flexShrink: 0, minHeight: 44, cursor: "pointer",
-              background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
-              font: "inherit", fontSize: 14, border: "none", borderTop: "1px solid var(--bd)",
-              overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
-            <strong>Ask AI:</strong> {question}
-          </button>
-        )}
+          )}
+        </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 

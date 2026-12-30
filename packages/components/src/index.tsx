@@ -40,7 +40,7 @@ export type { ChangelogTimelineProps } from "./Changelog.js";
 
 // ── CALLOUT ──────────────────────────────────────────────
 export interface CalloutProps {
-  type?: "info" | "warning" | "tip" | "danger";
+  type?: "info" | "warning" | "tip" | "danger" | "error";
   title?: string;
   children: React.ReactNode;
 }
@@ -53,7 +53,7 @@ const calloutStyles: Record<string, { color: string; label: string }> = {
 };
 
 export function Callout({ type = "info", title, children }: CalloutProps) {
-  const s = calloutStyles[type] || calloutStyles.info;
+  const s = calloutStyles[type === "error" ? "danger" : type] || calloutStyles.info;
   return (
     <div style={{
       borderLeft: `3px solid ${s.color}`,

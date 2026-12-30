@@ -71,6 +71,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
   }
 
   function compose(edit?: Note, reply?: Note) {
+    if ((edit || reply) && unposted.current && !window.confirm("Discard your unposted comment?")) return;
     unposted.current = false;
     selected.current = undefined;
     setDraft({ id: crypto.randomUUID(), text: edit?.text ?? "", edit, reply });

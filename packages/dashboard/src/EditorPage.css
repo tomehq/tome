@@ -24,6 +24,19 @@
   .page-editor :is(input,select) { min-height: 44px; }
   .page-editor :is(input,textarea,select,.page-source,.tiptap) { font-size: 16px; }
 }
+.page-editor .new-page {
+  margin: auto;
+  width: min(420px, 90vw);
+  max-height: 100dvh;
+  overflow: auto;
+  padding: 0;
+  background: var(--sf);
+  color: var(--tx);
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.2);
+}
+.page-editor .new-page::backdrop { background: rgba(0,0,0,.5); }
 .page-editor .comments {
   margin: 0 0 0 auto;
   width: min(420px, 100%);

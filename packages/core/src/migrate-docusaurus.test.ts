@@ -391,11 +391,11 @@ describe("convertDocusaurusContent", () => {
     expect(caution).toContain('<Callout type="warning">');
   });
 
-  it("converts :::danger to error Callout", () => {
+  it("converts :::danger to danger Callout", () => {
     const { converted } = convertDocusaurusContent(
       ":::danger\nDangerous operation.\n:::\n",
     );
-    expect(converted).toContain('<Callout type="error">');
+    expect(converted).toContain('<Callout type="danger">');
     expect(converted).toContain("Dangerous operation.");
   });
 

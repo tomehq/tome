@@ -10,30 +10,55 @@ type ReadSource = (source: string) => string | undefined;
 interface Listing { shared?: boolean; branch: string | null; folders: string[]; pages: Entry[] }
 interface Version { id: string; created_at: string }
 interface Published { revision: number; unchanged?: boolean; commitSha?: string; pullRequest?: string }
-function NewPageModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (path: string, title: string) => void }) {
+function NewPageModal({ onClose, onSubmit, busy, error, trigger }: {
+  busy: boolean;
+  error: string;
+  trigger: React.RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  onSubmit: (path: string, title: string) => void;
+}) {
   const [path, setPath] = useState("");
   const [title, setTitle] = useState("");
-  const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); if (path.trim() && title.trim()) onSubmit(path.trim(), title.trim()); };
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const panel = dialog.current!;
+    panel.showModal();
+    panel.querySelector("input")?.focus();
+    return () => {
+      panel.close();
+      trigger.current?.focus();
+    };
+  }, [trigger]);
+
+  const canSubmit = !busy && !!path.trim() && !!title.trim();
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (canSubmit) onSubmit(path.trim(), title.trim());
+  }
+
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={{ background: "var(--sf, #fff)", border: "1px solid var(--bd, #ddd9d0)", borderRadius: 12, padding: 32, width: 420, maxWidth: "90vw", boxShadow: "0 20px 60px rgba(0,0,0,0.2)" }}>
-        <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 24, color: "var(--tx)", margin: "0 0 20px" }}>New Page</h3>
+    <dialog ref={dialog} className="new-page" aria-labelledby="new-page-heading"
+      onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
+      onClick={event => { if (!busy && event.target === event.currentTarget) onClose(); }}>
+      <div style={{ padding: 32 }}>
+        <h3 id="new-page-heading" style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 24, color: "var(--tx)", margin: "0 0 20px" }}>New Page</h3>
         <form onSubmit={handleSubmit}>
           <label style={{ display: "block", marginBottom: 16 }}>
             <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Path inside the pages folder</span>
-            <input className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="guides/getting-started.md" autoFocus />
+            <input readOnly={busy} className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="guides/getting-started.md" autoCapitalize="none" autoCorrect="off" />
           </label>
           <label style={{ display: "block", marginBottom: 24 }}>
             <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Title</span>
-            <input className="input-field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Getting Started" />
+            <input readOnly={busy} className="input-field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Getting Started" />
           </label>
+          {error && <p role="alert">{error}</p>}
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-            <button type="button" className="btn-ghost" style={{ padding: "8px 18px", fontSize: 13 }} onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn-primary" style={{ padding: "8px 18px", fontSize: 13 }}>Create Page</button>
+            <button disabled={busy} type="button" className="btn-ghost" style={{ padding: "8px 18px", fontSize: 13 }} onClick={onClose}>Cancel</button>
+            <button disabled={!canSubmit} type="submit" className="btn-primary" style={{ padding: "8px 18px", fontSize: 13 }}>Create Page</button>
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -51,6 +76,8 @@ interface Props { slug: string; token: string; user: { id: string; email: string
 
 export default function EditorPage({ slug, token }: Props) {
   const [listing, setListing] = useState<Listing>({ pages: [], folders: ["pages"], branch: null });
+  const [listed, setListed] = useState(false);
+  const newPage = useRef<HTMLButtonElement>(null);
   const [folder, setFolder] = useState("pages");
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState(true);
@@ -204,6 +231,7 @@ export default function EditorPage({ slug, token }: Props) {
     if (cancelled()) return data;
     data.pages.sort((a, b) => a.path.localeCompare(b.path));
     setListing(data);
+    setListed(true);
     setFolder(data.folders[0]);
     return data;
   }
@@ -216,6 +244,12 @@ export default function EditorPage({ slug, token }: Props) {
       if (!cancelled) select(first);
     }).catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
+    function savePending() {
+      if (pending.current) void flush();
+    }
+    function visibilityChanged() {
+      if (document.visibilityState === "hidden") savePending();
+    }
     function warn(event: BeforeUnloadEvent) {
       if (pending.current || blocked.current || unposted.current) {
         event.preventDefault();
@@ -237,12 +271,16 @@ export default function EditorPage({ slug, token }: Props) {
         } else setBusy(false);
       });
     }
+    document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("pagehide", savePending);
     window.addEventListener("beforeunload", warn);
     window.addEventListener("popstate", back, true);
     return () => {
       cancelled = true;
       clearTimeout(conversion.current);
       clearTimeout(timer.current);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("pagehide", savePending);
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("popstate", back, true);
     };
@@ -300,13 +338,13 @@ export default function EditorPage({ slug, token }: Props) {
 
   function create(path: string, title: string) {
     if (!canLeavePage()) return;
-    setCreating(false);
     action(async () => {
       const filename = path.split("/").pop()!.includes(".") ? path : path + ".md";
       const created = await api<Page>(endpoint, { method: "POST", token,
         body: { path: filename, title, folder, projectSlug: slug } });
       setListing(prev => ({ ...prev, pages: [...prev.pages, created] }));
       select(created);
+      setCreating(false);
     });
   }
 
@@ -340,17 +378,18 @@ export default function EditorPage({ slug, token }: Props) {
       {!invalid && status === "Unsaved changes" && <button className="btn-ghost" onClick={() => action(async () => {})}>Save now</button>}
       {pr && <a href={pr} target="_blank" rel="noreferrer">View pull request</a>}
     </div>
-    {error && <div role="alert">{error}</div>}
+    {!creating && error && <div role="alert">{error}</div>}
     {stale && <button className="btn-ghost" disabled={busy || invalid} onClick={reload}>Load newer version</button>}
     <div className="editor-layout" inert={busy}>
       <aside inert={invalid}>
         <div className="editor-actions">
           <strong>Pages</strong>
-          <button className="btn-ghost" onClick={() => action(async () => setCreating(true))}>+ New</button>
+          <button ref={newPage} aria-haspopup="dialog" className="btn-ghost" onClick={() => action(async () => setCreating(true))}>+ New</button>
           {listing.folders.length > 1 && <select aria-label="New page folder" value={folder} onChange={e => setFolder(e.target.value)}>
             {listing.folders.map(root => <option key={root}>{root}</option>)}
           </select>}
         </div>
+        {listed && listing.pages.length === 0 && <p>No pages yet.</p>}
         {listing.pages.map(entry => <button className="file" key={entry.path} aria-current={page?.path === entry.path}
           onClick={() => canLeavePage() && action(async () => select(await read(entry, listing.folders)))}>
           {entry.path}<small>{entry.status}</small>
@@ -406,6 +445,7 @@ export default function EditorPage({ slug, token }: Props) {
         </>}
       </section>
     </div>
-    {creating && <NewPageModal onClose={() => setCreating(false)} onSubmit={create} />}
+    {creating && <NewPageModal trigger={newPage} busy={busy} error={error}
+      onClose={() => { setCreating(false); setError(""); }} onSubmit={create} />}
   </div>;
 }

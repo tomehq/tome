@@ -386,3 +386,22 @@ it("retries the failed turn and reports a truncated stream", async () => {
   await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
   expect(screen.getByText("OK", { selector: "p" })).toBeVisible();
 });
+
+it("keeps the page available and retries a failed chat import", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.doMock("./AiChat.js", () => { throw new Error("Chat chunk unavailable"); });
+  try {
+    render(<><p>Article</p><Site /></>);
+    const trigger = await screen.findByTestId("ai-chat-button");
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Chat couldn’t open");
+    expect(screen.getByText("Article")).toBeVisible();
+    vi.doUnmock("./AiChat.js");
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Ask AI" })).toBeVisible();
+    expect(screen.queryByText(/Chat couldn’t open/)).toBeNull();
+  } finally {
+    vi.doUnmock("./AiChat.js");
+    log.mockRestore();
+  }
+});

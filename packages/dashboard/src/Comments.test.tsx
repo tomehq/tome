@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import EditorPage from "./EditorPage";
+import { Comments } from "./Comments";
 import { locate } from "./quote";
 
 afterEach(() => {
@@ -137,4 +138,26 @@ it("uses context to distinguish repeated text and never jumps to an ambiguous qu
   expect(locate("here or here in the first sentence.", passage)).toBe(8);
   expect(locate("This belongs here or here in the first sentence.", passage)).toBe(-1);
   expect(locate("gone", quote)).toBe(-1);
+});
+
+it.each(["Reply", "Edit"])("asks before %s discards a changed draft", async action => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  vi.stubGlobal("fetch", async () => Response.json([{ id: "n", author: "Robin", mine: true, text: "Original" }]));
+  render(<Comments endpoint="/comments" token="test" unposted={{ current: false }}
+    selected={{ current: undefined }} jump={vi.fn()} onCount={vi.fn()} />);
+  const dialog = document.querySelector("dialog")!;
+  dialog.showModal = () => { dialog.open = true; };
+  fireEvent.click(screen.getByText("Comment"));
+  fireEvent.click(await screen.findByText("Edit"));
+  expect(confirm).not.toHaveBeenCalled();
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "Keep me" } });
+  fireEvent.click(screen.getByText(action));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(input).toHaveValue("Keep me");
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByText(action));
+  expect(input).toHaveValue(action === "Edit" ? "Original" : "");
+  fireEvent.click(screen.getByText("Reply"));
+  expect(confirm).toHaveBeenCalledTimes(2);
 });

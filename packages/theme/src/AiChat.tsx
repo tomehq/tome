@@ -1,3 +1,4 @@
+import { fitMobileDialog } from "./fitMobileDialog.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { limit, streamChat, type ChatScope, type Exchange } from "./chat-client.js";
 import { ChatAnswer } from "./ChatAnswer.js";
@@ -84,24 +85,10 @@ export function AiChat(props: AiChatProps) {
     if (mobile) panel.showModal();
     else panel.show();
     input.current?.focus({ preventScroll: true });
-    const viewport = mobile && window.visualViewport;
-    function fit() {
-      if (!viewport) return;
-      panel.style.height = viewport.height + "px";
-      panel.style.top = viewport.offsetTop + "px";
-    }
-    if (viewport) {
-      fit();
-      viewport.addEventListener("resize", fit);
-      viewport.addEventListener("scroll", fit);
-    }
+    const reset = mobile ? fitMobileDialog(panel) : undefined;
     return () => {
       panel.close();
-      if (viewport) {
-        viewport.removeEventListener("resize", fit);
-        viewport.removeEventListener("scroll", fit);
-        panel.style.height = panel.style.top = "";
-      }
+      reset?.();
     };
   }, [request, mobile]);
 

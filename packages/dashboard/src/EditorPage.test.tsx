@@ -252,3 +252,88 @@ it("inserts a slash command as literal MDX and saves the braces intact", async (
   await screen.findByDisplayValue("{two}");
   expect(save).toHaveBeenCalledWith({ revision: 4, source: '{one}\n<Tabs items={["Tab 1", "Tab 2"]}>\n<Tab>\n\n</Tab>\n<Tab>\n\n</Tab>\n</Tabs>' });
 });
+
+const editorUser = { id: "u", email: "owner@example.test", name: null, avatarUrl: null, plan: "team", createdAt: "" };
+
+it("only shows an empty list after a successful response", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: "Could not list pages" }, { status: 500 }));
+  const view = render(<EditorPage slug="docs" token="test" user={editorUser} />);
+  expect(screen.queryByText("No pages yet.")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not list pages");
+  expect(screen.queryByText("No pages yet.")).toBeNull();
+  view.unmount();
+  vi.stubGlobal("fetch", async () => Response.json({ folders: ["pages"], branch: null, pages: [] }));
+  render(<EditorPage slug="docs" token="test" user={editorUser} />);
+  expect(await screen.findByText("No pages yet.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "+ New" })).toBeEnabled();
+});
+
+it("keeps the New Page form open on failure and restores focus on success and Escape", async () => {
+  const prototype = HTMLDialogElement.prototype;
+  prototype.showModal ??= function () { this.open = true; };
+  prototype.close ??= function () { this.open = false; };
+  const show = vi.spyOn(prototype, "showModal");
+  const close = vi.spyOn(prototype, "close");
+  try {
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ folders: ["pages"], branch: null, pages: [] }))
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ id: "a", path: "pages/guide.md", source: "Hello", revision: 1, status: "draft" }))
+      .mockResolvedValue(Response.json([]));
+    vi.stubGlobal("fetch", fetch);
+    render(<EditorPage slug="docs" token="test" user={editorUser} />);
+    expect(await screen.findByText("No pages yet.")).toBeVisible();
+    const trigger = screen.getByRole("button", { name: "+ New" });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "New Page" });
+    expect(show).toHaveBeenCalledOnce();
+    const path = screen.getByLabelText("Path inside the pages folder");
+    expect(path).toHaveFocus();
+    expect(path).toHaveAttribute("autocapitalize", "none");
+    expect(path).toHaveAttribute("autocorrect", "off");
+    fireEvent.change(path, { target: { value: "guide" } });
+    const title = screen.getByLabelText("Title");
+    fireEvent.change(title, { target: { value: "Guide" } });
+    const create = screen.getByRole("button", { name: "Create Page" });
+    await userEvent.click(create);
+    expect(create).toBeDisabled();
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    finish(Response.json({ error: "Path taken" }, { status: 409 }));
+    expect(dialog).toContainElement(await screen.findByText("Path taken"));
+    expect(path).toHaveValue("guide");
+    expect(title).toHaveValue("Guide");
+    await userEvent.click(create);
+    await screen.findByText("draft");
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.queryByText("No pages yet.")).toBeNull();
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    fireEvent(await screen.findByRole("dialog", { name: "New Page" }), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog", { name: "New Page" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  } finally {
+    show.mockRestore();
+    close.mockRestore();
+  }
+});
+
+it.each(["visibilitychange", "pagehide"])("flushes once before the timer on %s", async event => {
+  const save = vi.fn(async () => Response.json({ revision: 2 }));
+  await openDraft(vi.fn(), save);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    fireEvent.change(screen.getByLabelText("Page content"), { target: { value: "Newest" } });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(save).not.toHaveBeenCalled();
+    visibility.mockReturnValue("hidden");
+    fireEvent(event === "pagehide" ? window : document, new Event(event));
+    expect(save).toHaveBeenCalledWith({ content: "Newest" });
+    fireEvent(window, new Event("pagehide"));
+    await screen.findByText("Saved");
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally {
+    visibility.mockRestore();
+  }
+});
