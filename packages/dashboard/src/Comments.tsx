@@ -36,7 +36,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
   const [notes, setNotes] = useState<Note[]>([]);
   const [resolved, setResolved] = useState(false);
   const [changed, setChanged] = useState<string>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; field: boolean }>();
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ id: string; text: string; quote?: Quote; edit?: Note; reply?: Note }>(
@@ -75,7 +75,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
     unposted.current = false;
     selected.current = undefined;
     setDraft({ id: crypto.randomUUID(), text: edit?.text ?? "", edit, reply });
-    setError("");
+    setError(undefined);
     input.current?.focus();
   }
 
@@ -83,7 +83,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
     if (busy) return;
     setBusy(true);
     setStatus("");
-    setError("");
+    setError(undefined);
     try {
       await api(endpoint + (id ? "/" + encodeURIComponent(id) : ""), { token, method, body });
       if (method === "POST" || draft.edit?.id === id || (method === "DELETE" && draft.reply?.id === id)) {
@@ -97,9 +97,12 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
         setDraft({ ...draft, id: crypto.randomUUID() });
         await refresh();
       }
-      setError(err instanceof DuplicateComment
-        ? "Your earlier comment was posted. Check it below before posting this version."
-        : (err as Error).message);
+      setError({
+        field: !!body && typeof body === "object" && "text" in body,
+        message: err instanceof DuplicateComment
+          ? "Your earlier comment was posted. Check it below before posting this version."
+          : (err as Error).message,
+      });
       dialog.current?.scrollTo?.(0, 0);
     } finally {
       setBusy(false);
@@ -167,6 +170,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
           {draft.edit ? "Edit comment" : draft.reply ? "Reply to " + draft.reply.author :
             draft.quote ? "Comment on selection" : "Comment on page"}
           <textarea ref={input} className="input-field" rows={3} required maxLength={5000}
+            aria-invalid={!!error?.field} aria-describedby={error?.field ? "comment-error" : undefined}
             value={draft.text} readOnly={busy} onChange={e => {
               const text = e.target.value;
               unposted.current = text !== (draft.edit?.text ?? "");
@@ -180,7 +184,7 @@ export function Comments({ endpoint, token, onCount, unposted, selected, jump }:
         {(draft.quote?.text.length ?? 0) > 5000 && <p role="alert">Select up to 5,000 characters.</p>}
       </form>
       <div role="status">{status}</div>
-      {error && <p role="alert">{error}</p>}
+      {error && <p id="comment-error" role="alert">{error.message}</p>}
       {loadError && <p role="alert">{loadError} <button className="btn-ghost" onClick={refresh}>Retry</button></p>}
       <div className="editor-actions">
         <button className="btn-ghost" aria-pressed={!resolved} onClick={() => setResolved(false)}>Open</button>

@@ -55,20 +55,23 @@ export function DeploymentHistory({ deployments, onChange, formatBytes }: Props)
       To delete the live deployment, restore or publish another version first.
     </p>
     {error && <p role="alert">{error}</p>}
-    <div ref={table} tabIndex={-1} className="deploy-table-wrap" style={{ overflowX: "auto" }} aria-busy={busy}>
-      <div className="table-header" style={grid}>
-        <span>Deployment ID</span><span>Status</span><span>Files</span><span>Size</span><span>Created</span><span>Actions</span>
+    <div role="table" aria-label="Deployments" ref={table} tabIndex={-1} className="deploy-table-wrap" style={{ overflowX: "auto" }} aria-busy={busy}>
+      <div role="row" className="table-header" style={grid}>
+        <span role="columnheader">Deployment ID</span><span role="columnheader">Status</span>
+        <span role="columnheader" className="table-number">Files</span>
+        <span role="columnheader" className="table-number">Size</span>
+        <span role="columnheader">Created</span><span role="columnheader">Actions</span>
       </div>
       {deployments.map(d => (
-        <div key={d.id} className="table-row" style={grid}>
-          <code>{d.id.slice(0, 12)}</code>
-          <span className={"deploy-status status-" + d.status}>
+        <div role="row" key={d.id} className="table-row" style={grid}>
+          <code role="cell">{d.id.slice(0, 12)}</code>
+          <span role="cell" className={"deploy-status status-" + d.status}>
             {d.status === "preview" && d.url ? <a href={d.url}>Preview</a> : statusLabels[d.status] ?? "Older"}
           </span>
-          <span>{d.fileCount.toLocaleString()}</span>
-          <span>{formatBytes(d.totalSize)}</span>
-          <span>{date(d.createdAt)}</span>
-          <span style={{ display: "flex", gap: 6 }}>
+          <span role="cell" className="table-number">{d.fileCount.toLocaleString()}</span>
+          <span role="cell" className="table-number">{formatBytes(d.totalSize)}</span>
+          <span role="cell">{date(d.createdAt)}</span>
+          <span role="cell" style={{ display: "flex", gap: 6 }}>
             {d.status === "previous" &&
               <button className="btn-ghost" style={{ minHeight: 44, padding: 8 }} disabled={busy}
                 onClick={() => change(d, true)}>Restore</button>}

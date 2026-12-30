@@ -26,6 +26,7 @@ interface User {
 interface Project {
   shared?: boolean;
   passwordRequired?: boolean;
+  ssoEnabled?: boolean;
   id: string;
   slug: string;
   name: string;
@@ -245,6 +246,26 @@ const CSS = `
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{color:var(--tx)}
+:root{--viewport-height:100vh}
+@supports (height:100dvh){:root{--viewport-height:100dvh}}
+.dash-main{
+  min-width:0;overflow-wrap:anywhere;
+  padding:40px calc(48px + env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) 48px;
+}
+.dash-sidebar{
+  width:calc(220px + env(safe-area-inset-left));
+  padding:max(24px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+}
+.dash-logo,.back-link,.action-link-white,.deploy-status a,.login-logo{display:inline-flex;align-items:center}
+.back-link{color:var(--txM);text-decoration:none;transition:color .2s;flex-shrink:0}
+.ring-glow,.ring-spin{opacity:0}
+.project-card{position:relative;height:100%;padding:24px}
+.project-link{position:absolute;inset:0;z-index:1;border-radius:12px}
+.project-card button{position:relative;z-index:2}
+.liquid-ring :is(.btn-oauth,.project-link):focus-visible{outline-offset:-4px}
+.card-accent :focus-visible{outline-color:currentColor}
+.field-label{display:block;font:11px Inter,sans-serif;color:var(--txM);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.table-number{text-align:right;font-variant-numeric:tabular-nums;padding-right:12px}
 [role=alert]{color:var(--red)}
 
 @keyframes revealUp{
@@ -266,7 +287,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 .chat-page button:disabled { cursor: wait; }
 .chat-filter { padding: 0 16px; background: none; border: none; border-bottom: 2px solid transparent; font: inherit; color: var(--tx2); cursor: pointer; }
 .chat-filter[aria-pressed=true] { border-color: var(--coral); color: var(--coral); font-weight: 600; }
-@media (hover: hover) and (pointer: fine) { .chat-filter:hover { color: var(--coral); } }
 
 /* Reduced motion */
 @media(prefers-reduced-motion:reduce){
@@ -274,8 +294,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 }
 
 .rv{animation:revealUp .5s cubic-bezier(.22,1,.36,1) both}
-.rv1{animation-delay:.05s}.rv2{animation-delay:.1s}.rv3{animation-delay:.15s}
-.rv4{animation-delay:.2s}.rv5{animation-delay:.25s}
 
 .input-field{
   width:100%;padding:10px 14px;background:var(--sf);color:var(--tx);
@@ -285,17 +303,18 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 .input-field:focus{border-color:var(--coral)}
 .input-field::placeholder{color:var(--txM)}
 
+.btn-primary,.btn-ghost,.btn-oauth{
+  transition-duration:.4s;transition-timing-function:cubic-bezier(.34,1.56,.64,1);
+}
 .btn-primary{
   display:inline-flex;align-items:center;justify-content:center;gap:8px;
   padding:12px 24px;background:var(--coralBtn);color:#fff;border:none;border-radius:6px;
   font-family:Inter,sans-serif;font-size:14px;font-weight:600;
   cursor:pointer;text-decoration:none;
   box-shadow:var(--shadowFloat);
-  transition:all .4s cubic-bezier(.34,1.56,.64,1);
+  transition-property:box-shadow,transform;
 }
-.btn-primary:hover{box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
-.btn-primary:active{transform:translateY(0);box-shadow:var(--shadowFloat);transition:all .12s ease}
-.btn-primary:active{box-shadow:0 2px 8px var(--shadowColor)}
+.btn-primary:active{transform:translateY(0);box-shadow:0 2px 8px var(--shadowColor);transition:box-shadow .12s ease,transform .12s ease}
 .btn-primary:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none}
 
 .btn-ghost{
@@ -304,15 +323,11 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   border:1px solid var(--bd);border-radius:6px;font-family:Inter,sans-serif;
   font-size:14px;font-weight:500;cursor:pointer;text-decoration:none;
   box-shadow:var(--shadowFloat);
-  transition:all .4s cubic-bezier(.34,1.56,.64,1);
+  transition-property:border-color,box-shadow,transform,color;
 }
-.btn-ghost:hover{border-color:var(--coral);box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
 .btn-danger{color:var(--red);border-color:rgba(239,68,68,0.3)}
-.btn-danger:hover{border-color:var(--red) !important;color:var(--red) !important}
 
 .card-accent{transition:filter .4s ease}
-.card-accent:hover{filter:brightness(1.05)}
-.btn-on-accent:hover{border-color:#fff !important;box-shadow:0 8px 30px rgba(0,0,0,0.25) !important}
 .btn-ghost:active{box-shadow:0 2px 8px var(--shadowColor)}
 
 .btn-sm{padding:6px 14px;font-size:12px}
@@ -323,9 +338,8 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   border:1px solid var(--bd);border-radius:6px;font-family:Inter,sans-serif;
   font-size:14px;font-weight:500;cursor:pointer;text-decoration:none;
   box-shadow:var(--shadowFloat);
-  transition:all .4s cubic-bezier(.34,1.56,.64,1);
+  transition-property:border-color,box-shadow;
 }
-.btn-oauth:hover{border-color:var(--coral);box-shadow:var(--shadowFloatHover)}
 .btn-oauth:active{box-shadow:0 2px 8px var(--shadowColor)}
 
 .nav-link{
@@ -333,8 +347,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   font-family:Inter,sans-serif;font-weight:400;
   transition:color .2s;cursor:pointer;background:none;border:none;
 }
-.nav-link:hover{color:var(--coral)}
-.nav-link[data-active="true"]{color:var(--coral);text-decoration:underline;text-underline-offset:4px}
 
 .action-link{
   color:var(--coral);text-decoration:none;font-family:Inter,sans-serif;
@@ -342,14 +354,12 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   transition:transform .3s cubic-bezier(.34,1.56,.64,1),letter-spacing .3s ease;
   transform-origin:left center;
 }
-.action-link:hover{transform:scale(1.04);letter-spacing:0.2px}
 .action-link-white{
   color:#fff;text-decoration:none;font-family:Inter,sans-serif;font-size:13px;font-weight:500;
-  display:inline-block;margin-top:16px;
+  margin-top:16px;
   transition:transform .3s cubic-bezier(.34,1.56,.64,1),letter-spacing .3s ease;
   transform-origin:left center;
 }
-.action-link-white:hover{transform:scale(1.04);letter-spacing:0.2px}
 
 .deploy-status{
   font:600 11px Inter,sans-serif;text-transform:uppercase;letter-spacing:.5px;
@@ -363,9 +373,8 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 .card{
   background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:24px;
   box-shadow:var(--shadowFloat);
-  transition:all .4s cubic-bezier(.34,1.56,.64,1);
+  transition:box-shadow .4s cubic-bezier(.34,1.56,.64,1);
 }
-.card:hover{box-shadow:var(--shadowFloatHover)}
 
 .stat-card{
   background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:20px;
@@ -384,11 +393,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   margin:4px 0;
 }
 
-.section-title{
-  font-family:"Cormorant Garamond",serif;font-weight:400;font-style:italic;
-  font-size:28px;color:var(--tx);margin-bottom:20px;
-}
-
 .table-header{
   display:grid;padding:8px 0;border-bottom:1px solid var(--bd);
   font-size:11px;text-transform:uppercase;letter-spacing:1px;
@@ -399,16 +403,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   font-size:13px;font-family:Inter,sans-serif;color:var(--tx2);
   align-items:center;
 }
-.table-row:hover{background:var(--coralD);border-radius:6px}
-
-.divider-text{
-  display:flex;align-items:center;gap:12px;margin:16px 0;
-  font-family:Inter,sans-serif;font-size:11px;
-  color:var(--txM);text-transform:uppercase;letter-spacing:1px;
-}
-.divider-text::before,.divider-text::after{
-  content:"";flex:1;height:1px;background:var(--bd);
-}
 
 .code-snippet{
   background:var(--cdBg);border:1px solid var(--cdBd);border-radius:6px;padding:14px 16px;
@@ -416,29 +410,38 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   line-height:1.6;overflow-x:auto;
 }
 
-.upgrade-wrap{position:relative;display:inline-flex}
-.upgrade-wrap .upgrade-tooltip{
-  display:none;position:absolute;bottom:calc(100% + 10px);left:50%;
-  transform:translateX(-50%);width:260px;padding:14px 16px;
-  background:var(--sf);border:1px solid var(--bd);
-  box-shadow:0 8px 30px rgba(0,0,0,.12);z-index:200;
-  font-family:"Bricolage Grotesque",sans-serif;font-size:12px;
-  color:var(--tx2);line-height:1.5;pointer-events:none;
+@media (hover: hover) and (pointer: fine) {
+  .chat-filter:hover,.back-link:hover{color:var(--coral)}
+  .dash-bottom button:hover{border-color:var(--coral)!important;color:var(--coral)!important;transform:scale(1.03)}
+  .liquid-ring:hover .ring-spin{opacity:1}
+  .liquid-ring:hover .ring-glow{opacity:.15}
+  .liquid-ring:hover .ring-glow-accent{opacity:.25}
+  .btn-primary:hover:not(:active,:disabled){box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
+  .btn-ghost:hover:not(:active,:disabled){border-color:var(--coral);box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
+  .btn-danger:hover{border-color:var(--red) !important;color:var(--red) !important}
+  .card-accent:hover{filter:brightness(1.05)}
+  .btn-on-accent:hover{border-color:#fff !important;box-shadow:0 8px 30px rgba(0,0,0,0.25) !important}
+  .btn-oauth:hover:not(:active,:disabled){border-color:var(--coral);box-shadow:var(--shadowFloatHover)}
+  .nav-link:hover{color:var(--coral)}
+  .action-link:hover,.project-card:hover .action-link{transform:scale(1.04);letter-spacing:0.2px}
+  .action-link-white:hover{transform:scale(1.04);letter-spacing:0.2px}
+  .card:hover{box-shadow:var(--shadowFloatHover)}
+  .table-row:hover{background:var(--coralD);border-radius:6px}
 }
-.upgrade-wrap .upgrade-tooltip::after{
-  content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);
-  border:6px solid transparent;border-top-color:var(--bd);
+
+@media (pointer: coarse) {
+  a,button,.input-field{min-width:44px;min-height:44px;touch-action:manipulation}
+  .input-field{font-size:16px}
 }
-.upgrade-wrap:hover .upgrade-tooltip{display:block}
 
 /* ── Responsive ────────────────────────────────── */
 
 /* Tablet / half-screen: icon-only sidebar */
 @media (max-width: 1200px) and (min-width: 768px) {
   .dash-sidebar {
-    width: 60px !important; padding: 16px 8px !important; align-items: center !important;
+    width: calc(60px + env(safe-area-inset-left)); padding: 16px 8px calc(16px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); align-items: center !important;
   }
-  .dash-sidebar .dash-logo { text-align: center !important; padding: 0 !important; }
+  .dash-sidebar .dash-logo { justify-content: center; padding: 0 !important; }
   .dash-sidebar .dash-logo-text { display: none !important; }
   .dash-sidebar > nav a span { display: none !important; }
   .dash-sidebar > nav a { padding: 10px !important; justify-content: center !important; border-radius: 8px !important; }
@@ -449,7 +452,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   .dash-sidebar .dash-bottom a { justify-content: center !important; }
   .dash-sidebar .dash-bottom button { justify-content: center !important; }
   .dash-sidebar .dash-bottom button span { display: none !important; }
-  .dash-main { padding: 32px 20px !important; }
+  .dash-main { padding: 32px calc(20px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) 20px; }
 }
 
 @media (max-width: 767px) {
@@ -458,7 +461,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   .dash-sidebar {
     width: 100% !important; height: auto !important; position: fixed !important;
     bottom: 0 !important; top: auto !important; flex-direction: row !important;
-    padding: 6px 0 !important; border-right: none !important;
+    padding: 6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left); border-right: none !important;
     border-top: 1px solid var(--bd) !important; z-index: 100 !important;
     justify-content: center !important; align-items: center !important;
     gap: 0 !important;
@@ -469,7 +472,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   .dash-sidebar > div { display: none !important; }
   /* Main nav: horizontal centered icons */
   .dash-sidebar > nav:first-of-type {
-    display: flex !important; flex-direction: row !important; gap: 0 !important;
+    margin-top: 0 !important; display: flex !important; flex-direction: row !important; gap: 0 !important;
     width: 100% !important; justify-content: center !important;
   }
   .dash-sidebar > nav:first-of-type a {
@@ -482,14 +485,8 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   .dash-sidebar > nav:first-of-type a svg { margin: 0 !important; }
 
   /* Main content */
-  .dash-main { padding: 24px 16px 80px !important; }
-  .section-title { font-size: 20px !important; }
-
-  /* Quick Actions: stack vertically */
-  .dash-quick-actions { flex-direction: column !important; }
-  .dash-quick-actions .code-snippet { width: 100% !important; }
-  .dash-quick-actions .btn-primary { width: 100% !important; justify-content: center !important; }
-
+  .dash-main { padding: 24px calc(16px + env(safe-area-inset-right)) calc(80px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+  html { scroll-padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
   /* Danger Zone: stack text + button */
   .dash-danger-card { flex-direction: column !important; align-items: flex-start !important; gap: 12px !important; }
   .dash-danger-card button { align-self: flex-start !important; }
@@ -499,7 +496,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 
   /* Tables */
   .deploy-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .table-header, .table-row { font-size: 11px !important; min-width: 560px; }
+  .table-header, .table-row { font-size: 11px !important; }
 
   /* Steps */
   .step-buttons { flex-wrap: wrap !important; }
@@ -509,26 +506,13 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   .token-box { flex-wrap: wrap; }
 
   .dash-grid { grid-template-columns: minmax(0, 1fr) !important; }
-  .dash-grid, .dash-project { overflow-wrap: anywhere; }
-  .dash-project .input-field { font-size: 16px; }
 
   /* Settings info grid */
   .dash-settings-grid { grid-template-columns: 1fr !important; }
-  .dash-settings-grid > span:nth-child(odd) { font-weight: 600 !important; }
 
-  /* Upgrade tooltip: pin to viewport edge instead of centering */
-  .upgrade-wrap .upgrade-tooltip {
-    left: auto !important; right: 0 !important;
-    transform: none !important; width: min(260px, 80vw) !important;
-  }
-  .upgrade-wrap .upgrade-tooltip::after {
-    left: auto !important; right: 16px !important; transform: none !important;
-  }
 }
 
 @media (max-width: 480px) {
-  .dash-nav { gap: 8px !important; }
-  .dash-nav .nav-link { font-size: 11px !important; }
   .step-buttons button { flex: 1 1 100% !important; }
   .card { padding: 16px !important; }
   .stat-card { padding: 14px !important; }
@@ -660,7 +644,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
 
   if (oauthLoading) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
+      <div style={{ minHeight: "var(--viewport-height)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
         <div className="rv" style={{ textAlign: "center" }}>
           <span style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 36, color: "var(--tx)", fontWeight: 300 }}>
             Tome<span style={{ color: "var(--coral)" }}>.</span>
@@ -674,19 +658,19 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
   }
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
+    <div style={{ minHeight: "var(--viewport-height)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
       <div className="rv" style={{ width: "100%", maxWidth: 400 }}>
         <div style={{ textAlign: "center", marginBottom: 40 }}>
-          <a href="/" style={{ textDecoration: "none" }}>
+          <a className="login-logo" href="/" style={{ textDecoration: "none" }}>
             <span style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 36, color: "var(--tx)", fontWeight: 300 }}>
               Tome<span style={{ color: "var(--coral)" }}>.</span>
             </span>
           </a>
         </div>
         <div style={{ border: "1px solid var(--bd)", background: "var(--sf)", padding: 32, borderRadius: 12, boxShadow: "0 4px 16px var(--shadowColor)" }}>
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", marginBottom: 20 }}>
+          <h1 style={{ fontWeight: 400, fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", marginBottom: 20 }}>
             Sign in to your account
-          </p>
+          </h1>
 
           {error && (
             <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginBottom: 16 }}>{error}</p>
@@ -725,9 +709,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
           <p style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)" }}>
             No account? One will be created automatically.
           </p>
-          <a href="/" style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", textDecoration: "none", transition: "color .2s" }}
-            onMouseOver={(e) => (e.currentTarget.style.color = "var(--coral)")}
-            onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")}>
+          <a className="back-link" href="/" style={{ fontFamily: "Inter, sans-serif", fontSize: 12 }}>
             &larr; Home
           </a>
         </div>
@@ -778,7 +760,6 @@ function LiquidRing({ children, bg, radius = 6, block, style, onAccent }: {
   style?: React.CSSProperties;
   onAccent?: boolean;
 }) {
-  const [hovered, setHovered] = useState(false);
   const Tag = block ? "div" : "span";
   const InnerTag = block ? "div" : "span";
 
@@ -806,8 +787,7 @@ function LiquidRing({ children, bg, radius = 6, block, style, onAccent }: {
 
   return (
     <Tag
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="liquid-ring"
       style={{
         display: block ? "block" : "inline-flex",
         position: "relative",
@@ -820,25 +800,23 @@ function LiquidRing({ children, bg, radius = 6, block, style, onAccent }: {
         ...style,
       }}
     >
-      <InnerTag style={{
+      <InnerTag className="ring-spin" style={{
         position: "absolute",
         top: "50%", left: "50%",
         width: "150%",
         height: block ? "150%" : "400%",
         background: gradient,
-        opacity: hovered ? 1 : 0,
         transition: "opacity 0.4s ease",
         animation: "liquidSpin 6s linear infinite",
         pointerEvents: "none",
         zIndex: 0,
       }} />
-      <InnerTag style={{
+      <InnerTag className={onAccent ? "ring-glow ring-glow-accent" : "ring-glow"} style={{
         position: "absolute",
         inset: -2,
         borderRadius: radius + 4,
         background: onAccent ? "#ffffff" : "#1a1a1a",
         filter: "blur(8px)",
-        opacity: hovered ? (onAccent ? 0.25 : 0.15) : 0,
         transition: "opacity 0.4s ease",
         pointerEvents: "none",
       }} />
@@ -861,10 +839,11 @@ function Shell({
 }) {
   const pathname = typeof window !== "undefined" ? window.location.pathname : BASE;
   const { page } = matchRoute(pathname);
+  const inProjects = ["projects", "project", "editor", "chat"].includes(page);
 
   const sidebarLinkStyle = (active: boolean): React.CSSProperties => ({
     display: "flex", alignItems: "center", gap: 12, padding: "10px 16px",
-    borderRadius: 8, textDecoration: "none", transition: "all .2s",
+    borderRadius: 8, textDecoration: "none", transition: "color .2s, background-color .2s",
     fontFamily: "Inter, sans-serif", fontSize: 14, fontWeight: 400,
     color: active ? "var(--coral)" : "var(--txM)",
     background: active ? "var(--coralD)" : "transparent",
@@ -872,16 +851,16 @@ function Shell({
   });
 
   return (
-    <div className="dash-layout" style={{ display: "flex", minHeight: "100vh", background: "var(--bg)" }}>
+    <div className="dash-layout" style={{ display: "flex", minHeight: "var(--viewport-height)", background: "var(--bg)" }}>
       {/* Sidebar */}
       <aside className="dash-sidebar" style={{
-        width: 220, flexShrink: 0, display: "flex", flexDirection: "column",
-        padding: "24px 16px", borderRight: "1px solid var(--bd)",
-        background: "var(--sf)", position: "sticky", top: 0, height: "100vh",
+        flexShrink: 0, display: "flex", flexDirection: "column",
+        borderRight: "1px solid var(--bd)",
+        background: "var(--sf)", position: "sticky", top: 0, height: "var(--viewport-height)",
         overflowY: "auto",
       }}>
         {/* Logo */}
-        <a className="dash-logo" href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={{ textDecoration: "none", marginBottom: 8, padding: "0 16px", display: "block", textAlign: "left" }}>
+        <a className="dash-logo" aria-label="Tome" href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={{ textDecoration: "none", marginBottom: 8, padding: "0 16px", textAlign: "left" }}>
           <span style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 24, color: "var(--tx)", fontWeight: 300 }}>
             T<span className="dash-logo-text">ome</span><span style={{ color: "var(--coral)" }}>.</span>
           </span>
@@ -889,13 +868,13 @@ function Shell({
 
         {/* Main nav */}
         <nav style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 24 }}>
-          <a aria-label="Projects" href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={sidebarLinkStyle(page === "projects" || page === "project" || page === "chat")}>
+          <a aria-label="Projects" aria-current={inProjects ? "page" : undefined} href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={sidebarLinkStyle(inProjects)}>
             <ProjectsIcon /> <span>Projects</span>
           </a>
-          <a aria-label="Billing" href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} style={sidebarLinkStyle(page === "billing")}>
+          <a aria-label="Billing" aria-current={page === "billing" ? "page" : undefined} href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} style={sidebarLinkStyle(page === "billing")}>
             <BillingIcon /> <span>Billing</span>
           </a>
-          <a aria-label="Settings" href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={sidebarLinkStyle(page === "settings")}>
+          <a aria-label="Settings" aria-current={page === "settings" ? "page" : undefined} href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={sidebarLinkStyle(page === "settings")}>
             <SettingsIcon /> <span>Settings</span>
           </a>
         </nav>
@@ -905,10 +884,10 @@ function Shell({
 
         {/* External links */}
         <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <a href="/docs/" style={{ ...sidebarLinkStyle(false), color: "var(--txM)" }}>
+          <a aria-label="Docs" href="/docs/" style={{ ...sidebarLinkStyle(false), color: "var(--txM)" }}>
             <DocsIcon /> <span>Docs</span> <ExternalLinkIcon />
           </a>
-          <a href="/" style={{ ...sidebarLinkStyle(false), color: "var(--txM)" }}>
+          <a aria-label="Home" href="/" style={{ ...sidebarLinkStyle(false), color: "var(--txM)" }}>
             <HomeIcon /> <span>Home</span> <ExternalLinkIcon />
           </a>
         </nav>
@@ -918,7 +897,7 @@ function Shell({
 
         {/* Bottom: user + theme toggle */}
         <div className="dash-bottom" style={{ borderTop: "1px solid var(--bd)", paddingTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <a href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none", padding: "0 4px" }}>
+          <a aria-label={user.name || user.email} href={`${BASE}/settings`} onClick={(e) => { e.preventDefault(); navigate("/settings"); }} style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none", padding: "0 4px" }}>
             {user.avatarUrl ? (
               <img src={user.avatarUrl} alt="" style={{ width: 28, height: 28, borderRadius: "50%", border: "1px solid var(--bd)" }} />
             ) : (
@@ -942,11 +921,9 @@ function Shell({
               display: "flex", alignItems: "center", gap: 8, padding: "8px 16px",
               background: "none", border: "1px solid var(--bd)", borderRadius: 8,
               cursor: "pointer", color: "var(--txM)", fontFamily: "Inter, sans-serif",
-              fontSize: 12, transition: "all .3s cubic-bezier(.34,1.56,.64,1)", width: "100%",
+              fontSize: 12, transition: "border-color .3s, color .3s, transform .3s cubic-bezier(.34,1.56,.64,1)", width: "100%",
             }}
             aria-label="Toggle theme"
-            onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--coral)"; e.currentTarget.style.color = "var(--coral)"; e.currentTarget.style.transform = "scale(1.03)"; }}
-            onMouseOut={(e) => { e.currentTarget.style.borderColor = "var(--bd)"; e.currentTarget.style.color = "var(--txM)"; e.currentTarget.style.transform = "scale(1)"; }}
           >
             {isDark ? <SunIcon /> : <MoonIcon />}
             <span>{isDark ? "Light mode" : "Dark mode"}</span>
@@ -955,7 +932,7 @@ function Shell({
       </aside>
 
       {/* Main content */}
-      <main className="dash-main" style={{ flex: 1, padding: "40px 48px", maxWidth: 1000, overflowY: "auto" }}>
+      <main className="dash-main" style={{ flex: 1, maxWidth: 1000 }}>
         {children}
       </main>
     </div>
@@ -1004,13 +981,14 @@ function GettingStartedCard() {
         {steps.map((s, i) => (
           <button
             key={i}
+            aria-current={i === step ? "step" : undefined}
             onClick={() => setStep(i)}
             style={{
               flex: 1, padding: "8px 12px", background: i === step ? "var(--coralD)" : "var(--cdBg)",
               border: i === step ? "1px solid var(--coral)" : "1px solid var(--bd)",
               cursor: "pointer", fontFamily: "Inter, sans-serif",
               fontSize: 11, fontWeight: 600, letterSpacing: ".5px", textTransform: "uppercase",
-              color: i === step ? "var(--coral)" : "var(--txM)", transition: "all .2s",
+              color: i === step ? "var(--coral)" : "var(--txM)", transition: "color .2s, border-color .2s, background-color .2s",
             }}
           >
             {i + 1}. {s.title}
@@ -1035,15 +1013,45 @@ function GettingStartedCard() {
 
 // ── Projects Page ──────────────────────────────────────────
 
+function ProjectPreview({ project }: { project: Project }) {
+  const isPublic = project.passwordRequired === false && project.ssoEnabled === false;
+  if (project.deployStatus !== "live" || !isPublic || !project.url) return null;
+  let url: URL;
+  try {
+    url = new URL(project.url);
+  } catch {
+    return null;
+  }
+  // Keep the site's origin for module scripts, but never share the dashboard's origin.
+  if (!["https:", "http:"].includes(url.protocol) || url.origin === window.location.origin) return null;
+
+  return (
+    <iframe
+      key={url.href}
+      src={url.href}
+      title={`${project.slug} preview`}
+      aria-hidden="true"
+      tabIndex={-1}
+      loading="lazy"
+      sandbox="allow-scripts allow-same-origin"
+      style={{
+        position: "absolute", top: 0, left: 0,
+        width: "200%", height: "200%", border: "none", background: "var(--sf)",
+        transform: "scale(0.5)", transformOrigin: "top left",
+        pointerEvents: "none", opacity: 0, transition: "opacity 0.3s ease",
+      }}
+      onLoad={e => { e.currentTarget.style.opacity = "1"; }}
+    />
+  );
+}
+
 function ProjectsPage({ token, user }: { token: string; user: User }) {
   const list = useSection("projects", () => api<Project[]>("/api/deploy/projects", { token }));
   const projects = list.data;
   const [deleting, setDeleting] = useState("");
   const [deleteError, setDeleteError] = useState<{ slug: string; message: string }>();
 
-  const deleteProject = async (slug: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const deleteProject = async (slug: string) => {
     if (deleting || list.loading || !window.confirm(`Delete "${slug}"? All deployments, files, and custom domains will be permanently removed.`)) return;
     setDeleting(slug);
     setDeleteError(undefined);
@@ -1063,9 +1071,9 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
     <div className="rv">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 32 }}>
         <div>
-          <h2 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
+          <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
             Your Projects
-          </h2>
+          </h1>
           <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", maxWidth: 460 }}>
             Manage your documentation sites. Each project is deployed to a global CDN with instant updates.
           </p>
@@ -1098,7 +1106,7 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
             </a>
           ) : (
             <LiquidRing key={p.id} block radius={12} bg="var(--sf)">
-              <a href={`${BASE}/project/${p.slug}`} onClick={(e) => { e.preventDefault(); navigate(`/project/${p.slug}`); }} style={{ textDecoration: "none", cursor: "pointer", display: "block", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
+              <div className="project-card">
                 {/* Deployment Preview */}
                 <div style={{
                   width: "100%", height: 160, borderRadius: 8, overflow: "hidden",
@@ -1107,39 +1115,13 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                   display: "flex", alignItems: "center", justifyContent: "center",
                 }}>
                   {/* Branded placeholder */}
-                  <span style={{
+                  <span aria-hidden="true" style={{
                     fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic",
                     fontSize: 36, color: "var(--txM)", fontWeight: 300, userSelect: "none",
                   }}>
                     T<span style={{ color: "var(--coral)" }}>.</span>
                   </span>
-                  {/* Live preview overlay — hidden until successfully loaded */}
-                  {p.url && (
-                    <iframe
-                      src={p.url}
-                      title={`${p.slug} preview`}
-                      style={{
-                        position: "absolute", top: 0, left: 0,
-                        width: "200%", height: "200%", border: "none",
-                        transform: "scale(0.5)", transformOrigin: "top left",
-                        pointerEvents: "none", opacity: 0, transition: "opacity 0.3s ease",
-                      }}
-                      loading="lazy"
-                      sandbox="allow-scripts allow-same-origin"
-                      tabIndex={-1}
-                      onLoad={(e) => {
-                        try {
-                          const doc = (e.target as HTMLIFrameElement).contentDocument;
-                          if (doc && doc.body && doc.body.innerHTML.length > 100) {
-                            (e.target as HTMLIFrameElement).style.opacity = "1";
-                          }
-                        } catch {
-                          // Cross-origin — assume loaded successfully
-                          (e.target as HTMLIFrameElement).style.opacity = "1";
-                        }
-                      }}
-                    />
-                  )}
+                  <ProjectPreview project={p} />
                 </div>
 
                 {/* Header: name + status */}
@@ -1149,10 +1131,12 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                     <span className={"deploy-status status-" + p.deployStatus}>
                       {p.deployStatus ?? "No deploys"}
                     </span>
+                    <a className="project-link" aria-label={`View details for ${p.slug}`} href={`${BASE}/project/${p.slug}`}
+                      onClick={e => { e.preventDefault(); navigate(`/project/${p.slug}`); }} />
                     <button
                       className="btn-ghost btn-sm"
-                      style={{ color: "var(--red)", fontSize: 11, padding: "3px 10px", minHeight: 0, borderRadius: 4 }}
-                      onClick={(e) => deleteProject(p.slug, e)}
+                      style={{ color: "var(--red)", fontSize: 11, padding: "3px 10px", borderRadius: 4 }}
+                      onClick={() => deleteProject(p.slug)}
                       disabled={!!deleting || list.loading}
                       title="Delete project"
                     >
@@ -1183,7 +1167,7 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                     View Details <span style={{ fontSize: 16 }}>→</span>
                   </span>
                 </div>
-              </a>
+              </div>
             </LiquidRing>
           ))}
         </div>
@@ -1494,9 +1478,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
     <div className="rv dash-project">
       {/* Breadcrumb */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24, fontFamily: "Inter, sans-serif", fontSize: 13 }}>
-        <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={{ color: "var(--txM)", textDecoration: "none", transition: "color .2s" }}
-          onMouseOver={(e) => (e.currentTarget.style.color = "var(--coral)")}
-          onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")}>
+        <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} className="back-link">
           Projects
         </a>
         <span style={{ color: "var(--txM)" }}>›</span>
@@ -1579,12 +1561,13 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
             {(["overview", "search", "feedback"] as const).map((tab) => (
               <button
                 key={tab}
+                aria-pressed={analyticsTab === tab}
                 onClick={() => setAnalyticsTab(tab)}
                 style={{
                   padding: "8px 16px", background: "none", border: "none", borderBottom: analyticsTab === tab ? "2px solid var(--coral)" : "2px solid transparent",
                   fontFamily: "Inter, sans-serif", fontSize: 13, fontWeight: analyticsTab === tab ? 600 : 400,
                   color: analyticsTab === tab ? "var(--coral)" : "var(--txM)", cursor: "pointer",
-                  textTransform: "capitalize", transition: "all .2s", marginBottom: -1,
+                  textTransform: "capitalize", transition: "color .2s, border-color .2s", marginBottom: -1,
                 }}
               >
                 {tab}
@@ -1747,11 +1730,11 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     {!d.verified && (
-                      <button className="btn-primary btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "verify")} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
+                      <button className="btn-primary btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "verify")} style={{ padding: "4px 12px", borderRadius: 4 }}>
                         Verify DNS
                       </button>
                     )}
-                    <button className="btn-ghost btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "remove")} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
+                    <button className="btn-ghost btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "remove")} style={{ padding: "4px 12px", borderRadius: 4 }}>
                       Remove
                     </button>
                   </div>
@@ -1769,21 +1752,23 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
         {/* Add domain form */}
         {domains && owned && <div style={{ marginTop: 16 }}>
-          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add New Domain</div>
+          <label className="field-label" htmlFor="custom-domain">Custom domain</label>
           <form onSubmit={addDomain} style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
             <input
               className="input-field"
               placeholder="e.g. docs.example.com"
-              aria-label="Custom domain"
+              id="custom-domain" inputMode="url" autoComplete="off"
+              autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              aria-invalid={!!domainError} aria-describedby={domainError ? "domain-error" : undefined}
               value={newDomain}
-              onChange={(e) => setNewDomain(e.target.value)}
+              onChange={(e) => { setNewDomain(e.target.value); setDomainError(null); }}
               readOnly={domainBusy}
               style={{ flex: "1 1 200px", minWidth: 0 }}
             />
             <button className="btn-primary" type="submit" disabled={domainBusy} style={{ padding: "10px 24px", fontSize: 13 }}>Add</button>
           </form>
           {domainError && (
-            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{domainError}</p>
+            <p id="domain-error" role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{domainError}</p>
           )}
         </div>}
       </div>}
@@ -1810,17 +1795,20 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                 setPasswordValue("");
               }}
               style={{
-                width: 44, height: 24, borderRadius: 12, border: "none", cursor: "pointer",
-                background: passwordEnabled ? "var(--coral)" : "var(--bd)",
-                position: "relative", transition: "background .2s", flexShrink: 0,
+                width: 44, height: 24, border: "none", cursor: "pointer", background: "transparent", flexShrink: 0,
               }}
               disabled={passwordSaving}
             >
               <span style={{
-                position: "absolute", top: 2, left: passwordEnabled ? 22 : 2,
-                width: 20, height: 20, borderRadius: "50%", background: "#fff",
-                transition: "left .2s", boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-              }} />
+                display: "block", position: "relative", height: 24, borderRadius: 12,
+                background: passwordEnabled ? "var(--coral)" : "var(--bd)", transition: "background-color .2s",
+              }}>
+                <span style={{
+                  position: "absolute", top: 2, left: passwordEnabled ? 22 : 2,
+                  width: 20, height: 20, borderRadius: "50%", background: "#fff",
+                  transition: "left .2s", boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
+                }} />
+              </span>
             </button>
           </div>
           {(passwordOpen || passwordEnabled) && (
@@ -1878,7 +1866,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                     padding: "3px 10px", borderRadius: 4,
                     background: "rgba(21,128,61,0.1)", color: "var(--green)",
                   }}>Connected</span>
-                  <button className="btn-ghost btn-sm btn-danger" disabled={githubConnecting} onClick={disconnectGithub} style={{ padding: "6px 14px", fontSize: 12, borderRadius: 4, minHeight: 0 }}>
+                  <button className="btn-ghost btn-sm btn-danger" disabled={githubConnecting} onClick={disconnectGithub} style={{ padding: "6px 14px", fontSize: 12, borderRadius: 4 }}>
                     Disconnect
                   </button>
                 </div>
@@ -1904,23 +1892,27 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginTop: 20, marginBottom: 12 }}>
                 After you install the app, enter the repository you want to connect.
               </p>
-              <form onSubmit={connectGithub} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                <input
-                  className="input-field"
-                  placeholder="owner/repository"
-                  value={githubRepoInput}
-                  onChange={(e) => setGithubRepoInput(e.target.value)}
-                  style={{ flex: "1 1 200px", minWidth: 0 }}
-                  aria-label="GitHub repository"
-                />
-                <input
-                  className="input-field"
-                  placeholder="main"
-                  value={githubBranch}
-                  onChange={(e) => setBranchInput(e.target.value)}
-                  style={{ width: 120 }}
-                  aria-label="Branch name"
-                />
+              <form onSubmit={connectGithub} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
+                <label style={{ flex: "1 1 200px", minWidth: 0 }}>
+                  <span className="field-label">GitHub repository</span>
+                  <input
+                    className="input-field"
+                    placeholder="owner/repository"
+                    value={githubRepoInput}
+                    onChange={(e) => setGithubRepoInput(e.target.value)}
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
+                  />
+                </label>
+                <label style={{ width: 120 }}>
+                  <span className="field-label">Branch name</span>
+                  <input
+                    className="input-field"
+                    placeholder="main"
+                    value={githubBranch}
+                    onChange={(e) => setBranchInput(e.target.value)}
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
+                  />
+                </label>
                 <button className="btn-primary" type="submit" disabled={!githubRepoInput.trim() || githubConnecting} style={{ padding: "10px 24px", fontSize: 13 }}>
                   {githubConnecting ? "Connecting…" : "Connect"}
                 </button>
@@ -1940,34 +1932,38 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {user.plan === "team" && owned && sso.data !== undefined && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Single Sign-On (SSO)</h3>
-          <div className="card" style={{ padding: 24 }}>
+          <form onSubmit={e => { e.preventDefault(); void saveSso(); }} className="card" style={{ padding: 24 }}>
             {ssoType === "saml" && (
               <p>SAML sign-in is disabled. The site remains private. Configure OIDC to restore sign-in.</p>
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div>
-                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Issuer URL</div>
-                <input className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })} aria-label="OIDC issuer URL" />
+                <label className="field-label" htmlFor="sso-issuer">OIDC issuer URL</label>
+                <input id="sso-issuer" type="url" className="input-field" placeholder="https://accounts.google.com" value={ssoFields.issuer} onChange={(e) => setSsoFields({ ...ssoFields, issuer: e.target.value })}
+                  autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
               </div>
               <div>
-                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client ID</div>
-                <input className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })} aria-label="Client ID" />
+                <label className="field-label" htmlFor="sso-client-id">Client ID</label>
+                <input id="sso-client-id" className="input-field" placeholder="your-client-id" value={ssoFields.clientId} onChange={(e) => setSsoFields({ ...ssoFields, clientId: e.target.value })}
+                  autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
               </div>
               <div>
-                <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Client Secret</div>
-                <input className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })} aria-label="Client secret" />
+                <label className="field-label" htmlFor="sso-client-secret">Client secret</label>
+                <input id="sso-client-secret" className="input-field" type="password" placeholder="your-client-secret" value={ssoFields.clientSecret} onChange={(e) => setSsoFields({ ...ssoFields, clientSecret: e.target.value })}
+                  autoComplete="off" />
               </div>
             </div>
 
             {/* Allowed domains */}
             <div style={{ marginTop: 12 }}>
-              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Allowed Email Domains</div>
-              <input className="input-field" placeholder="example.com, corp.io" value={ssoFields.allowedDomains} onChange={(e) => setSsoFields({ ...ssoFields, allowedDomains: e.target.value })} aria-label="Allowed email domains" />
+              <label className="field-label" htmlFor="sso-domains">Allowed email domains</label>
+              <input id="sso-domains" className="input-field" placeholder="example.com, corp.io" value={ssoFields.allowedDomains} onChange={(e) => setSsoFields({ ...ssoFields, allowedDomains: e.target.value })}
+                autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
             </div>
 
             {/* Save button */}
             <div style={{ marginTop: 20, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-              <button className="btn-primary" onClick={saveSso} disabled={ssoSaving || !ssoFields.issuer.trim() || !ssoFields.clientId.trim() || !ssoFields.clientSecret} style={{ padding: "10px 24px", fontSize: 13 }}>
+              <button className="btn-primary" type="submit" disabled={ssoSaving || !ssoFields.issuer.trim() || !ssoFields.clientId.trim() || !ssoFields.clientSecret} style={{ padding: "10px 24px", fontSize: 13 }}>
                 {ssoSaving ? "Saving..." : "Save SSO Configuration"}
               </button>
               {ssoType === "oidc" && (
@@ -1978,7 +1974,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
             </div>
 
             {ssoError && <p role="alert">{ssoError}</p>}
-          </div>
+          </form>
         </div>
       )}
 
@@ -1990,14 +1986,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           {roleError && <p role="alert" style={{ color: "var(--red)" }}>{roleError}</p>}
           {members.notice}
           {roles && roles.length > 0 && (
-            <div style={{ marginBottom: 20 }}>
-              <div className="table-header" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
-                <span>Email</span><span>Role</span><span>Action</span>
+            <div role="table" aria-label="Team Members" style={{ marginBottom: 20 }}>
+              <div role="row" className="table-header" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
+                <span role="columnheader">Email</span><span role="columnheader">Role</span><span role="columnheader">Action</span>
               </div>
               {roles.map((r) => (
-                <div key={r.email} className="table-row" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
-                  <span style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)", overflowWrap: "anywhere" }}>{r.email}</span>
-                  <span style={{
+                <div role="row" key={r.email} className="table-row" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
+                  <span role="cell" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)", overflowWrap: "anywhere" }}>{r.email}</span>
+                  <span role="cell" style={{
                     fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
                     textTransform: "uppercase", letterSpacing: "0.3px",
                     padding: "3px 10px", borderRadius: 4,
@@ -2007,7 +2003,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   }}>
                     {r.role}
                   </span>
-                  <span>
+                  <span role="cell">
                     <button
                       className="btn-ghost btn-sm"
                       style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 44, borderRadius: 4 }}
@@ -2023,28 +2019,32 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
           {/* Add member form */}
           {project.data && roles && !members.error && sso.data !== undefined && <div>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add Member</div>
-            <form onSubmit={e => { e.preventDefault(); void changeRole(newRoleEmail, newRole); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-              <input
-                className="input-field"
-                type="email" required placeholder="email@example.com"
-                value={newRoleEmail}
-                onChange={(e) => setNewRoleEmail(e.target.value)}
-                style={{ flex: "1 1 200px", minWidth: 0, minHeight: 44, fontSize: 16 }}
-                ref={memberEmail} aria-label="Member email"
-              />
-              <select
-                className="input-field"
-                value={newRole}
-                onChange={(e) => setNewRole(e.target.value)}
-                style={{ width: 120, minHeight: 44, fontSize: 16 }}
-                aria-label="Member role"
-              >
-                <option value="viewer">Viewer</option>
-                <option value="editor">Editor</option>
-                <option value="admin">Admin</option>
-                <option value="owner">Owner</option>
-              </select>
+            <form onSubmit={e => { e.preventDefault(); void changeRole(newRoleEmail, newRole); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
+              <label style={{ flex: "1 1 200px", minWidth: 0 }}>
+                <span className="field-label">Member email</span>
+                <input
+                  className="input-field"
+                  type="email" autoComplete="email" required placeholder="email@example.com"
+                  value={newRoleEmail}
+                  onChange={(e) => setNewRoleEmail(e.target.value)}
+                  style={{ minHeight: 44, fontSize: 16 }}
+                  ref={memberEmail}
+                />
+              </label>
+              <label style={{ width: 120 }}>
+                <span className="field-label">Member role</span>
+                <select
+                  className="input-field"
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value)}
+                  style={{ minHeight: 44, fontSize: 16 }}
+                >
+                  <option value="viewer">Viewer</option>
+                  <option value="editor">Editor</option>
+                  <option value="admin">Admin</option>
+                  <option value="owner">Owner</option>
+                </select>
+              </label>
               <button className="btn-primary" type="submit" disabled={changingRole || ssoSaving || !newRoleEmail.trim()} style={{ padding: "10px 20px", minHeight: 44, fontSize: 13 }}>
                 {changingRole ? "Saving…" : "Add or update"}
               </button>
@@ -2063,7 +2063,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           </div>
           <button
             className="btn-ghost btn-sm"
-            style={{ color: "var(--red)", borderColor: "rgba(239,68,68,0.4)", whiteSpace: "nowrap", minHeight: 0, borderRadius: 4 }}
+            style={{ color: "var(--red)", borderColor: "rgba(239,68,68,0.4)", whiteSpace: "nowrap", borderRadius: 4 }}
             disabled={deleting}
             onClick={deleteProject}
           >
@@ -2144,9 +2144,9 @@ function BillingPage({ token, user }: { token: string; user: User }) {
     <div className="rv">
       {/* Header */}
       <div style={{ marginBottom: 32 }}>
-        <h2 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
+        <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
           Billing & Subscription
-        </h2>
+        </h1>
         <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>
           Manage your subscription tier and billing from one central hub.
         </p>
@@ -2330,9 +2330,9 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
     <div className="rv">
       {/* Header */}
       <div style={{ marginBottom: 32 }}>
-        <h2 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
+        <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
           Account Settings
-        </h2>
+        </h1>
         <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>
           Manage your profile and developer credentials.
         </p>
@@ -2570,7 +2570,7 @@ export function App() {
     return (
       <>
         <style>{CSS}</style>
-        <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)" }}>
+        <div style={{ minHeight: "var(--viewport-height)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)" }}>
           {auth.status === "error" ? (
             <div role="alert">
               <p>{auth.message}</p>

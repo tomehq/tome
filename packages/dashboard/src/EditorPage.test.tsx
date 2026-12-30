@@ -37,6 +37,13 @@ async function openDraft(publish: () => Promise<Response>, save?: (body: { conte
   return screen.getByRole("button", { name: "Publish" });
 }
 
+it("keeps the editable document separate from the editor page heading", async () => {
+  await openDraft(vi.fn());
+  const draft = screen.getByRole("document", { name: "Page draft" });
+  expect(draft).toContainElement(screen.getByLabelText("Page content"));
+  expect(draft).not.toContainElement(screen.getByRole("heading", { name: "Editor", level: 1 }));
+});
+
 it("shows the API error, keeps the draft, and clears the error while retrying", async () => {
   const user = userEvent.setup();
   const error = "This file changed in GitHub. Use another path.";
@@ -247,7 +254,9 @@ it("inserts a slash command as literal MDX and saves the braces intact", async (
   const save = vi.fn().mockResolvedValue(Response.json({ revision: 5 }));
   const field = await withFiles(save);
   fireEvent.change(field, { target: { value: "{one}\n/tabs" } });
-  fireEvent.click(screen.getByRole("button", { name: "Tabs" }));
+  const command = screen.getByRole("button", { name: "Tabs" });
+  expect(command.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(command);
   fireEvent.click(screen.getByText("pages/two.mdx"));
   await screen.findByDisplayValue("{two}");
   expect(save).toHaveBeenCalledWith({ revision: 4, source: '{one}\n<Tabs items={["Tab 1", "Tab 2"]}>\n<Tab>\n\n</Tab>\n<Tab>\n\n</Tab>\n</Tabs>' });

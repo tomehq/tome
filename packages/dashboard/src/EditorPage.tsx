@@ -45,7 +45,7 @@ function NewPageModal({ onClose, onSubmit, busy, error, trigger }: {
         <form onSubmit={handleSubmit}>
           <label style={{ display: "block", marginBottom: 16 }}>
             <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Path inside the pages folder</span>
-            <input readOnly={busy} className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="guides/getting-started.md" autoCapitalize="none" autoCorrect="off" />
+            <input readOnly={busy} className="input-field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="guides/getting-started.md" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" />
           </label>
           <label style={{ display: "block", marginBottom: 24 }}>
             <span style={{ display: "block", fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", marginBottom: 6, fontWeight: 500 }}>Title</span>

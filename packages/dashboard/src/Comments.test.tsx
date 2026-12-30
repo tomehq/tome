@@ -51,6 +51,7 @@ it("posts, retries, replies and resolves without editing or saving the source", 
   click("Post comment");
   expect(await screen.findByText("Try again")).toBeVisible();
   expect(input).toHaveValue(text);
+  expect(input).toHaveAccessibleDescription("Try again");
   click("Post comment");
   await screen.findByText("1 open comment");
   expect(ids[0]).toBe(ids[1]);

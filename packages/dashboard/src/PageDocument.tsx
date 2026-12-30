@@ -22,6 +22,10 @@ function SourceEditor({ source, onChange }: { source: string; onChange: (value: 
     field.focus();
   }
   return <>
+    {commands.length > 0 && <div className="editor-actions source-commands" role="group" aria-label="Insert block">
+      {commands.map(command => <button key={command.name} className="btn-ghost"
+        onClick={() => insert(command.insertContent ?? templates[command.name])}>{command.label}</button>)}
+    </div>}
     <textarea spellCheck={false} aria-label="Page source" className="page-source" ref={input}
       value={source.replace(/\r\n?/g, "\n")}
       onClick={() => setSlash(undefined)}
@@ -32,10 +36,6 @@ function SourceEditor({ source, onChange }: { source: string; onChange: (value: 
         setSlash(field.value.slice(0, field.selectionStart).match(/(?:^|\n)(\/\w*)$/)?.[1]);
         onChange(applyTextEdit(source, field.value));
       }} />
-    {commands.length > 0 && <div className="editor-actions" aria-label="Insert block">
-      {commands.map(command => <button key={command.name} className="btn-ghost"
-        onClick={() => insert(command.insertContent ?? templates[command.name])}>{command.label}</button>)}
-    </div>}
   </>;
 }
 
@@ -111,7 +111,7 @@ export function PageDocument({ comments, source, onChange, onPendingChange, sync
       <Comments {...comments} selected={selected} jump={jump} />
       {!supported && <span>Source mode preserves syntax or formatting the visual editor could change.</span>}
     </div>
-    {doc ? <>
+    {doc ? <div role="document" aria-label="Page draft">
       <input className="input-field" aria-label="Page title" placeholder="Page title" value={doc.fields.title}
         onChange={e => onChange(doc.change("title", e.target.value))} />
       <textarea className="input-field" aria-label="Page description" placeholder="Page description (optional)"
@@ -123,7 +123,7 @@ export function PageDocument({ comments, source, onChange, onPendingChange, sync
           return body === undefined ? undefined : splitSource(latest, doc.suffix).joinRaw(body);
         })}
         onChange={markdown => onChange(doc.joinRaw(markdown))} />
-    </> : <SourceEditor source={source} onChange={onChange} />}
+    </div> : <SourceEditor source={source} onChange={onChange} />}
   </div>;
 }
 
