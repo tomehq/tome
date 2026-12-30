@@ -171,7 +171,7 @@ it.each([
   ["install -E react", "npm install -E react", "pnpm add -E react"],
   ["install --prod", "npm install --prod", "pnpm install --prod"],
   ["ci --omit=dev", "npm ci --omit=dev", "pnpm ci --omit=dev"],
-  ['run say "two  spaces"', 'npm run say "two  spaces"', 'pnpm say "two  spaces"'],
+  ['run say "two  spaces"', 'npm run say "two  spaces"', 'pnpm run say "two  spaces"'],
 ])("puts the package manager in front of %s", (command, npm, pnpm) => {
   const { container } = render(<PackageManager command={command} />);
   expect(container.querySelector("code")?.textContent).toBe(npm);
@@ -183,19 +183,32 @@ it.each([
   ["install", "npm install", "yarn install", "pnpm install", "bun install"],
   ["i", "npm i", "yarn install", "pnpm install", "bun install"],
   ["install foo", "npm install foo", "yarn add foo", "pnpm add foo", "bun add foo"],
+  ["install constructor", "npm install constructor", "yarn add constructor", "pnpm add constructor", "bun add constructor"],
   ["install -D foo", "npm install -D foo", "yarn add -D foo", "pnpm add -D foo", "bun add -D foo"],
   ["install --save-dev foo", "npm install --save-dev foo", "yarn add -D foo", "pnpm add -D foo", "bun add -D foo"],
   ["install -g foo", "npm install -g foo", "npm install -g foo", "pnpm add -g foo", "bun add -g foo"],
-  ["run dev", "npm run dev", "yarn dev", "pnpm dev", "bun run dev"],
+  ["install foo --save-dev", "npm install foo --save-dev", "yarn add foo -D", "pnpm add foo -D", "bun add foo -D"],
+  ["install foo --global", "npm install foo --global", "npm install foo --global", "pnpm add foo -g", "bun add foo -g"],
+  ["run dev", "npm run dev", "yarn run dev", "pnpm run dev", "bun run dev"],
+  ["run publish", "npm run publish", "yarn run publish", "pnpm run publish", "bun run publish"],
+  ["run dev -- --port 3000", "npm run dev -- --port 3000", "yarn run dev --port 3000", "pnpm run dev --port 3000", "bun run dev --port 3000"],
   ["exec foo", "npx foo", "yarn dlx foo", "pnpm dlx foo", "bunx foo"],
   ["npx foo", "npx foo", "yarn dlx foo", "pnpm dlx foo", "bunx foo"],
   ["create x@latest my-app", "npm create x@latest my-app", "yarn create x@latest my-app", "pnpm create x@latest my-app", "bun create x@latest my-app"],
+  ['run say "a -- b"', 'npm run say "a -- b"', 'yarn run say "a -- b"', 'pnpm run say "a -- b"', 'bun run say "a -- b"'],
+  ["create x app -- --template y", "npm create x app -- --template y", "yarn create x app --template y", "pnpm create x app --template y", "bun create x app --template y"],
+  ["init", "npm init", "yarn init", "pnpm init", "bun init"],
+  ["init -y", "npm init -y", "yarn init -y", "pnpm init -y", "bun init -y"],
+  ["init x app", "npm init x app", "yarn create x app", "pnpm create x app", "bun create x app"],
   ["uninstall foo", "npm uninstall foo", "yarn remove foo", "pnpm remove foo", "bun remove foo"],
   ["ci", "npm ci", "yarn install --frozen-lockfile", "pnpm install --frozen-lockfile", "bun install --frozen-lockfile"],
   ["npm config list", "npm config list", "npm config list", "npm config list", "npm config list"],
   ["npm install foo && npm run dev", ...Array(4).fill("npm install foo && npm run dev")],
   ["yarn add foo", ...Array(4).fill("yarn add foo")],
-  ["npm install --save-exact foo", ...Array(4).fill("npm install --save-exact foo")],
+  ...[
+    "npm install --save-exact foo", "npm install foo --legacy-peer-deps", "npm install --legacy-peer-deps",
+    "npm uninstall -g foo", "npm run dev --workspace=site", "npm init -w packages/docs", "npx -y foo",
+  ].map(command => [command, ...Array(4).fill(command)]),
 ])("shows working commands for %s", (input, ...expected) => {
   for (const command of /^(npm|npx|yarn) /.test(input) ? [input] : [input, "npm " + input]) {
     const { container, unmount } = render(<PackageManager command={command} />);

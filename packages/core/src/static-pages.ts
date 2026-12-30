@@ -1,3 +1,7 @@
+import rehypeRaw from "rehype-raw";
+import { unified } from "unified";
+import { visit } from "unist-util-visit";
+
 import { generateOgMetaTags } from "./og-image.js";
 import { getSiteAddress } from "./site-address.js";
 import type { Render } from "./renderer.js";
@@ -140,14 +144,15 @@ export function articleTag(config: TomeConfig, siteUrl: string, route: PageRoute
 function pageTags(config: TomeConfig, siteUrl: string, route?: PageRoute, html = "") {
   if (!route || route.frontmatter.hidden) return '<meta name="robots" content="noindex">';
 
-  // Respect the project's own head, regardless of attribute order or quoting.
+  // Respect the project's own tags.
   const existing = new Set<string>();
-  const head = html.split("</head>", 1)[0];
-  for (const tag of head.match(/<!--[\s\S]*?-->|<(?:meta|link)\b[^>]*>/gi) ?? []) {
-    if (tag.startsWith("<!--")) continue;
-    const key = tag.match(/\s(?:name|property|rel)\s*=\s*["']?([^"'\s>]+)/i)?.[1];
-    if (key) existing.add(key.toLowerCase());
-  }
+  const document = unified().use(rehypeRaw).runSync({ type: "root", children: [{ type: "raw", value: html }] });
+  visit(document, "element", ({ tagName, properties }) => {
+    if (tagName !== "meta" && tagName !== "link") return;
+    for (const key of [properties.name, properties.property, properties.rel].flat()) {
+      if (key) existing.add(String(key).toLowerCase());
+    }
+  });
   const tags = [generateOgMetaTags(route, config, null, existing)];
   // Without a base URL, "/" would name the root of whichever domain serves the site.
   const addressable = getSiteAddress(config).hasBaseUrl || route.urlPath !== "/";

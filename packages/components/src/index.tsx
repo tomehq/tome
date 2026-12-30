@@ -283,47 +283,55 @@ export function Accordion({ title, defaultOpen = false, children, style, ...prop
 // ── PACKAGE MANAGER ─────────────────────────────────────
 const managers = ["npm", "yarn", "pnpm", "bun"] as const;
 
+// These work the same way in every manager, except global installs in Yarn.
+const sharedFlags = new Map([["--save-dev", "-D"], ["--global", "-g"], ["-D", "-D"], ["-g", "-g"]]);
+
 function translateCommand(command: string, pm: typeof managers[number]): string {
   const input = command.replace(/^npm\s+/, "");
   const complete = input !== command;
   const [verb] = input.split(/\s/, 1);
   const rest = input.slice(verb.length).trim();
-  const [first] = rest.split(/\s/, 1);
   const npm = complete ? command : `npm ${command}`;
   const untranslated = complete || /^(npx|yarn|pnpm|bun|bunx)$/.test(verb) ? command : `${pm} ${command}`;
   // Only the first part of a chained command would be translated.
   if (complete && /[;&|\n]/.test(input)) return command;
+
+  // Other managers don't know npm's own options. After "--" they belong to the script.
+  const [npmPart] = rest.split(/\s--\s/, 1);
+  const hasNpmOptions = complete && /(^|\s)-/.test(npmPart);
 
   switch (verb) {
     case "i":
     case "install": {
       if (pm === "npm") return npm;
       if (!rest) return `${pm} install`;
-      const names = rest.slice(first.length).trim();
-      if (names && /^(-g|--global)$/.test(first)) {
-        // Modern Yarn has no global install command.
-        return pm === "yarn" ? npm : `${pm} add -g ${names}`;
-      }
-      if (names && /^(-D|--save-dev)$/.test(first)) return `${pm} add -D ${names}`;
-      if (complete && first.startsWith("-")) return command;
-      const hasPackage = rest.split(/\s+/).some(part => !part.startsWith("-"));
-      return `${pm} ${hasPackage ? "add" : "install"} ${rest}`;
+      const args = rest.split(/\s+/).map(arg => sharedFlags.get(arg) ?? arg);
+      const flags = args.filter(arg => arg.startsWith("-"));
+      const hasPackage = flags.length < args.length;
+      // Modern Yarn has no global install command.
+      if (pm === "yarn" && hasPackage && flags.includes("-g")) return npm;
+      if (complete && (!hasPackage || flags.some(flag => !sharedFlags.has(flag)))) return command;
+      return `${pm} ${hasPackage ? "add" : "install"} ${args.join(" ")}`;
     }
     case "ci":
       if (rest || pm === "npm") return untranslated;
       return `${pm} install --frozen-lockfile`;
     case "uninstall":
-      return pm === "npm" || !rest ? untranslated : `${pm} remove ${rest}`;
+      return pm === "npm" || !rest || hasNpmOptions ? untranslated : `${pm} remove ${rest}`;
     case "exec":
     case "npx":
-      if (!rest) return untranslated;
+      if (!rest || rest.startsWith("-") || hasNpmOptions) return untranslated;
       return `${{ npm: "npx", yarn: "yarn dlx", pnpm: "pnpm dlx", bun: "bunx" }[pm]} ${rest}`;
-    case "run":
-      if (!rest) return untranslated;
-      return `${{ npm: "npm run", yarn: "yarn", pnpm: "pnpm", bun: "bun run" }[pm]} ${rest}`;
     case "init":
+      if (!rest || rest === "-y") return `${pm} ${input}`;
+      if (rest.startsWith("-")) return untranslated;
+    // falls through: npm init <name> is npm create <name>
+    case "run":
     case "create":
-      return `${pm} ${input}`;
+      if (pm === "npm") return npm;
+      if (!rest || hasNpmOptions) return untranslated;
+      // Only npm needs "--" to pass options on. Quoted text stays as it is.
+      return `${pm} ${verb === "init" ? "create" : verb} ${rest.replace(/^([^"']*?)\s--(?=\s)/, "$1")}`;
     default:
       return untranslated;
   }

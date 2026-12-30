@@ -725,12 +725,12 @@ describe("vite-plugin generateBundle", () => {
       "pages/index.md": "---\ntitle: Welcome\n---\n# Start",
       "pages/guide.md": '---\ntitle: Guide\ndescription: "A & B guide"\n---\n# Guide',
       "index.html": `<html><head>
-        <!-- <meta property="og:description" content="Old draft"> -->
-        <meta name="description" content="Custom introduction">
+        <!-- <meta property="og:description" content="Old draft"> before </HEAD> -->
+        <meta content="Custom introduction for Node > 20 with name=search" name="description">
         <meta content="Custom title" property='og:title'>
         <meta name="twitter:card" content="summary_large_image">
         <link href="https://example.org/custom" rel="canonical">
-        </head><body><script type="module" src="/entry.js"></script></body></html>`,
+        </HEAD><body><script type="module" src="/entry.js"></script></body></html>`,
       "entry.js": 'import "virtual:tome/routes";',
     });
     await build({ root, configFile: false, plugins: tomePlugin({ root }), build: { outDir: "out" } });
