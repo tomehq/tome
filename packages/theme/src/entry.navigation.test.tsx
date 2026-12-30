@@ -63,6 +63,44 @@ it("preserves the project's home title, language and direction without i18n", as
   }
 });
 
+it("keeps the current Markdown and enhancements until the next page is ready", async () => {
+  history.replaceState(null, "", "/docs/");
+  document.title = "Home";
+  vi.resetModules();
+  const { default: App, loadCurrentPage } = await import("./entry.js");
+  const blocks = await import("./render-block.js");
+  const cleanup = vi.fn();
+  vi.spyOn(blocks, "renderBlock").mockImplementation(el => {
+    el.innerHTML = "<svg></svg>";
+    return cleanup;
+  });
+  const loader = await import("virtual:tome/page-loader");
+  const props = await loadCurrentPage();
+  render(<App {...props} initialPage={{
+    isMdx: false, frontmatter: { title: "Home" }, headings: [],
+    html: '<div class="tome-mermaid" data-mermaid="test"></div><pre><code>run</code></pre><a href="/docs/guide">Next guide</a>',
+  }} />);
+  const diagram = document.querySelector(".tome-mermaid svg")!;
+  const copy = screen.getByText("Copy");
+  let finish!: () => void;
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  vi.mocked(loader.default).mockImplementationOnce(async () => {
+    await ready;
+    return { default: { frontmatter: { title: "Next" }, headings: [], html: "<p>Arrived</p>" } };
+  });
+  fireEvent.click(screen.getByText("Next guide"));
+  expect(locationPath()).toBe("/docs/");
+  expect(document.title).toBe("Home");
+  expect(copy).toBeInTheDocument();
+  expect(diagram).toBeInTheDocument();
+  expect(cleanup).not.toHaveBeenCalled();
+  finish();
+  await screen.findByText("Arrived");
+  expect(locationPath()).toBe("/docs/guide");
+  expect(document.title).toBe("Next | Docs");
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
 it("restores the project title after returning to the first page of a site without an index", async () => {
   const { routes } = await import("virtual:tome/routes");
   const index = routes.shift()!;

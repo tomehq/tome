@@ -155,7 +155,6 @@ export async function loadInitialPage(id: string) {
 function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadInitialPage>>) {
   const [currentPageId, setCurrentPageId] = useState(initialPageId);
   const [pageData, setPageData] = useState<LoadedPage | null>(initialPage);
-  const [loading, setLoading] = useState(false);
   const [scrollTarget, setScrollTarget] = useState<{ hash: string }>();
 
   const [homeTitle] = useState(() =>
@@ -173,9 +172,6 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
   const navigateTo = useCallback(async (id: string, opts: NavigationOptions & { replace?: boolean } = {}) => {
     // Increment counter — this navigation's ID
     const navId = ++navCounterRef.current;
-
-    setLoading(true);
-
     const { search = "", hash = "" } = opts;
     const fullPath = pageIdToPath(id) + search + hash;
     let data: LoadedPage | null;
@@ -207,7 +203,6 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
 
     setCurrentPageId(id);
     setPageData(data);
-    setLoading(false);
     setScrollTarget({ hash });
   }, []);
 
@@ -228,11 +223,11 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
         ++navCounterRef.current;
         setCurrentPageId("");
         setPageData(null);
-        setLoading(false);
         setScrollTarget({ hash: "" });
         return;
       }
-      if (id === currentPageId && !loading) {
+      if (id === currentPageId) {
+        ++navCounterRef.current;
         setScrollTarget({ hash });
       } else {
         navigateTo(id, { replace: true, search, hash });
@@ -240,22 +235,21 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [currentPageId, loading, navigateTo]);
+  }, [currentPageId, navigateTo]);
 
   useEffect(() => {
-    if (loading || pageData?.isMdx) return;
+    if (pageData?.isMdx) return;
     if (config.math && document.querySelector(".katex")) ensureMathStyles();
     const blocks = document.querySelectorAll<HTMLElement>(".tome-mermaid[data-mermaid], .tome-math[data-math]");
     const cleanups = Array.from(blocks, renderBlock);
     return () => cleanups.forEach(remove => remove?.());
-  }, [pageData, loading]);
+  }, [pageData]);
 
   // Add copy buttons to all pre blocks (expressive code blocks)
   useEffect(() => {
-    if (loading) return;
     const cleanups = Array.from(document.querySelectorAll(".tome-content pre"), addCopyButton);
     return () => cleanups.forEach(remove => remove?.());
-  }, [pageData, loading]);
+  }, [pageData]);
 
   // Compute current version from route metadata
   const currentRoute = routes.find((r: any) => r.id === currentPageId);
@@ -285,10 +279,10 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
         routes={routes}
         currentPageId={currentPageId}
         scrollTarget={scrollTarget}
-        pageHtml={!pageData?.isMdx ? (loading ? "" : pageData?.html ?? (currentPageId ? "<p>Page not found</p>" : "")) : undefined}
+        pageHtml={!pageData?.isMdx ? (pageData?.html ?? (currentPageId ? "<p>Page not found</p>" : "")) : undefined}
         pageComponent={pageData?.isMdx ? pageData.component : undefined}
         mdxComponents={MDX_COMPONENTS}
-        pageTitle={pageData?.frontmatter.title || (loading ? "" : currentPageId ? "Not Found" : "Page not found")}
+        pageTitle={pageData?.frontmatter.title || (currentPageId ? "Not Found" : "Page not found")}
         pageDescription={pageData?.frontmatter.description}
         headings={pageData?.headings || []}
         tocEnabled={pageData?.frontmatter.toc !== false}

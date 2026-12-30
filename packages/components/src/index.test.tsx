@@ -5,6 +5,11 @@ import { Callout, Tabs, Tab, Card, CardGroup, Steps, Step, Accordion, PackageMan
 // ── Callout ───────────────────────────────────────────────
 
 describe("Callout", () => {
+  it("shows danger for older Docusaurus imports", () => {
+    render(<Callout type="error">Do not proceed</Callout>);
+    expect(screen.getByText("DANGER")).toBeInTheDocument();
+  });
+
   it("renders children", () => {
     render(<Callout>Some info text</Callout>);
     expect(screen.getByText("Some info text")).toBeInTheDocument();

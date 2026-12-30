@@ -24,6 +24,17 @@ beforeAll(() => {
   });
 });
 
+it("closes chat before opening search from the keyboard", async () => {
+  renderShell();
+  fireEvent.click(await screen.findByTestId("ai-chat-button"));
+  const panel = await screen.findByRole("dialog", { name: "Ask AI" });
+  fireEvent.keyDown(panel, { key: "k", metaKey: true });
+  expect(screen.getByRole("combobox", { name: "Search documentation" })).toHaveFocus();
+  expect(panel).not.toHaveAttribute("open");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.getByTestId("ai-chat-button")).toHaveFocus();
+});
+
 // ── Minimal Shell props ─────────────────────────────────
 
 const baseConfig = {
@@ -105,7 +116,7 @@ describe("AI Search in SearchModal", () => {
     await searchFor("Configure");
     const result = await screen.findByText("How to configure");
     const list = result.closest("button")!.parentElement!;
-    const ask = screen.getByRole("button", { name: "Ask AI: Configure" });
+    const ask = screen.getByRole("option", { name: "Ask AI: Configure" });
     expect(list.style.overflow).toBe("auto");
     expect(list).not.toContainElement(ask);
     expect(list.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -280,7 +291,7 @@ describe("AI Search in SearchModal", () => {
       expect(screen.getByText("How to configure")).toBeInTheDocument();
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Ask AI:/ })).not.toBeInTheDocument();
     expect(chatFetch).toHaveBeenCalledTimes(1);
   });
 
@@ -333,14 +344,14 @@ describe("AI Search in SearchModal", () => {
       await new Promise(r => setTimeout(r, 600));
     });
 
-    expect(screen.queryByRole("button", { name: /Ask AI:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Ask AI:/ })).not.toBeInTheDocument();
   });
 
   it("offers short questions too and sends only on click", async () => {
     renderShell();
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     fireEvent.change(screen.getByPlaceholderText("Search documentation..."), { target: { value: "hi" } });
-    const ask = await screen.findByRole("button", { name: "Ask AI: hi" });
+    const ask = await screen.findByRole("option", { name: "Ask AI: hi" });
     expect(chatFetch).toHaveBeenCalledTimes(1);
     fireEvent.click(ask);
     await screen.findByText("Search docs");

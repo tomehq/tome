@@ -421,7 +421,7 @@ export function convertDocusaurusContent(content: string): {
   //    :::tip      → <Callout type="tip">
   //    :::info     → <Callout type="info">
   //    :::warning  → <Callout type="warning">
-  //    :::danger   → <Callout type="error">
+  //    :::danger   → <Callout type="danger">
   //    :::caution  → <Callout type="warning">
   //    Optional title: :::note My Title → <Callout type="info" title="My Title">
   const admonitionMap: Record<string, string> = {
@@ -429,7 +429,7 @@ export function convertDocusaurusContent(content: string): {
     tip: 'tip',
     info: 'info',
     warning: 'warning',
-    danger: 'error',
+    danger: 'danger',
     caution: 'warning',
   };
 

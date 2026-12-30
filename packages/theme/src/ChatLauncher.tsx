@@ -1,7 +1,13 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AiChatProps } from "./AiChat.js";
+import { ErrorBoundary } from "./ErrorBoundary.js";
 
-const Chat = lazy(() => import("./AiChat.js"));
+// A remount after a failed import needs a fresh lazy loader.
+function ChatSession(props: AiChatProps) {
+  const [Chat] = useState(() => lazy(() => import("./AiChat.js")));
+  return <Suspense fallback={null}><Chat {...props} /></Suspense>;
+}
+
 type Availability = { available: boolean; saved?: boolean; missingKey?: string };
 const ttl = 3 * 60_000;
 const cache = new Map<string, Availability & { expires: number }>();
@@ -74,8 +80,12 @@ type LauncherProps = Pick<AiChatProps, "mobile" | "version" | "locale" | "onNavi
 
 export function ChatLauncher({ chat, ...props }: LauncherProps) {
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (chat.request === null) button.current?.focus({ preventScroll: true });
+  const [failed, setFailed] = useState(false);
+  useLayoutEffect(() => {
+    if (chat.request) setFailed(false);
+    if (chat.request === null) {
+      button.current?.focus({ preventScroll: true });
+    }
   }, [chat.request]);
 
   return <>
@@ -87,8 +97,15 @@ export function ChatLauncher({ chat, ...props }: LauncherProps) {
         boxShadow: "0 4px 16px #0002", cursor: "pointer", touchAction: "manipulation" }}>
       Ask AI
     </button>
-    {chat.request !== undefined && <Suspense fallback={null}>
-      <Chat {...props} onUnavailable={chat.unavailable} endpoint={chat.endpoint} saved={chat.saved} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
-    </Suspense>}
+    {failed && !chat.request ? (
+      <span role="alert" style={{
+        position: "fixed", insetInlineEnd: 20, bottom: "calc(72px + env(safe-area-inset-bottom))",
+        background: "var(--sf)", padding: 8, zIndex: 190,
+      }}>Chat couldn’t open. Try again.</span>
+    ) : chat.request !== undefined && (
+      <ErrorBoundary fallback={null} onError={() => { setFailed(true); chat.close(); }}>
+        <ChatSession {...props} onUnavailable={chat.unavailable} endpoint={chat.endpoint} saved={chat.saved} missingKey={chat.missingKey} request={chat.request} onClose={chat.close} />
+      </ErrorBoundary>
+    )}
   </>;
 }

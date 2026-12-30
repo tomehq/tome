@@ -17,6 +17,26 @@ beforeAll(() => {
   });
 });
 
+it("keeps navigation available after an article throws and resets on the next page", async () => {
+  function Broken(): never { throw new Error("Broken article"); }
+  const { renderToString } = await import("react-dom/server");
+  const navigate = vi.fn();
+  const props = { config: baseConfig, navigation, headings: [], onNavigate: navigate, allPages };
+  const broken = <Shell {...props} currentPageId="intro" pageTitle="Introduction" pageComponent={Broken} />;
+  expect(() => renderToString(broken)).toThrow("Broken article");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const view = render(broken);
+    expect(screen.getByRole("alert")).toHaveTextContent("This page couldn’t be displayed");
+    fireEvent.click(screen.getAllByText("Quick Start")[0]);
+    expect(navigate).toHaveBeenCalledWith("quickstart");
+    view.rerender(<Shell {...props} currentPageId="quickstart" pageTitle="Quick Start" pageHtml="<p>Working page</p>" />);
+    expect(screen.getByText("Working page")).toBeVisible();
+  } finally {
+    log.mockRestore();
+  }
+});
+
 // ── Shared fixtures ───────────────────────────────────────
 
 const baseConfig = {
@@ -333,7 +353,6 @@ describe("Shell accent override", () => {
 });
 
 // ── Algolia search (TOM-16) ──────────────────────────────
-
 describe("Shell Algolia search", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -353,6 +372,23 @@ describe("Shell Algolia search", () => {
       indexName: "test-index",
     },
   };
+
+  it("shows readers a way forward and logs the Algolia setup hint only once", async () => {
+    vi.doMock("@docsearch/react", () => { throw new Error("Missing package"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderShell({ config: algoliaConfig });
+      for (let i = 0; i < 2; i++) {
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        await act(async () => { await vi.dynamicImportSettled(); });
+        expect(screen.getByText("Search is unavailable. Browse the sidebar instead.")).toBeVisible();
+        fireEvent.keyDown(window, { key: "Escape" });
+      }
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Install @docsearch/react"));
+    } finally {
+      vi.doUnmock("@docsearch/react");
+    }
+  });
 
   it("renders Algolia search modal when provider is 'algolia'", async () => {
     renderShell({ config: algoliaConfig });
@@ -414,10 +450,70 @@ describe("Shell search", () => {
     });
   }
 
-  // Helper to get the search modal overlay (position: fixed with z-index 1000)
   function getSearchModal(container: HTMLElement) {
-    return container.querySelector('[style*="position: fixed"]') as HTMLElement;
+    return within(container).getByRole("dialog", { name: "Search documentation" });
   }
+
+  it("keeps keyboard focus in search, announces matches and restores the trigger", async () => {
+    renderShell({ allPages: searchPages });
+    const trigger = screen.getByText("Search...").closest("button")!;
+    trigger.focus();
+    fireEvent.click(trigger);
+    const input = screen.getByRole("combobox", { name: "Search documentation" });
+    expect(input).toHaveFocus();
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.change(input, { target: { value: "tion" } });
+    await searchSettled();
+    expect(screen.getByText("Showing title matches only.")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("2 results");
+    const list = screen.getByRole("listbox");
+    expect(input).toHaveAttribute("aria-controls", list.id);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    const option = within(list).getByRole("option", { selected: true });
+    expect(option).toHaveTextContent("Configuration");
+    expect(input).toHaveAttribute("aria-activedescendant", option.id);
+    fireEvent.change(input, { target: { value: "nonsense" } });
+    await searchSettled();
+    expect(screen.getByRole("status")).toHaveTextContent("No results found");
+    fireEvent.keyDown(input, { key: "Tab" });
+    const close = screen.getByRole("button", { name: "Close search" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(input).toHaveFocus();
+    fireEvent.click(close);
+    expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(trigger).toHaveFocus();
+  });
+
+  it("closes image zoom and the phone menu, then fits the visible keyboard area", () => {
+    const viewport = Object.assign(new EventTarget(), { height: 400, offsetTop: 10 });
+    vi.stubGlobal("visualViewport", viewport);
+    vi.stubGlobal("innerWidth", 390);
+    try {
+      const { container } = renderShell({ pageHtml: '<img src="/picture.png" alt="Picture">' });
+      fireEvent.click(screen.getByAltText("Picture"));
+      expect(container.querySelectorAll('img[src$="picture.png"]')).toHaveLength(2);
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      expect(container.querySelectorAll('img[src$="picture.png"]')).toHaveLength(1);
+      fireEvent.click(screen.getByLabelText("Close search"));
+      const menu = screen.getByLabelText("Open sidebar");
+      fireEvent.click(menu);
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      const search = screen.getByRole("dialog");
+      expect(search).toHaveAccessibleName("Search documentation");
+      expect(search).toHaveStyle({ height: "400px", top: "10px" });
+      viewport.height = 230;
+      viewport.dispatchEvent(new Event("resize"));
+      expect(search).toHaveStyle({ height: "230px" });
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(menu).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("opens search modal on Cmd+K", () => {
     renderShell({ allPages: searchPages });
