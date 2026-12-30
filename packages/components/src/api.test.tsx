@@ -43,17 +43,16 @@ describe("MethodBadge", () => {
 
   it("applies the correct background color for known methods", () => {
     const methods: Array<{ method: string; color: string }> = [
-      { method: "get", color: "rgb(34, 197, 94)" },
-      { method: "post", color: "rgb(59, 130, 246)" },
-      { method: "put", color: "rgb(245, 158, 11)" },
-      { method: "delete", color: "rgb(239, 68, 68)" },
-      { method: "patch", color: "rgb(167, 139, 250)" },
+      { method: "get", color: "var(--tome-green, #166534)" },
+      { method: "post", color: "var(--tome-blue, #1d4ed8)" },
+      { method: "put", color: "var(--tome-amber, #854d0e)" },
+      { method: "delete", color: "var(--tome-red, #b01919)" },
+      { method: "patch", color: "var(--tome-violet, #6d28d9)" },
     ];
 
     for (const { method, color } of methods) {
       const { unmount } = render(<MethodBadge method={method} />);
       const badge = screen.getByTestId("method-badge");
-      // jsdom normalizes hex colors to rgb
       expect(badge.style.background).toBe(color);
       unmount();
     }
@@ -63,7 +62,7 @@ describe("MethodBadge", () => {
     render(<MethodBadge method="trace" />);
     const badge = screen.getByTestId("method-badge");
     // #6b7280 normalized by jsdom
-    expect(badge.style.background).toBe("rgb(107, 114, 128)");
+    expect(badge.style.background).toBe("var(--tome-gray, #4b5563)");
   });
 });
 
@@ -180,12 +179,9 @@ describe("ResponseBlock", () => {
     );
     const badges = screen.getAllByTestId("status-badge");
 
-    // 2xx -> green (#22c55e -> rgb(34, 197, 94))
-    expect(badges[0].style.background).toBe("rgb(34, 197, 94)");
-    // 4xx -> amber (#f59e0b -> rgb(245, 158, 11))
-    expect(badges[1].style.background).toBe("rgb(245, 158, 11)");
-    // 5xx -> red (#ef4444 -> rgb(239, 68, 68))
-    expect(badges[2].style.background).toBe("rgb(239, 68, 68)");
+    expect(badges[0].style.background).toBe("var(--tome-green, #166534)");
+    expect(badges[1].style.background).toBe("var(--tome-amber, #854d0e)");
+    expect(badges[2].style.background).toBe("var(--tome-red, #b01919)");
   });
 });
 

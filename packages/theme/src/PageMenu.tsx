@@ -121,12 +121,12 @@ export function PageMenu({ urlPath, basePath }: { urlPath: string; basePath: str
 }
 
 export const pageMenuStyles = `
-.tome-page-menu { position: relative; margin-inline-start: auto; display: flex; border: 1px solid var(--bd); border-radius: 4px; font-size: 13px; background: var(--sf); }
+.tome-page-menu { position: relative; margin-inline-start: auto; display: flex; border: 1px solid var(--bd); border-radius: var(--radius, 4px); font-size: 13px; background: var(--sf); }
 .tome-page-menu :is(a, button) { font: inherit; color: var(--tx2); display: flex; align-items: center; padding: 0 12px; min-height: 34px; text-decoration: none; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 .tome-page-menu button { justify-content: center; min-width: 106px; }
 .tome-page-menu button + button { min-width: 34px; padding: 0; border-inline-start: 1px solid var(--bd); }
 .tome-page-menu [role=status] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.tome-page-menu [role=menu] { position: absolute; z-index: 10; inset-inline-end: 0; top: calc(100% + 4px); width: 204px; padding: 4px; border-radius: 6px; background: var(--sf); border: 1px solid var(--bd); box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.tome-page-menu [role=menu] { position: absolute; z-index: 10; inset-inline-end: 0; top: calc(100% + 4px); width: 204px; padding: 4px; border-radius: var(--radius, 6px); background: var(--sf); border: 1px solid var(--bd); box-shadow: 0 6px 20px rgba(0,0,0,.12); }
 .tome-page-menu [aria-disabled] { color: var(--txM); cursor: default; }
 .tome-page-menu small { display: block; border-top: 1px solid var(--bd); padding: 10px 12px; color: var(--tx2); font-size: 12px; line-height: 1.5; }
 .tome-page-menu :focus-visible { outline: 2px solid var(--tx); outline-offset: -2px; }

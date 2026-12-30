@@ -1,3 +1,4 @@
+import { statusColor, tint } from "./status.js";
 import { Fragment, useState } from "react";
 import { useComponentStyles } from "./interactions.js";
 import { apiNavStyles, useApiNav } from "./api-nav.js";
@@ -69,13 +70,13 @@ export interface ApiManifest {
 // ── METHOD BADGE ────────────────────────────────────────
 
 const methodColors: Record<string, string> = {
-  get: "#22c55e",
-  post: "#3b82f6",
-  put: "#f59e0b",
-  delete: "#ef4444",
-  patch: "#a78bfa",
-  head: "#6b7280",
-  options: "#6b7280",
+  get: statusColor.green,
+  post: statusColor.blue,
+  put: statusColor.amber,
+  delete: statusColor.red,
+  patch: statusColor.violet,
+  head: statusColor.gray,
+  options: statusColor.gray,
 };
 
 export interface MethodBadgeProps {
@@ -83,7 +84,7 @@ export interface MethodBadgeProps {
 }
 
 export function MethodBadge({ method }: MethodBadgeProps) {
-  const color = methodColors[method.toLowerCase()] || "#6b7280";
+  const color = methodColors[method.toLowerCase()] || statusColor.gray;
   return (
     <span
       data-testid="method-badge"
@@ -95,7 +96,7 @@ export function MethodBadge({ method }: MethodBadgeProps) {
         fontWeight: 700,
         fontFamily: "var(--font-code, monospace)",
         textTransform: "uppercase",
-        color: "#fff",
+        color: "var(--bg)",
         background: color,
         letterSpacing: "0.05em",
       }}
@@ -168,8 +169,8 @@ export function ParameterTable({ parameters }: ParameterTableProps) {
                     padding: "1px 6px",
                     borderRadius: 3,
                     fontSize: 11,
-                    background: param.in === "path" ? "var(--ac)" + "22" : "var(--sf)",
-                    color: param.in === "path" ? "var(--ac)" : "var(--txM)",
+                    background: param.in === "path" ? "var(--acD)" : "var(--sf)",
+                    color: param.in === "path" ? "var(--acT)" : "var(--txM)",
                   }}
                 >
                   {param.in}
@@ -184,8 +185,8 @@ export function ParameterTable({ parameters }: ParameterTableProps) {
                       borderRadius: 3,
                       fontSize: 11,
                       fontWeight: 600,
-                      background: "#ef444422",
-                      color: "#ef4444",
+                      background: tint(statusColor.red),
+                      color: statusColor.red,
                     }}
                   >
                     required
@@ -234,8 +235,8 @@ export function RequestBodyBlock({ requestBody }: RequestBodyBlockProps) {
               borderRadius: 3,
               fontSize: 11,
               fontWeight: 600,
-              background: "#ef444422",
-              color: "#ef4444",
+              background: tint(statusColor.red),
+              color: statusColor.red,
             }}
           >
             required
@@ -253,7 +254,7 @@ export function RequestBodyBlock({ requestBody }: RequestBodyBlockProps) {
             background: "var(--cdBg)",
             color: "var(--cdTx)",
             padding: 16,
-            borderRadius: 6,
+            borderRadius: "var(--radius, 6px)",
             fontSize: 12,
             fontFamily: "var(--font-code, monospace)",
             overflow: "auto",
@@ -270,11 +271,11 @@ export function RequestBodyBlock({ requestBody }: RequestBodyBlockProps) {
 
 // ── RESPONSE BLOCK ──────────────────────────────────────
 
-function statusColor(code: string): string {
-  if (code.startsWith("2")) return "#22c55e";
-  if (code.startsWith("4")) return "#f59e0b";
-  if (code.startsWith("5")) return "#ef4444";
-  return "#6b7280";
+function responseColor(code: string): string {
+  if (code.startsWith("2")) return statusColor.green;
+  if (code.startsWith("4")) return statusColor.amber;
+  if (code.startsWith("5")) return statusColor.red;
+  return statusColor.gray;
 }
 
 export interface ResponseBlockProps {
@@ -286,13 +287,13 @@ export function ResponseBlock({ responses }: ResponseBlockProps) {
   return (
     <div style={{ marginBottom: 16 }}>
       {responses.map((res, i) => {
-        const color = statusColor(res.statusCode);
+        const color = responseColor(res.statusCode);
         return (
           <div
             key={`${res.statusCode}-${i}`}
             style={{
               border: "1px solid var(--bd)",
-              borderRadius: 6,
+              borderRadius: "var(--radius, 6px)",
               marginBottom: 8,
               overflow: "hidden",
             }}
@@ -314,7 +315,7 @@ export function ResponseBlock({ responses }: ResponseBlockProps) {
                   fontSize: 12,
                   fontWeight: 700,
                   fontFamily: "var(--font-code, monospace)",
-                  color: "#fff",
+                  color: "var(--bg)",
                   background: color,
                 }}
               >
@@ -390,7 +391,7 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
       id={endpointId}
       style={{
         border: "1px solid var(--bd)",
-        borderRadius: 8,
+        borderRadius: "var(--radius, 8px)",
         marginBottom: 12,
         overflow: "hidden",
         scrollMarginTop: 24,
@@ -435,8 +436,8 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
               borderRadius: 3,
               fontSize: 10,
               fontWeight: 700,
-              background: "#f59e0b33",
-              color: "#f59e0b",
+              background: tint(statusColor.amber),
+              color: statusColor.amber,
               textTransform: "uppercase",
               letterSpacing: "0.05em",
             }}
@@ -635,7 +636,7 @@ export function ApiReference({ manifest, embedded, baseUrl, showPlayground, play
                           fontSize: 9,
                           fontWeight: 700,
                           fontFamily: "var(--font-code, monospace)",
-                          color: methodColors[ep.method] || "#6b7280",
+                          color: methodColors[ep.method] || statusColor.gray,
                           width: 36,
                           textTransform: "uppercase",
                         }}

@@ -260,7 +260,7 @@ describe("Landing page preferences and feedback", () => {
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
     fireEvent.click(screen.getByRole("button", { name: "Light mode" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
-    expect(localStorage.getItem("theme")).toBe("light");
+    expect(localStorage.getItem("tome-theme")).toBe("light");
   });
 
   it("keeps a complete domain still for reduced motion", () => {

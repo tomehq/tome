@@ -64,7 +64,7 @@ Tome converts MDX to Markdown without running JavaScript. Dynamic content may be
 | `fonts.heading` | `string` | — | Heading font family |
 | `fonts.body` | `string` | — | Body font family |
 | `fonts.code` | `string` | — | Code font family |
-| `radius` | `string` | — | Border radius (e.g., `"8px"`) |
+| `radius` | `string` \| `number` | Varies by component | Corner radius as a CSS length (`"8px"`) or pixels (`8`) |
 
 ## NavigationGroup
 

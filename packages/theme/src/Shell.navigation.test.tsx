@@ -78,6 +78,23 @@ describe.each(["Banner", "Top nav"])("%s links", (label) => {
 });
 
 describe("links in page content", () => {
+  it.each([["target", "_blank"], ["target", "preview"], ["download", ""]])(
+    "lets the browser handle internal links with %s=%s", (attribute, value) => {
+      const onNavigate = renderLinks();
+      const link = screen.getByText("Markdown");
+      link.setAttribute(attribute, value);
+      const observe = vi.fn((event: Event) => {
+        const intercepted = event.defaultPrevented;
+        event.preventDefault();
+        return intercepted;
+      });
+      document.addEventListener("click", observe, { once: true });
+      fireEvent.click(link);
+      expect(observe).toHaveReturnedWith(false);
+      expect(onNavigate).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["/docs/manual.pdf?download=1#page=2", "/docs/assets/file%2Ezip"])(
     "lets the browser open %s", link => {
       const onNavigate = renderLinks();

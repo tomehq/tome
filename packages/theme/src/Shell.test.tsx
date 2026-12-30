@@ -1,6 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within, act } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { Accordion, Tabs, Tab } from "@tomehq/components";
 import { Shell } from "./Shell.js";
 
 // ── jsdom matchMedia mock ─────────────────────────────────
@@ -19,7 +21,6 @@ beforeAll(() => {
 
 it("keeps navigation available after an article throws and resets on the next page", async () => {
   function Broken(): never { throw new Error("Broken article"); }
-  const { renderToString } = await import("react-dom/server");
   const navigate = vi.fn();
   const props = { config: baseConfig, navigation, headings: [], onNavigate: navigate, allPages };
   const broken = <Shell {...props} currentPageId="intro" pageTitle="Introduction" pageComponent={Broken} />;
@@ -195,9 +196,81 @@ describe("Shell sidebar toggle", () => {
   });
 });
 
+it("uses the requested defaults on the server and keeps controls interactive", () => {
+  const view = <>
+    <Tabs items={["One", "Two"]} defaultValue="Two"><Tab>A</Tab><Tab>B</Tab></Tabs>
+    <Tabs items={["Three", "Four"]} defaultValue="Missing"><Tab>C</Tab><Tab>D</Tab></Tabs>
+    <Accordion defaultOpen title="More">Extra</Accordion>
+  </>;
+  const html = document.createElement("div");
+  html.innerHTML = renderToString(view);
+  expect([...html.querySelectorAll('[aria-selected="true"]')].map(t => t.textContent)).toEqual(["Two", "Three"]);
+  expect(html.querySelector(".tome-label")).toHaveAttribute("aria-expanded", "true");
+  render(view);
+  expect(screen.getByText("B")).toBeVisible();
+  fireEvent.click(screen.getByText("One"));
+  expect(screen.getByText("A")).toBeVisible();
+  fireEvent.click(screen.getByText("More"));
+  expect(screen.queryByText("Extra")).toBeNull();
+});
+
+it("opens a custom aside inside the phone navigation dialog", () => {
+  vi.stubGlobal("innerWidth", 390);
+  try {
+    renderShell({ overrides: { Sidebar: () => <aside>Custom menu</aside> } });
+    fireEvent.click(screen.getByLabelText("Open sidebar"));
+    const menu = screen.getByRole("dialog", { name: "Site navigation" });
+    expect(within(menu).getByText("Custom menu")).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("hides the version with the Tome credit", () => {
+  renderShell({ config: { ...baseConfig, branding: { powered: false } } });
+  expect(screen.queryByText(/^v\d+\.\d+\.\d+/)).toBeNull();
+  expect(screen.queryByText(/Built with/)).toBeNull();
+});
+
 // ── Theme mode ────────────────────────────────────────────
 
 describe("Shell theme mode", () => {
+  it("restores the reader's choice and clears it when they choose the default", () => {
+    const config = { ...baseConfig, theme: { mode: "auto" } };
+    try {
+      const view = renderShell({ config });
+      fireEvent.click(screen.getByLabelText("Switch to dark mode"));
+      expect(localStorage.getItem("tome-theme")).toBe("dark");
+      view.unmount();
+      renderShell({ config });
+      expect(document.documentElement).toHaveClass("dark");
+      fireEvent.click(screen.getByLabelText("Switch to light mode"));
+      expect(localStorage.getItem("tome-theme")).toBeNull();
+      expect(document.documentElement).not.toHaveClass("dark");
+    } finally {
+      localStorage.removeItem("tome-theme");
+    }
+  });
+
+  it("keeps a fixed light site light when dark was chosen elsewhere on the domain", () => {
+    localStorage.setItem("tome-theme", "dark");
+    try {
+      renderShell({ config: { ...baseConfig, theme: { mode: "light" } } });
+      expect(document.documentElement).not.toHaveClass("dark");
+    } finally {
+      localStorage.removeItem("tome-theme");
+    }
+  });
+
+  it("sets a custom radius in pixels and uses a readable foreground for dark accents", () => {
+    const { container } = renderShell({ config: {
+      ...baseConfig, theme: { radius: 8, accent: "#1d4ed8", mode: "dark" },
+    } });
+    const root = container.querySelector<HTMLElement>(".tome-grain")!;
+    expect(root.style.getPropertyValue("--radius")).toBe("8px");
+    expect(root.style.getPropertyValue("--dark-acF")).toBe("#fff");
+  });
+
   it("does NOT render dark mode toggle when mode is 'light'", () => {
     const { container } = renderShell({
       config: { ...baseConfig, theme: { preset: "amber", mode: "light" } },

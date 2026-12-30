@@ -20,19 +20,38 @@ function hexToRgb(hex: string): [number, number, number] | null {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function buildAccentOverride(hex: string, isDark: boolean) {
+function luminance(rgb: number[]) {
+  const [r, g, b] = rgb.map(value => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function accentForeground(hex: string) {
+  const value = luminance(hexToRgb(hex)!) + 0.05;
+  return 1.05 / value > value / (luminance([3, 3, 3]) + 0.05) ? "#fff" : "#030303";
+}
+
+function buildAccentOverride(hex: string, isDark: boolean, surfaces: string[]) {
   const rgb = hexToRgb(hex);
   if (!rgb) return null;
-  const [r, g, b] = rgb;
-  // Dim variant: low-opacity fill
-  const acD = `rgba(${r},${g},${b},${isDark ? 0.12 : 0.08})`;
-  // Hover variant: slightly lighter in dark, darker in light
-  const factor = isDark ? 1.15 : 0.85;
-  const tr = Math.min(255, Math.round(r * factor));
-  const tg = Math.min(255, Math.round(g * factor));
-  const tb = Math.min(255, Math.round(b * factor));
-  const acT = `rgb(${tr},${tg},${tb})`;
-  return { ac: hex, acD, acT };
+  const alpha = isDark ? 0.12 : 0.08;
+  const acD = `rgba(${rgb.join(",")},${alpha})`;
+
+  // Keep the existing tint unless it fails on the callout or path label.
+  const backgrounds = surfaces.map(surface => luminance(hexToRgb(surface)!.map(
+    (channel, i) => channel * (1 - alpha) + rgb[i] * alpha,
+  )) + 0.05);
+  const limit = isDark ? Math.max(...backgrounds) * 4.5 : Math.min(...backgrounds) / 4.5;
+  const tint = rgb.map(c => Math.min(255, Math.round(c * (isDark ? 1.15 : 0.85))));
+  let text = tint;
+  for (let step = 1; step <= 10; step++) {
+    const value = luminance(text) + 0.05;
+    if (isDark ? value >= limit : value <= limit) break;
+    text = tint.map(c => Math.round(c + ((isDark ? 255 : 0) - c) * step / 10));
+  }
+  return { ac: hex, acD, acT: `rgb(${text.join(",")})` };
 }
 
 // ── ICONS ────────────────────────────────────────────────
@@ -144,7 +163,7 @@ function AlgoliaSearchModal({
         justifyContent: "center", paddingTop: "12vh",
       }}>
         <div onClick={e => e.stopPropagation()} style={{
-          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 12,
+          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 12px)",
           width: "100%", maxWidth: 520, boxShadow: "0 24px 80px rgba(0,0,0,0.4)",
           padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14,
         }}>
@@ -163,7 +182,7 @@ function AlgoliaSearchModal({
         justifyContent: "center", paddingTop: "12vh",
       }}>
         <div style={{
-          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 12,
+          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 12px)",
           width: "100%", maxWidth: 520, boxShadow: "0 24px 80px rgba(0,0,0,0.4)",
           padding: "32px 18px", textAlign: "center", color: "var(--txM)", fontSize: 14,
         }}>
@@ -309,7 +328,7 @@ interface ShellProps {
     name: string;
     logo?: string | { light: string; dark: string };
     pageMenu?: boolean;
-    theme?: { preset?: string; mode?: string; accent?: string; fonts?: { heading?: string; body?: string; code?: string } };
+    theme?: { preset?: string; mode?: string; accent?: string; radius?: string | number; fonts?: { heading?: string; body?: string; code?: string } };
     search?: { provider?: string; ai?: boolean; appId?: string; apiKey?: string; indexName?: string };
     ai?: { enabled?: boolean; provider?: "openai" | "anthropic" | "custom"; model?: string; apiKeyEnv?: string };
     toc?: { enabled?: boolean; depth?: number };
@@ -379,7 +398,10 @@ export function Shell({
   const themeMode = config.theme?.mode || "auto";
 
   // Use the same initial layout on the server and during hydration.
-  const [isDark, setDark] = useState(themeMode === "dark");
+  const [preference, setPreference] = useState<boolean | null>(null);
+  const [systemDark, setSystemDark] = useState(false);
+  const defaultDark = themeMode === "auto" ? systemDark : themeMode === "dark";
+  const isDark = preference ?? defaultDark;
   const [mobile, setMobile] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -453,39 +475,44 @@ export function Shell({
   const [mounted, setMounted] = useState(false);
 
   const preset = (config.theme?.preset || "amber") as PresetName;
-  const baseTokens = THEME_PRESETS[preset]?.[isDark ? "dark" : "light"] || THEME_PRESETS.amber.dark;
-
-  // TOM-12: Custom accent color override
-  const accentOverride = config.theme?.accent
-    ? buildAccentOverride(config.theme.accent, isDark)
-    : null;
-
-  const t = accentOverride
-    ? { ...baseTokens, ...accentOverride }
-    : baseTokens;
+  const palette = THEME_PRESETS[preset] ?? THEME_PRESETS.amber;
+  const accent = config.theme?.accent;
 
   // TOM-12: Custom font override
-  const presetFonts = THEME_PRESETS[preset]?.fonts || THEME_PRESETS.amber.fonts;
+  const presetFonts = palette.fonts;
   const fonts = {
     heading: config.theme?.fonts?.heading || presetFonts.heading,
     body: config.theme?.fonts?.body || presetFonts.body,
     code: config.theme?.fonts?.code || presetFonts.code,
   };
 
-  // TOM-12: Listen to system preference changes when mode is "auto"
   useLayoutEffect(() => {
+    // Fixed modes have no switch, so a saved choice only counts in "auto".
     if (themeMode !== "auto") return;
+    try {
+      const saved = localStorage.getItem("tome-theme");
+      if (saved === "dark" || saved === "light") setPreference(saved === "dark");
+    } catch {}
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    setDark(mq.matches);
-    const handler = (e: MediaQueryListEvent) => setDark(e.matches);
+    setSystemDark(mq.matches);
+    const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
   }, [themeMode]);
 
-  // Sync dark mode class on <html> so global CSS selectors (e.g. Shiki dual-theme) work
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
-  }, [isDark]);
+  function setDark(value: React.SetStateAction<boolean>) {
+    const dark = typeof value === "function" ? value(isDark) : value;
+    setPreference(dark === defaultDark ? null : dark);
+    if (themeMode !== "auto") return;
+    try {
+      if (dark === defaultDark) localStorage.removeItem("tome-theme");
+      else localStorage.setItem("tome-theme", dark ? "dark" : "light");
+    } catch {}
+  }
+
+  useLayoutEffect(() => {
+    if (mounted) document.documentElement.classList.toggle("dark", isDark);
+  }, [mounted, isDark]);
 
   useLayoutEffect(() => {
     setMounted(true);
@@ -577,6 +604,8 @@ export function Shell({
     const handler = (e: MouseEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const anchor = (e.target as HTMLElement).closest(".tome-content a");
+      const target = anchor?.getAttribute("target");
+      if (anchor?.hasAttribute("download") || (target && target.toLowerCase() !== "_self")) return;
       const href = anchor?.getAttribute("href");
       if (!href || href.startsWith("#") || isExternalHref(href)) return;
       if (isFileLink(href) && !matchRoute(parseInternalHref(href, basePath).id, routes ?? [])) return;
@@ -780,18 +809,22 @@ export function Shell({
   }
 
   const cssVars: Record<string, string> = {
-    "--bg": t.bg, "--sf": t.sf, "--sfH": t.sfH, "--bd": t.bd,
-    "--tx": t.tx, "--tx2": t.tx2, "--txM": t.txM,
-    "--ac": t.ac, "--acD": t.acD, "--acT": t.acT,
-    "--cdBg": t.cdBg, "--cdTx": t.cdTx, "--sbBg": t.sbBg, "--hdBg": t.hdBg,
     "--font-heading": `"${fonts.heading}", serif`,
     "--font-body": `"${fonts.body}", sans-serif`,
     "--font-code": `"${fonts.code}", monospace`,
   };
 
-  const dark = { ...(THEME_PRESETS[preset] ?? THEME_PRESETS.amber).dark,
-    ...(config.theme?.accent && buildAccentOverride(config.theme.accent, true)) };
-  for (const [key, value] of Object.entries(dark)) cssVars["--dark-" + key] = value;
+  const radius = config.theme?.radius;
+  if (radius !== undefined) cssVars["--radius"] = typeof radius === "number" ? `${radius}px` : radius;
+
+  // Both palettes must be available before React hydrates, even on fixed-mode sites.
+  for (const mode of ["light", "dark"] as const) {
+    const base = palette[mode];
+    const tokens = { ...base, ...(accent && buildAccentOverride(accent, mode === "dark", [base.bg, base.sf])) };
+    const prefix = mode === "dark" ? "--dark-" : "--";
+    for (const [key, value] of Object.entries(tokens)) cssVars[prefix + key] = value;
+    cssVars[prefix + "acF"] = accentForeground(tokens.ac);
+  }
 
   const PageComponent = pageComponent;
   function navigationLinkProps(href: string): React.AnchorHTMLAttributes<HTMLAnchorElement> {
@@ -824,6 +857,20 @@ export function Shell({
     closeSearch();
   }
 
+  const customSidebar = overrides?.Sidebar && (
+    <overrides.Sidebar
+      config={config}
+      navigation={navigation}
+      currentPageId={currentPageId}
+      onNavigate={onNavigate}
+      mobile={mobile}
+      sbOpen={sbOpen}
+      setSbOpen={setSb}
+      versioning={versioning}
+      currentVersion={currentVersion}
+    />
+  );
+
   return (
     <div dir={dir} data-mode={themeMode} className="tome-grain" style={{ display: "flex", flexDirection: "column", ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100dvh", overflow: "clip" }}>
       <style dangerouslySetInnerHTML={{ __html: mobileMenuStyles + pageMenuStyles + readerStyles }} />
@@ -831,14 +878,14 @@ export function Shell({
       {config.banner?.text && !bannerDismissed && (
         <div className="tome-banner" style={{
           display: "flex", alignItems: "center", justifyContent: "center", gap: 12,
-          background: "var(--ac)", color: "#fff", padding: "8px 16px",
+          background: "var(--ac)", color: "var(--acF, #fff)", padding: "8px 16px",
           fontSize: 13, fontFamily: "var(--font-body)", fontWeight: 500, textAlign: "center",
           width: "100%", boxSizing: "border-box",
         }}>
           {config.banner.link ? (
             <a
               {...navigationLinkProps(config.banner.link)}
-              style={{ color: "#fff", textDecoration: "underline" }}
+              style={{ color: "var(--acF, #fff)", textDecoration: "underline" }}
             >
               {config.banner.text}
             </a>
@@ -855,7 +902,7 @@ export function Shell({
                 } catch {}
               }}
               aria-label="Dismiss banner"
-              style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: 0, opacity: 0.8 }}
+              style={{ background: "none", border: "none", color: "var(--acF, #fff)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: 0 }}
             >
               &times;
             </button>
@@ -865,20 +912,9 @@ export function Shell({
 
       <div className="tome-layout" style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, minHeight: 0 }}>
         {/* Sidebar */}
-        {overrides?.Sidebar ? (
-          <overrides.Sidebar
-            config={config}
-            navigation={navigation}
-            currentPageId={currentPageId}
-            onNavigate={onNavigate}
-            mobile={mobile}
-            sbOpen={sbOpen}
-            setSbOpen={setSb}
-            versioning={versioning}
-            currentVersion={currentVersion}
-          />
-        ) : (
+        {customSidebar && !mobile ? customSidebar : (
         <Sidebar trigger={sidebarToggle} mobile={mobile} rtl={isRtl} open={sbOpen} onClose={closeMobileMenu}>
+        {customSidebar ?? <>
           <a href={basePath.replace(/\/$/, "") + "/"} style={{ padding: "18px 20px", paddingInlineEnd: mobile ? 56 : 20, display: "flex", alignItems: "baseline", gap: 6, borderBottom: "1px solid var(--bd)", textDecoration: "none", color: "inherit" }}>
             {logo ? <img src={logo} alt={config.name} style={{ maxWidth: "100%", height: 28, objectFit: "contain" }} /> : (
               <>
@@ -893,7 +929,7 @@ export function Shell({
           <div className="tome-js" style={{ padding: "12px 14px" }}>
             <button onClick={openSearch} style={{
               display: "flex", alignItems: "center", gap: 8, width: "100%",
-              background: "var(--cdBg)", border: "1px solid var(--bd)", borderRadius: 2,
+              background: "var(--cdBg)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
               padding: "8px 12px", cursor: "pointer", color: "var(--txM)", fontSize: 12.5,
               fontFamily: "var(--font-body)",
             }}>
@@ -953,9 +989,12 @@ export function Shell({
                 {isDark ? <SunIcon /> : <MoonIcon />}
               </button>
             ) : <div />}
-            {config.branding?.powered !== false && <span style={{ fontSize: 11, color: "var(--txM)", letterSpacing: 0.2 }}>Built with {"\u2661"} by Tome</span>}
-            <span style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)" }}>{typeof __TOME_VERSION__ !== "undefined" && __TOME_VERSION__ ? `v${__TOME_VERSION__}` : "v0.1.0"}</span>
+            {config.branding?.powered !== false && <>
+              <span style={{ fontSize: 11, color: "var(--txM)", letterSpacing: 0.2 }}>Built with {"\u2661"} by Tome</span>
+              <span style={{ fontFamily: "var(--font-code)", fontSize: 10, color: "var(--txM)" }}>{typeof __TOME_VERSION__ !== "undefined" && __TOME_VERSION__ ? `v${__TOME_VERSION__}` : "v0.1.0"}</span>
+            </>}
           </div>
+        </>}
         </Sidebar>
         )}
 
@@ -1068,7 +1107,7 @@ export function Shell({
                   onClick={() => setVersionDropdown(o => !o)}
                   style={{
                     display: "flex", alignItems: "center", gap: 6,
-                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
+                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                     padding: "5px 10px", cursor: "pointer", color: "var(--tx2)", fontSize: 12,
                     fontFamily: "var(--font-code)",
                   }}
@@ -1082,7 +1121,7 @@ export function Shell({
                     data-testid="version-dropdown"
                     style={{
                       position: "absolute", top: "100%", insetInlineEnd: 0, marginTop: 4,
-                      background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
+                      background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                       boxShadow: "0 8px 32px rgba(0,0,0,0.2)", overflow: "hidden", zIndex: 100,
                       minWidth: 120,
                     }}
@@ -1119,7 +1158,7 @@ export function Shell({
                   onClick={() => setLocaleDropdown(o => !o)}
                   style={{
                     display: "flex", alignItems: "center", gap: 6,
-                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
+                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                     padding: "5px 10px", cursor: "pointer", color: "var(--tx2)", fontSize: 12,
                     fontFamily: "var(--font-body)",
                   }}
@@ -1133,7 +1172,7 @@ export function Shell({
                     data-testid="language-dropdown"
                     style={{
                       position: "absolute", top: "100%", insetInlineEnd: 0, marginTop: 4,
-                      background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
+                      background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                       boxShadow: "0 8px 32px rgba(0,0,0,0.2)", overflow: "hidden", zIndex: 100,
                       minWidth: 120,
                     }}
@@ -1233,7 +1272,7 @@ export function Shell({
                   )}
                 </div>
                 {isDraft && (
-                  <div data-testid="draft-banner" style={{ background: "#fef3c7", color: "#92400e", padding: "8px 16px", borderRadius: 6, fontSize: 13, marginBottom: 16 }}>
+                  <div data-testid="draft-banner" style={{ background: "color-mix(in srgb, var(--tome-amber) 10%, transparent)", color: "var(--tome-amber)", padding: "8px 16px", borderRadius: "var(--radius, 6px)", fontSize: 13, marginBottom: 16 }}>
                     Draft — This page is only visible in development
                   </div>
                 )}
@@ -1331,7 +1370,7 @@ export function Shell({
                         placeholder="Tell us more..."
                         style={{
                           minWidth: 0, flex: 1, padding: "6px 10px", fontSize: 16, fontFamily: "var(--font-body)",
-                          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 2,
+                          background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                           color: "var(--tx)",
                         }}
                       />
@@ -1339,7 +1378,7 @@ export function Shell({
                         type="submit"
                         data-testid="feedback-submit"
                         style={{
-                          background: "none", border: "1px solid var(--bd)", borderRadius: 2,
+                          background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
                           padding: "6px 14px", cursor: "pointer", fontSize: 13, color: "var(--txM)",
                         }}
                       >Send feedback</button>
@@ -1356,10 +1395,10 @@ export function Shell({
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Was this helpful?</span>
                     <button type="button" aria-label="Yes, helpful" data-testid="feedback-up" onClick={() => feedback.rate("up")} style={{
-                      background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
+                      background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👍</button>
                     <button type="button" aria-label="No, not helpful" data-testid="feedback-down" onClick={() => feedback.rate("down")} style={{
-                      background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
+                      background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👎</button>
                   </div>
                 )}
@@ -1371,7 +1410,7 @@ export function Shell({
                 {prev ? (
                   <a {...pageLink(prev)} style={{ textDecoration: "none",
                     display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6,
-                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 8,
+                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 8px)",
                     padding: "16px 20px", cursor: "pointer", textAlign: "left",
                     fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
@@ -1386,7 +1425,7 @@ export function Shell({
                 {next ? (
                   <a {...pageLink(next)} style={{ textDecoration: "none",
                     display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6,
-                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 8,
+                    background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: "var(--radius, 8px)",
                     padding: "16px 20px", cursor: "pointer", textAlign: "right",
                     fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
@@ -1656,7 +1695,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
         @media (hover: hover) and (pointer: fine) { .tome-search kbd { display: inline; } }
       `}</style>
       <div style={{
-        background: "var(--sf)", border: mobile ? "none" : "1px solid var(--bd)", borderRadius: mobile ? 0 : 2,
+        background: "var(--sf)", border: mobile ? "none" : "1px solid var(--bd)", borderRadius: mobile ? 0 : "var(--radius, 2px)",
         width: "100%", maxWidth: mobile ? "100%" : 520, boxShadow: mobile ? "none" : "0 24px 80px rgba(0,0,0,0.4)",
         maxHeight: "100%", overflow: "auto", overscrollBehavior: "contain", display: "flex", flexDirection: "column" as const,
         ...(mobile ? { height: "100%" } : {}),
@@ -1692,7 +1731,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
                 key={r.title + i} onClick={() => onSelect(r)} style={{
                 display: "block", width: "100%", textAlign: "start",
                 background: i === selected ? "var(--acD)" : "none",
-                border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
+                border: "none", borderRadius: "var(--radius, 2px)", padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
                 fontFamily: "var(--font-body)",
               }}
               onPointerMove={e => { if (e.pointerType === "mouse") setSelection(i); }}

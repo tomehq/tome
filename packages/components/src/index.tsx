@@ -1,3 +1,4 @@
+import { statusColor, tint } from "./status.js";
 import { StaticContent } from "./StaticContent.js";
 import { cardColumns } from "./LinkCard.js";
 import { useComponentStyles, useTabs } from "./interactions.js";
@@ -41,28 +42,31 @@ export { ChangelogTimeline } from "./Changelog.js";
 export type { ChangelogTimelineProps } from "./Changelog.js";
 
 // ── CALLOUT ──────────────────────────────────────────────
-export interface CalloutProps {
+type DivProps = React.ComponentPropsWithoutRef<"div">;
+
+export interface CalloutProps extends DivProps {
   type?: "info" | "warning" | "tip" | "danger" | "error";
   title?: string;
   children: React.ReactNode;
 }
 
 const calloutStyles: Record<string, { color: string; label: string }> = {
-  info: { color: "#3b82f6", label: "INFO" },
-  warning: { color: "#f59e0b", label: "WARNING" },
-  tip: { color: "var(--ac, #a78bfa)", label: "TIP" },
-  danger: { color: "#ef4444", label: "DANGER" },
+  info: { color: statusColor.blue, label: "INFO" },
+  warning: { color: statusColor.amber, label: "WARNING" },
+  tip: { color: "var(--acT, #6d28d9)", label: "TIP" },
+  danger: { color: statusColor.red, label: "DANGER" },
 };
 
-export function Callout({ type = "info", title, children }: CalloutProps) {
+export function Callout({ type = "info", title, children, style, ...props }: CalloutProps) {
   const s = calloutStyles[type === "error" ? "danger" : type] || calloutStyles.info;
   return (
-    <div style={{
+    <div {...props} style={{
       borderLeft: `3px solid ${s.color}`,
-      background: `${s.color}11`,
-      borderRadius: "0 2px 2px 0",
+      background: type === "tip" ? "var(--acD)" : tint(s.color),
+      borderRadius: "0 var(--radius, 2px) var(--radius, 2px) 0",
       padding: "14px 18px",
       marginBottom: 20,
+      ...style,
     }}>
       {title ? (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
@@ -86,7 +90,8 @@ function nonBlankChildren(children: React.ReactNode) {
 }
 
 // ── TABS ─────────────────────────────────────────────────
-export interface TabsProps {
+export interface TabsProps extends Omit<DivProps, "defaultValue"> {
+  defaultValue?: string;
   items: string[];
   children: React.ReactNode;
 }
@@ -95,12 +100,12 @@ export function Tab({ children }: { children?: React.ReactNode }) {
   return <>{children}</>;
 }
 
-export function Tabs({ items, children }: TabsProps) {
-  const [active, setActive] = useState(0);
+export function Tabs({ items, defaultValue, children, style, ...props }: TabsProps) {
+  const [active, setActive] = useState(() => defaultValue === undefined ? 0 : Math.max(0, items.indexOf(defaultValue)));
   const tabs = useTabs(items.length, active, setActive);
   const panels = nonBlankChildren(children);
   return (
-    <div style={{ marginBottom: 20 }}>
+    <div {...props} style={{ marginBottom: 20, ...style }}>
       <div {...tabs.list} style={{ overflowX: "auto", display: "flex", gap: 0, borderBottom: "1px solid var(--bd)" }}>
         {items.map((item, i) => (
           <button
@@ -133,20 +138,20 @@ export function Tabs({ items, children }: TabsProps) {
   );
 }
 
-export function CodeGroup({ children }: { children: React.ReactNode }) {
+export function CodeGroup({ children, ...props }: Omit<TabsProps, "items">) {
   const panels = nonBlankChildren(children);
   const items = panels.map(panel =>
     React.isValidElement<{ "data-code-label"?: string }>(panel)
       ? panel.props["data-code-label"] ?? "Code"
       : "Code"
   );
-  return <Tabs items={items}>{panels}</Tabs>;
+  return <Tabs {...props} items={items}>{panels}</Tabs>;
 }
 
 // ── CARD ─────────────────────────────────────────────────
-export interface CardProps {
+export interface CardProps extends React.AnchorHTMLAttributes<HTMLElement> {
   title: string;
-  icon?: string;
+  icon?: React.ReactNode;
   href?: string;
   children?: React.ReactNode;
 }
@@ -164,18 +169,23 @@ const CARD_ICONS: Record<string, React.ReactNode> = {
   lightbulb: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18h6" /><path d="M10 22h4" /><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14" /></svg>,
 };
 
-export function Card({ title, icon, href, children }: CardProps) {
+export function Card({ title, icon, href, children, className, style, ...props }: CardProps) {
   useComponentStyles();
-  const resolvedIcon = typeof icon === "string" && CARD_ICONS[icon] ? CARD_ICONS[icon] : icon;
+  let resolvedIcon = icon;
+  if (typeof icon === "string" && /^[a-z][a-z0-9-]{2,}$/.test(icon)) {
+    resolvedIcon = Object.hasOwn(CARD_ICONS, icon) ? CARD_ICONS[icon] : null;
+  }
   const content = (
     <div
+      {...(!href && { ...props, className })}
       style={{
         border: "1px solid var(--bd)",
-        borderRadius: 8,
+        borderRadius: "var(--radius, 8px)",
         padding: "20px",
         transition: "border-color 0.3s ease, box-shadow 0.3s ease",
         cursor: href ? "pointer" : "default",
         boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
+        ...(!href && style),
       }}
     >
       {resolvedIcon && <span style={{ display: "block", marginBottom: 8, color: "var(--ac)" }}>{resolvedIcon}</span>}
@@ -185,18 +195,19 @@ export function Card({ title, icon, href, children }: CardProps) {
   );
 
   if (href) {
-    return <a className="tome-card" href={href} style={{ textDecoration: "none", color: "inherit" }}>{content}</a>;
+    return <a {...props} href={href} className={className ? `tome-card ${className}` : "tome-card"} style={{ textDecoration: "none", color: "inherit", ...style }}>{content}</a>;
   }
   return content;
 }
 
-export function CardGroup({ cols = 2, children }: { cols?: number; children: React.ReactNode }) {
+export function CardGroup({ cols = 2, children, style, ...props }: DivProps & { cols?: number; children: React.ReactNode }) {
   return (
-    <div style={{
+    <div {...props} style={{
       display: "grid",
       gridTemplateColumns: cardColumns(cols),
       gap: 12,
       marginBottom: 20,
+      ...style,
     }}>
       {children}
     </div>
@@ -204,24 +215,25 @@ export function CardGroup({ cols = 2, children }: { cols?: number; children: Rea
 }
 
 // ── STEPS ────────────────────────────────────────────────
-export function Step({ title, children }: { title?: string; children?: React.ReactNode }) {
-  return (
+export function Step({ title, children, ...props }: DivProps) {
+  const content = (
     <>
       {title && <strong style={{ display: "block", marginBottom: 4 }}>{title}</strong>}
       {children}
     </>
   );
+  return Object.keys(props).length ? <div {...props}>{content}</div> : content;
 }
 
-export function Steps({ children }: { children: React.ReactNode }) {
+export function Steps({ children, style, ...props }: DivProps & { children: React.ReactNode }) {
   return (
-    <div role="list" style={{ paddingLeft: 24, borderLeft: "2px solid var(--bd)", marginBottom: 20 }}>
+    <div role="list" {...props} style={{ paddingLeft: 24, borderLeft: "2px solid var(--bd)", marginBottom: 20, ...style }}>
       {React.Children.map(nonBlankChildren(children), (child, i) => (
         <div role="listitem" style={{ position: "relative", paddingBottom: 20 }}>
           <div style={{
             position: "absolute", left: -33, top: 0,
             width: 20, height: 20, borderRadius: "50%",
-            background: "var(--ac)", color: "#fff",
+            background: "var(--ac)", color: "var(--acF, #fff)",
             display: "flex", alignItems: "center", justifyContent: "center",
             fontSize: 11, fontWeight: 700,
           }}>
@@ -235,12 +247,12 @@ export function Steps({ children }: { children: React.ReactNode }) {
 }
 
 // ── ACCORDION ────────────────────────────────────────────
-export function Accordion({ title, children }: { title: string; children: React.ReactNode }) {
+export function Accordion({ title, defaultOpen = false, children, style, ...props }: DivProps & { defaultOpen?: boolean; title: string; children: React.ReactNode }) {
   useComponentStyles();
   const panel = React.useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <div style={{ border: "1px solid var(--bd)", borderRadius: 2, marginBottom: 8, overflow: "hidden" }}>
+    <div {...props} style={{ border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", marginBottom: 8, overflow: "hidden", ...style }}>
       <button
         type="button" className="tome-label" aria-expanded={open} aria-controls={panel}
         onClick={() => setOpen(!open)}
@@ -269,32 +281,59 @@ export function Accordion({ title, children }: { title: string; children: React.
 }
 
 // ── PACKAGE MANAGER ─────────────────────────────────────
-const PM_MAP: Record<string, Record<string, string>> = {
-  install: { npm: "npm install", yarn: "yarn add", pnpm: "pnpm add", bun: "bun add" },
-  "install -D": { npm: "npm install -D", yarn: "yarn add -D", pnpm: "pnpm add -D", bun: "bun add -d" },
-  uninstall: { npm: "npm uninstall", yarn: "yarn remove", pnpm: "pnpm remove", bun: "bun remove" },
-  run: { npm: "npm run", yarn: "yarn", pnpm: "pnpm", bun: "bun run" },
-  exec: { npm: "npx", yarn: "yarn dlx", pnpm: "pnpm dlx", bun: "bunx" },
-  init: { npm: "npm init", yarn: "yarn init", pnpm: "pnpm init", bun: "bun init" },
-  create: { npm: "npm create", yarn: "yarn create", pnpm: "pnpm create", bun: "bun create" },
-};
+const managers = ["npm", "yarn", "pnpm", "bun"] as const;
 
-function translateCommand(command: string, pm: string): string {
-  for (const [verb, map] of Object.entries(PM_MAP)) {
-    if (command.startsWith(verb + " ") || command === verb) {
-      const rest = command.slice(verb.length);
-      return (map[pm] || verb) + rest;
+function translateCommand(command: string, pm: typeof managers[number]): string {
+  const input = command.replace(/^npm\s+/, "");
+  const complete = input !== command;
+  const [verb, ...args] = input.split(/\s+/);
+  const rest = args.join(" ");
+  const npm = complete ? command : `npm ${command}`;
+  // Only the first part of a chained command would be translated.
+  if (complete && /[;&|\n]/.test(input)) return command;
+
+  switch (verb) {
+    case "i":
+    case "install": {
+      if (!rest) return pm === "npm" ? npm : `${pm} install`;
+      // Modern Yarn has no global install command.
+      if (args[0] === "-g" || args[0] === "--global") {
+        if (args.length === 1) return command;
+        return pm === "yarn" || pm === "npm" ? npm : `${pm} add -g ${args.slice(1).join(" ")}`;
+      }
+      if (args[0] === "-D" || args[0] === "--save-dev") {
+        if (args.length === 1) return command;
+        return pm === "npm" ? npm : `${pm} add -D ${args.slice(1).join(" ")}`;
+      }
+      if (args[0].startsWith("-")) return command;
+      return pm === "npm" ? npm : `${pm} add ${rest}`;
     }
+    case "ci":
+      if (rest) return command;
+      return pm === "npm" ? npm : `${pm} install --frozen-lockfile`;
+    case "uninstall":
+      if (!rest) return command;
+      return pm === "npm" ? npm : `${pm} remove ${rest}`;
+    case "exec":
+    case "npx":
+      if (!rest) return command;
+      return `${{ npm: "npx", yarn: "yarn dlx", pnpm: "pnpm dlx", bun: "bunx" }[pm]} ${rest}`;
+    case "run":
+      if (!rest) return command;
+      return `${{ npm: "npm run", yarn: "yarn", pnpm: "pnpm", bun: "bun run" }[pm]} ${rest}`;
+    case "init":
+    case "create":
+      return `${pm} ${input}`;
+    default:
+      return complete || /^(yarn|pnpm|bun|bunx)$/.test(verb) ? command : `${pm} ${command}`;
   }
-  return `${pm} ${command}`;
 }
 
-export function PackageManager({ command }: { command: string }) {
+export function PackageManager({ command, style, ...props }: DivProps & { command: string }) {
   const [active, setActive] = useState(0);
   const [notice, setNotice] = useState("");
-  const pms = ["npm", "yarn", "pnpm", "bun"] as const;
-  const tabs = useTabs(pms.length, active, setActive);
-  const cmd = translateCommand(command, pms[active]);
+  const tabs = useTabs(managers.length, active, setActive);
+  const cmd = translateCommand(command, managers[active]);
   React.useEffect(() => setNotice(""), [cmd]);
   React.useEffect(() => {
     if (!notice) return;
@@ -303,9 +342,9 @@ export function PackageManager({ command }: { command: string }) {
   }, [notice]);
 
   return (
-    <div style={{ border: "1px solid var(--bd)", borderRadius: 2, marginBottom: 16, overflow: "hidden" }}>
+    <div {...props} style={{ border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", marginBottom: 16, overflow: "hidden", ...style }}>
       <div {...tabs.list} style={{ display: "flex", borderBottom: "1px solid var(--bd)", background: "var(--sf)", overflowX: "auto" }}>
-        {pms.map((pm, i) => (
+        {managers.map((pm, i) => (
           <button key={pm} {...tabs.tab(i)} style={{
             padding: "8px 14px", background: "none", border: "none", cursor: "pointer",
             fontSize: 12, fontFamily: "var(--font-code)", fontWeight: i === active ? 600 : 400,
@@ -331,7 +370,7 @@ export function PackageManager({ command }: { command: string }) {
         }}>{notice || "Copy"}</button>
       </div>
       <StaticContent>
-        {pms.slice(1).map(pm => <pre key={pm}>{translateCommand(command, pm)}</pre>)}
+        {managers.slice(1).map(pm => <pre key={pm}>{translateCommand(command, pm)}</pre>)}
       </StaticContent>
     </div>
   );
@@ -346,9 +385,9 @@ interface TypeField {
   description?: string;
 }
 
-export function TypeTable({ name, fields }: { name: string; fields: TypeField[] }) {
+export function TypeTable({ name, fields, style, ...props }: DivProps & { name: string; fields: TypeField[] }) {
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div {...props} style={{ marginBottom: 16, ...style }}>
       {name && <h4 style={{ fontFamily: "var(--font-code)", fontSize: 15, marginBottom: 8, color: "var(--tx)" }}>{name}</h4>}
       <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, fontFamily: "var(--font-body)" }}>
@@ -365,7 +404,7 @@ export function TypeTable({ name, fields }: { name: string; fields: TypeField[] 
                 <td style={{ padding: "8px 10px", fontFamily: "var(--font-code)", fontWeight: 500, color: "var(--tx)" }}>{f.name}</td>
                 <td style={{ padding: "8px 10px", fontFamily: "var(--font-code)", fontSize: 12, color: "var(--ac)" }}>{f.type}</td>
                 <td style={{ padding: "8px 10px" }}>
-                  {f.required && <span style={{ fontSize: 10, fontWeight: 600, color: "#e04040", background: "rgba(224,64,64,0.1)", padding: "2px 6px", borderRadius: 2 }}>required</span>}
+                  {f.required && <span style={{ fontSize: 10, fontWeight: 600, color: statusColor.red, background: tint(statusColor.red), padding: "2px 6px", borderRadius: 2 }}>required</span>}
                 </td>
                 <td style={{ padding: "8px 10px", fontFamily: "var(--font-code)", fontSize: 12, color: "var(--txM)" }}>{f.default || "—"}</td>
                 <td style={{ padding: "8px 10px", color: "var(--tx2)" }}>{f.description || ""}</td>
@@ -408,9 +447,9 @@ function FileTreeFolder({ name, defaultOpen, children }: { name: string; default
   );
 }
 
-export function FileTree({ children }: { children: React.ReactNode }) {
+export function FileTree({ children, style, ...props }: DivProps & { children: React.ReactNode }) {
   return (
-    <div style={{ border: "1px solid var(--bd)", borderRadius: 2, padding: "12px 16px", background: "var(--cdBg)", marginBottom: 16 }}>
+    <div {...props} style={{ border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", padding: "12px 16px", background: "var(--cdBg)", marginBottom: 16, ...style }}>
       {children}
     </div>
   );

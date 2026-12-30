@@ -26,7 +26,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
       data-testid="code-samples"
       style={{
         border: "1px solid var(--bd)",
-        borderRadius: 8,
+        borderRadius: "var(--radius, 8px)",
         overflow: "hidden",
       }}
     >

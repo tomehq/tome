@@ -6,6 +6,8 @@ icon: puzzle
 
 Tome includes built-in components available in any `.mdx` file without imports.
 
+Use `id`, `className`, `style`, `aria-*`, or `data-*` on the outer element of a callout, tab group, card, card group, step list, step, or accordion. Tome keeps its classes and applies your styles last.
+
 ## Callout
 
 Draw attention to important information.
@@ -40,6 +42,7 @@ Present content variants — useful for multiple languages or platform-specific 
 | Prop | Type | Description |
 |------|------|-------------|
 | `items` | `string[]` | Tab labels (required) |
+| `defaultValue` | `string` | Label to show first. If omitted or unknown, the first tab opens. |
 
 Each `<Tab>` matches a label in `items`, in order. You can also use other elements, such as `<div>`, for the tab content.
 
@@ -70,7 +73,7 @@ pnpm add @tomehq/cli
 A linked or static content card.
 
 ```mdx
-<Card title="Getting Started" icon="rocket" href="/quickstart">
+<Card title="Getting Started" icon="book" href="/quickstart">
   Set up your first project in minutes.
 </Card>
 ```
@@ -78,8 +81,10 @@ A linked or static content card.
 | Prop | Type | Description |
 |------|------|-------------|
 | `title` | `string` | Card heading (required) |
-| `icon` | `string` | Emoji or icon name |
+| `icon` | `ReactNode` | Built-in icon name, emoji, short text, or a React element |
 | `href` | `string` | Link URL (makes the card clickable) |
+
+Built-in icons are `book`, `compass`, `layers`, `cpu`, `terminal`, `map`, `search`, `grid`, `zap`, and `lightbulb`. Other icon-like names, such as `rocket`, leave the icon blank.
 
 ---
 
@@ -129,6 +134,7 @@ Collapsible content sections for FAQs or optional details.
 | Prop | Type | Description |
 |------|------|-------------|
 | `title` | `string` | Clickable header text (required) |
+| `defaultOpen` | `boolean` | Set to `true` to start expanded. |
 
 ---
 

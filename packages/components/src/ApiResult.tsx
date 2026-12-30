@@ -82,7 +82,7 @@ function Attachment({ file }: { file: Blob }) {
       {file.type.startsWith("image/") && (
         <img src={url} alt="API response" style={{ maxWidth: "100%", display: "block" }} />
       )}
-      <a href={url} download="response">
+      <a href={url} download="response" style={{ color: "var(--ac)" }}>
         Download response ({file.size} bytes)
       </a>
     </>

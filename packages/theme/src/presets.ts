@@ -40,7 +40,7 @@ export const THEME_PRESETS = {
     },
     light: {
       bg:"#f6f4f0",sf:"#ffffff",sfH:"#eeece6",bd:"#ddd9d0",
-      tx:"#1a1716",tx2:"#4a443e",txM:"#706960",
+      tx:"#1a1716",tx2:"#4a443e",txM:"#6f685f",
       ac:"#b83d22",acD:"rgba(184,61,34,0.07)",acT:"#9c3019",
       cdBg:"#edeae4",cdTx:"#3a3530",sbBg:"#f0ede8",hdBg:"rgba(246,244,240,0.92)",
     },
@@ -50,7 +50,7 @@ export const THEME_PRESETS = {
     dark: {
       bg:"#050508",sf:"#0c0c12",sfH:"#12121a",bd:"#1a1a25",
       tx:"#d4ff00",tx2:"#8a90a0",txM:"#7e8494",
-      ac:"#6666ff",acD:"rgba(102,102,255,0.10)",acT:"#8080ff",
+      ac:"#6b6bff",acD:"rgba(102,102,255,0.10)",acT:"#8080ff",
       cdBg:"#08080e",cdTx:"#b0c870",sbBg:"#08080d",hdBg:"rgba(5,5,8,0.88)",
     },
     light: {
@@ -64,13 +64,13 @@ export const THEME_PRESETS = {
   mint: {
     dark: {
       bg:"#0d1117",sf:"#161b22",sfH:"#1c2129",bd:"#21262d",
-      tx:"#e6edf3",tx2:"#8b949e",txM:"#7d858f",
+      tx:"#e6edf3",tx2:"#8b949e",txM:"#818993",
       ac:"#0ea371",acD:"rgba(14,163,113,0.10)",acT:"#2dd4a0",
       cdBg:"#0a0e14",cdTx:"#adbac7",sbBg:"#0d1117",hdBg:"rgba(13,17,23,0.88)",
     },
     light: {
       bg:"#ffffff",sf:"#f6f8fa",sfH:"#eef1f5",bd:"#d8dee4",
-      tx:"#1f2328",tx2:"#59636e",txM:"#6e7681",
+      tx:"#1f2328",tx2:"#59636e",txM:"#666e78",
       ac:"#0a7b53",acD:"rgba(10,123,83,0.07)",acT:"#087a50",
       cdBg:"#f0f3f6",cdTx:"#24292f",sbBg:"#f6f8fa",hdBg:"rgba(255,255,255,0.90)",
     },
@@ -94,7 +94,7 @@ export const THEME_PRESETS = {
   rose: {
     dark: {
       bg:"#0f0a10",sf:"#171118",sfH:"#1e1620",bd:"#2a1f2c",
-      tx:"#f0e4f0",tx2:"#b09ab0",txM:"#8a7890",
+      tx:"#f0e4f0",tx2:"#b09ab0",txM:"#8e7c93",
       ac:"#f43f5e",acD:"rgba(244,63,94,0.10)",acT:"#fb7185",
       cdBg:"#0d080e",cdTx:"#c8aec8",sbBg:"#0f0a10",hdBg:"rgba(15,10,16,0.88)",
     },
@@ -109,14 +109,14 @@ export const THEME_PRESETS = {
   forest: {
     dark: {
       bg:"#091209",sf:"#0f1a0f",sfH:"#152215",bd:"#1e2e1e",
-      tx:"#e0f0e0",tx2:"#8aaa8a",txM:"#6a8a6a",
+      tx:"#e0f0e0",tx2:"#8aaa8a",txM:"#6e8f6e",
       ac:"#22c55e",acD:"rgba(34,197,94,0.10)",acT:"#4ade80",
       cdBg:"#070e07",cdTx:"#a0c4a0",sbBg:"#091209",hdBg:"rgba(9,18,9,0.90)",
     },
     light: {
       bg:"#f4faf4",sf:"#ffffff",sfH:"#e8f4e8",bd:"#c8e0c8",
-      tx:"#0a1a0a",tx2:"#3a5a3a",txM:"#5a7a5a",
-      ac:"#15803d",acD:"rgba(21,128,61,0.07)",acT:"#116d34",
+      tx:"#0a1a0a",tx2:"#3a5a3a",txM:"#557355",
+      ac:"#147c3b",acD:"rgba(21,128,61,0.07)",acT:"#116d34",
       cdBg:"#e4f2e4",cdTx:"#1a3a1a",sbBg:"#eef6ee",hdBg:"rgba(244,250,244,0.92)",
     },
     fonts: { heading: "Merriweather", body: "Nunito Sans", code: "Source Code Pro" },
@@ -124,13 +124,13 @@ export const THEME_PRESETS = {
   slate: {
     dark: {
       bg:"#0f1115",sf:"#16181e",sfH:"#1c1f26",bd:"#24272e",
-      tx:"#e2e4e8",tx2:"#9498a0",txM:"#808690",
+      tx:"#e2e4e8",tx2:"#9498a0",txM:"#818791",
       ac:"#94a3b8",acD:"rgba(148,163,184,0.10)",acT:"#b0bec8",
       cdBg:"#0c0e12",cdTx:"#a8acb4",sbBg:"#0f1115",hdBg:"rgba(15,17,21,0.88)",
     },
     light: {
       bg:"#f8fafc",sf:"#ffffff",sfH:"#f1f5f9",bd:"#d8dfe7",
-      tx:"#0f172a",tx2:"#475569",txM:"#64748b",
+      tx:"#0f172a",tx2:"#475569",txM:"#617087",
       ac:"#475569",acD:"rgba(71,85,105,0.07)",acT:"#3a4a5c",
       cdBg:"#f0f4f8",cdTx:"#1e293b",sbBg:"#f5f7fa",hdBg:"rgba(248,250,252,0.92)",
     },
@@ -139,13 +139,13 @@ export const THEME_PRESETS = {
   sunset: {
     dark: {
       bg:"#120c06",sf:"#1a1208",sfH:"#22180c",bd:"#2e2010",
-      tx:"#f0e4d4",tx2:"#b0986a",txM:"#907850",
+      tx:"#f0e4d4",tx2:"#b0986a",txM:"#987f54",
       ac:"#f97316",acD:"rgba(249,115,22,0.10)",acT:"#fb923c",
       cdBg:"#0e0a05",cdTx:"#c8aa78",sbBg:"#120c06",hdBg:"rgba(18,12,6,0.90)",
     },
     light: {
       bg:"#fffbf5",sf:"#ffffff",sfH:"#fef3e6",bd:"#f0d8b8",
-      tx:"#1a1008",tx2:"#6a5030",txM:"#8a6840",
+      tx:"#1a1008",tx2:"#6a5030",txM:"#896740",
       ac:"#c2410c",acD:"rgba(194,65,12,0.06)",acT:"#a63a0a",
       cdBg:"#faf0e2",cdTx:"#3a2810",sbBg:"#fdf6ec",hdBg:"rgba(255,251,245,0.92)",
     },
@@ -154,13 +154,13 @@ export const THEME_PRESETS = {
   carbon: {
     dark: {
       bg:"#080808",sf:"#101010",sfH:"#171717",bd:"#1f1f1f",
-      tx:"#d4d4d4",tx2:"#888888",txM:"#787878",
+      tx:"#d4d4d4",tx2:"#888888",txM:"#818181",
       ac:"#e4e4e4",acD:"rgba(228,228,228,0.08)",acT:"#f0f0f0",
       cdBg:"#0a0a0a",cdTx:"#a0a0a0",sbBg:"#080808",hdBg:"rgba(8,8,8,0.90)",
     },
     light: {
       bg:"#f5f5f5",sf:"#ffffff",sfH:"#ebebeb",bd:"#d4d4d4",
-      tx:"#171717",tx2:"#525252",txM:"#6b6b6b",
+      tx:"#171717",tx2:"#525252",txM:"#696969",
       ac:"#262626",acD:"rgba(38,38,38,0.06)",acT:"#1a1a1a",
       cdBg:"#eaeaea",cdTx:"#1a1a1a",sbBg:"#f0f0f0",hdBg:"rgba(245,245,245,0.92)",
     },

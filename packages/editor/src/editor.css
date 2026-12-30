@@ -147,7 +147,7 @@
 
 /* Selection */
 .tome-editor-content .tiptap ::selection {
-  background: var(--coralD, rgba(139, 58, 47, 0.15));
+  background: color-mix(in srgb, var(--coral, #8b3a2f) 32%, transparent);
 }
 
 /* Focus ring for the editor */

@@ -14,7 +14,7 @@
         const root = document.documentElement;
         let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         try {
-          const saved = localStorage.getItem("theme");
+          const saved = localStorage.getItem("tome-theme");
           if (saved === "light" || saved === "dark") theme = saved;
         } catch { /* Storage may be disabled. */ }
         root.dataset.theme = theme;

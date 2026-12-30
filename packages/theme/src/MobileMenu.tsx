@@ -77,5 +77,5 @@ export const mobileMenuStyles = `
 .tome-mobile-menu :focus-visible, .tome-header-mobile :focus-visible { outline: 2px solid var(--tx); outline-offset: -2px; }
 .tome-mobile-links { padding: 0 14px 12px; display: grid; gap: 4px; }
 .tome-mobile-links a, .tome-mobile-links label { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-inline: 8px; color: var(--tx2); font-size: 14px; text-decoration: none; }
-.tome-mobile-links select { font: inherit; font-size: 16px; color: var(--tx); background: var(--sf); border: 1px solid var(--bd); border-radius: 4px; padding-inline: 8px; max-width: 65%; }
+.tome-mobile-links select { font: inherit; font-size: 16px; color: var(--tx); background: var(--sf); border: 1px solid var(--bd); border-radius: var(--radius, 4px); padding-inline: 8px; max-width: 65%; }
 `;

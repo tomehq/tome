@@ -1,3 +1,4 @@
+import { statusColor } from "./status.js";
 import { useComponentStyles } from "./interactions.js";
 import { useStaticContent } from "./StaticContent.js";
 import { useState } from "react";
@@ -19,16 +20,16 @@ export interface ChangelogSection {
 // ── SECTION COLORS ──────────────────────────────────────
 
 const SECTION_COLORS: Record<string, string> = {
-  Added: "#22c55e",
-  Changed: "#3b82f6",
-  Deprecated: "#f59e0b",
-  Removed: "#ef4444",
-  Fixed: "#8b5cf6",
-  Security: "#f97316",
+  Added: statusColor.green,
+  Changed: statusColor.blue,
+  Deprecated: statusColor.amber,
+  Removed: statusColor.red,
+  Fixed: statusColor.violet,
+  Security: statusColor.orange,
 };
 
 function getSectionColor(type: string): string {
-  return SECTION_COLORS[type] || "#6b7280";
+  return SECTION_COLORS[type] || statusColor.gray;
 }
 
 // ── CHANGELOG TIMELINE ──────────────────────────────────
@@ -139,7 +140,7 @@ export function ChangelogTimeline({ entries, initialLimit }: ChangelogTimelinePr
             data-testid="changelog-show-more"
             onClick={() => setShowAll(true)}
             style={{
-              background: "none", border: "1px solid var(--bd)", borderRadius: 2,
+              background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)",
               padding: "8px 20px", color: "var(--tx2)", fontSize: 13,
               fontFamily: "var(--font-body, inherit)", cursor: "pointer",
               transition: "border-color .15s, color .15s",

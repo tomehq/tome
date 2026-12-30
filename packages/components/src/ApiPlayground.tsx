@@ -31,7 +31,7 @@ const inputStyle: React.CSSProperties = {
   padding: "8px 10px",
   margin: "4px 0 12px",
   border: "1px solid var(--bd)",
-  borderRadius: 4,
+  borderRadius: "var(--radius, 4px)",
   background: "var(--bg)",
   color: "var(--tx)",
   fontSize: 16,
@@ -41,7 +41,7 @@ const inputStyle: React.CSSProperties = {
 const buttonStyle: React.CSSProperties = {
   minHeight: 44,
   padding: "8px 16px",
-  borderRadius: 4,
+  borderRadius: "var(--radius, 4px)",
   border: "1px solid var(--bd)",
   background: "var(--sf)",
   color: "var(--tx)",

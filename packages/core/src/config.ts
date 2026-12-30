@@ -16,7 +16,7 @@ export const ThemeSchema = z.object({
     body: z.string().optional(),
     code: z.string().optional(),
   }).optional(),
-  radius: z.string().optional(),
+  radius: z.union([z.string(), z.number()]).optional(),
 }).default({ preset: "amber" as const, mode: "auto" as const });
 
 type NavigationGroup = {
