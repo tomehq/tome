@@ -725,6 +725,7 @@ describe("vite-plugin generateBundle", () => {
       "pages/index.md": "---\ntitle: Welcome\n---\n# Start",
       "pages/guide.md": '---\ntitle: Guide\ndescription: "A & B guide"\n---\n# Guide',
       "index.html": `<html><head>
+        <!-- <meta property="og:description" content="Old draft"> -->
         <meta name="description" content="Custom introduction">
         <meta content="Custom title" property='og:title'>
         <meta name="twitter:card" content="summary_large_image">
@@ -741,7 +742,8 @@ describe("vite-plugin generateBundle", () => {
       expect(home).toContain(value);
     }
     expect(home).toContain('property="og:site_name" content="A &amp; B"');
-    expect(home).toContain('property="og:description"');
+    // A tag inside a comment doesn't count, so the real one is still added.
+    expect(home.split('property="og:description"')).toHaveLength(3);
     expect(home).toContain('property="og:url" content="https://example.org/"');
     const guide = readFileSync(resolve(root, "out/guide/index.html"), "utf8");
     expect(guide).toContain('<html lang="en">');

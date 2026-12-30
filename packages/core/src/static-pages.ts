@@ -142,8 +142,9 @@ function pageTags(config: TomeConfig, siteUrl: string, route?: PageRoute, html =
 
   // Respect the project's own head, regardless of attribute order or quoting.
   const existing = new Set<string>();
-  const head = html.split("</head>", 1)[0].replace(/<!--[\s\S]*?-->/g, "");
-  for (const tag of head.match(/<(?:meta|link)\b[^>]*>/gi) ?? []) {
+  const head = html.split("</head>", 1)[0];
+  for (const tag of head.match(/<!--[\s\S]*?-->|<(?:meta|link)\b[^>]*>/gi) ?? []) {
+    if (tag.startsWith("<!--")) continue;
     const key = tag.match(/\s(?:name|property|rel)\s*=\s*["']?([^"'\s>]+)/i)?.[1];
     if (key) existing.add(key.toLowerCase());
   }
