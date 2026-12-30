@@ -29,6 +29,7 @@ function date(value: string) {
 export function DeploymentHistory({ deployments, onChange, formatBytes }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const table = React.useRef<HTMLDivElement>(null);
   if (!deployments.length) return <p>No deployments yet.</p>;
 
   async function change(d: Deployment, restore: boolean) {
@@ -36,6 +37,7 @@ export function DeploymentHistory({ deployments, onChange, formatBytes }: Props)
       ? `Restore the deployment from ${date(d.createdAt)}? It will replace the live site and its chat settings.`
       : "Delete this deployment? This cannot be undone.";
     if (!window.confirm(message)) return;
+    if (table.current?.contains(document.activeElement)) table.current.focus({ preventScroll: true });
     setBusy(true);
     setError("");
     try {
@@ -53,7 +55,7 @@ export function DeploymentHistory({ deployments, onChange, formatBytes }: Props)
       To delete the live deployment, restore or publish another version first.
     </p>
     {error && <p role="alert">{error}</p>}
-    <div className="deploy-table-wrap" style={{ overflowX: "auto" }} aria-busy={busy}>
+    <div ref={table} tabIndex={-1} className="deploy-table-wrap" style={{ overflowX: "auto" }} aria-busy={busy}>
       <div className="table-header" style={grid}>
         <span>Deployment ID</span><span>Status</span><span>Files</span><span>Size</span><span>Created</span><span>Actions</span>
       </div>

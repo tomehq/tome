@@ -25,6 +25,7 @@ interface User {
 
 interface Project {
   shared?: boolean;
+  passwordRequired?: boolean;
   id: string;
   slug: string;
   name: string;
@@ -51,6 +52,7 @@ interface OAuthProvider {
 
 type AuthState =
   | { status: "loading" }
+  | { status: "error"; message: string }
   | { status: "logged_out" }
   | { status: "logged_in"; token: string; user: User };
 
@@ -64,8 +66,8 @@ const MOCK_USER: User = {
   plan: "cloud", hasBillingAccount: true, avatarUrl: null, createdAt: "2025-01-15T00:00:00Z",
 };
 const MOCK_PROJECTS: Project[] = [
-  { id: "prj_1", slug: "acme-docs", name: "Acme Docs", deployStatus: "live", lastDeployAt: "2026-03-14T12:00:00Z", fileCount: 42, totalSize: 1048576, url: "https://acme-docs.tome.sh", createdAt: "2025-06-01T00:00:00Z" },
-  { id: "prj_2", slug: "internal-wiki", name: "Internal Wiki", deployStatus: "building", lastDeployAt: "2026-03-15T08:00:00Z", fileCount: 18, totalSize: 524288, url: null, createdAt: "2025-09-20T00:00:00Z" },
+  { id: "prj_1", slug: "acme-docs", name: "Acme Docs", passwordRequired: false, deployStatus: "live", lastDeployAt: "2026-03-14T12:00:00Z", fileCount: 42, totalSize: 1048576, url: "https://acme-docs.tome.sh", createdAt: "2025-06-01T00:00:00Z" },
+  { id: "prj_2", slug: "internal-wiki", name: "Internal Wiki", passwordRequired: false, deployStatus: "building", lastDeployAt: "2026-03-15T08:00:00Z", fileCount: 18, totalSize: 524288, url: null, createdAt: "2025-09-20T00:00:00Z" },
 ];
 const MOCK_DEPLOYMENTS: Deployment[] = [
   { id: "dpl_1", status: "live", fileCount: 42, totalSize: 1048576, createdAt: "2026-03-14T12:00:00Z", finalizedAt: "2026-03-14T12:01:30Z", url: "https://acme-docs.tome.sh" },
@@ -77,6 +79,11 @@ const MOCK_DATA: Record<string, unknown> = {
   "/api/deploy/projects": MOCK_PROJECTS,
   "/api/analytics": { totalPageViews: 12453, uniqueVisitors: 3891, topReferrers: [], viewsByDay: [], totalSearches: 0, topSearchQueries: [], zeroResultQueries: [], thumbsUp: 0, thumbsDown: 0, feedback: [], topPages: [{ url: "/quickstart", views: 2341 }, { url: "/guides/search", views: 1102 }, { url: "/reference/config", views: 890 }] },
 };
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 async function api<T>(
   path: string,
@@ -84,6 +91,10 @@ async function api<T>(
 ): Promise<T> {
   if (DEV_MOCK) {
     if (path.includes("/deployments")) return MOCK_DEPLOYMENTS as T;
+    if (path.startsWith("/api/domains")) return [] as T;
+    if (path.startsWith("/api/github/status")) return { connected: false } as T;
+    if (path.startsWith("/api/sso/config")) throw new ApiError(404, "SSO not configured");
+    if (path.startsWith("/api/roles")) return { roles: [] } as T;
     const mockKey = Object.keys(MOCK_DATA).find((k) => path.startsWith(k));
     if (mockKey) return MOCK_DATA[mockKey] as T;
     return {} as T;
@@ -95,13 +106,54 @@ async function api<T>(
       ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
     },
     ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
+  }).catch(() => {
+    throw new ApiError(0, "Could not reach Tome. Check your connection and try again.");
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error((err as { error: string }).error);
+    const body = await res.json().catch(() => null);
+    const message = typeof body?.error === "string" && body.error.trim();
+    throw new ApiError(res.status, message || `Tome could not complete the request (${res.status}). Try again.`);
   }
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  return res.json().catch(() => {
+    throw new ApiError(res.status, "Could not read the response from Tome. Try again.");
+  });
+}
+
+// Pages remount on route changes. Keep the last result visible during a refresh.
+function useSection<T>(label: string, load: () => Promise<T>) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const request = React.useRef(0);
+
+  async function reload() {
+    const id = ++request.current;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await load();
+      if (result === undefined) throw new Error("Tome returned an empty response.");
+      if (id === request.current) setData(result);
+    } catch (err) {
+      if (id === request.current) setError((err as Error).message);
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+    return () => { request.current++; };
+  }, []);
+
+  const notice = error ? (
+    <div role="alert">
+      <p>Could not load {label}. {error}</p>
+      <button className="btn-ghost" onClick={reload}>Try again</button>
+    </div>
+  ) : loading && data === undefined ? <p role="status">Loading {label}…</p> : null;
+  return { data, setData, loading, error, reload, notice };
 }
 
 // ── Icons ──────────────────────────────────────────────────
@@ -192,6 +244,8 @@ const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&family=Inter:wght@300;400;500;600&family=Fira+Code:wght@400;500&display=swap');
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{color:var(--tx)}
+[role=alert]{color:var(--red)}
 
 @keyframes revealUp{
   from{opacity:0;transform:translateY(16px)}
@@ -454,8 +508,9 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   /* Token */
   .token-box { flex-wrap: wrap; }
 
-  /* Billing plan cards grid */
-  .dash-plan-grid { grid-template-columns: 1fr !important; }
+  .dash-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .dash-grid, .dash-project { overflow-wrap: anywhere; }
+  .dash-project .input-field { font-size: 16px; }
 
   /* Settings info grid */
   .dash-settings-grid { grid-template-columns: 1fr !important; }
@@ -524,9 +579,9 @@ function matchRoute(path: string): { page: string; params: Record<string, string
   return { page: pages[route] ?? "projects", params: {} };
 }
 
-function navigate(to: string) {
+function navigate(to: string, projectName?: string) {
   const path = to.startsWith(BASE) ? to : `${BASE}${to}`;
-  window.history.pushState(null, "", path);
+  window.history.pushState({ projectName }, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
@@ -552,8 +607,11 @@ function consumeOAuthProvider(state: string | null): string | null {
 function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }) {
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [providers, setProviders] = useState<OAuthProvider[]>([]);
-  const [providersLoaded, setProvidersLoaded] = useState(false);
+  const options = useSection("sign-in options", async () => {
+    const data = await api<{ providers: OAuthProvider[] }>("/api/auth/providers");
+    return data.providers;
+  });
+  const providers = options.data;
 
   function startSignIn(event: React.MouseEvent<HTMLAnchorElement>, provider: OAuthProvider) {
     try {
@@ -567,13 +625,6 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
       setError("Could not start sign-in. Check your browser settings and try again.");
     }
   }
-
-  // Fetch available OAuth providers
-  useEffect(() => {
-    api<{ providers: OAuthProvider[]; emailEnabled: boolean }>("/api/auth/providers")
-      .then((data) => { setProviders(data.providers); setProvidersLoaded(true); })
-      .catch(() => { setProvidersLoaded(true); });
-  }, []);
 
   // Handle OAuth callback on mount
   useEffect(() => {
@@ -642,7 +693,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
           )}
 
           {/* OAuth Providers */}
-          {!providersLoaded ? (
+          {options.error ? options.notice : !providers ? (
             <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", textAlign: "center", padding: "16px 0", animation: "pulse 2s infinite" }}>
               Loading…
             </p>
@@ -985,28 +1036,26 @@ function GettingStartedCard() {
 // ── Projects Page ──────────────────────────────────────────
 
 function ProjectsPage({ token, user }: { token: string; user: User }) {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const loadProjects = useCallback(() => {
-    setLoading(true);
-    api<Project[]>("/api/deploy/projects", { token })
-      .then(setProjects)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [token]);
-
-  useEffect(() => { loadProjects(); }, [loadProjects]);
+  const list = useSection("projects", () => api<Project[]>("/api/deploy/projects", { token }));
+  const projects = list.data;
+  const [deleting, setDeleting] = useState("");
+  const [deleteError, setDeleteError] = useState<{ slug: string; message: string }>();
 
   const deleteProject = async (slug: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm(`Delete "${slug}"? All deployments, files, and custom domains will be permanently removed.`)) return;
+    if (deleting || list.loading || !window.confirm(`Delete "${slug}"? All deployments, files, and custom domains will be permanently removed.`)) return;
+    setDeleting(slug);
+    setDeleteError(undefined);
     try {
       await api(`/api/deploy/projects/${slug}`, { method: "DELETE", token });
-      loadProjects();
-    } catch {
-      // silently fail
+      const remaining = projects?.filter(project => project.slug !== slug);
+      list.setData(remaining?.length ? remaining : undefined);
+      await list.reload();
+    } catch (err) {
+      setDeleteError({ slug, message: (err as Error).message });
+    } finally {
+      setDeleting("");
     }
   };
 
@@ -1027,9 +1076,8 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
         </div>
       </div>
 
-      {loading ? (
-        <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading projects…</p>
-      ) : projects.length === 0 ? (
+      {list.notice}
+      {!projects ? null : projects.length === 0 ? (
         <>
           <GettingStartedCard />
           <div className="card" style={{ textAlign: "center", padding: 48 }}>
@@ -1095,7 +1143,7 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                 </div>
 
                 {/* Header: name + status */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", overflowWrap: "anywhere", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                   <span style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 22, color: "var(--tx)" }}>{p.slug}</span>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span className={"deploy-status status-" + p.deployStatus}>
@@ -1105,13 +1153,14 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                       className="btn-ghost btn-sm"
                       style={{ color: "var(--red)", fontSize: 11, padding: "3px 10px", minHeight: 0, borderRadius: 4 }}
                       onClick={(e) => deleteProject(p.slug, e)}
+                      disabled={!!deleting || list.loading}
                       title="Delete project"
                     >
                       Delete
                     </button>
                   </div>
                 </div>
-
+                {deleteError?.slug === p.slug && <p role="alert">{deleteError.message}</p>}
                 {/* Stats row */}
                 <div style={{ display: "flex", gap: 24, marginBottom: 16 }}>
                   <div>
@@ -1146,157 +1195,185 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
 // ── Project Detail Page ────────────────────────────────────
 
 function ProjectDetailPage({ slug, token, user }: { slug: string; token: string; user: User }) {
-  const [deployments, setDeployments] = useState<Deployment[]>([]);
-  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [analyticsError, setAnalyticsError] = useState(false);
-  const [domains, setDomains] = useState<DomainStatus[]>([]);
+  const history = useSection("deployments", () =>
+    api<Deployment[]>(`/api/deploy/projects/${slug}/deployments`, { token }));
+  const domainList = useSection("custom domains", () =>
+    api<DomainStatus[]>(`/api/domains?projectSlug=${slug}`, { token }));
+  const project = useSection("project settings", async () => {
+    const projects = await api<Project[]>("/api/deploy/projects", { token });
+    const current = projects.find(p => p.slug === slug);
+    if (!current || (!current.shared && typeof current.passwordRequired !== "boolean")) {
+      throw new Error("Could not determine the site's password settings.");
+    }
+    return current;
+  });
+  const shared = project.data?.shared;
+  const owned = project.data && !shared;
+  const deployments = history.data;
+  const domains = domainList.data;
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [newDomain, setNewDomain] = useState("");
   const [domainError, setDomainError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [domainBusy, setDomainBusy] = useState(false);
+  const domainSection = React.useRef<HTMLDivElement>(null);
+  const [domainErrors, setDomainErrors] = useState<Record<string, string>>({});
   // Password protection
-  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const passwordEnabled = project.data?.passwordRequired;
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordStatus, setPasswordStatus] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
   // GitHub App
-  const [githubConnected, setGithubConnected] = useState(false);
-  const [githubRepo, setGithubRepo] = useState("");
-  const [githubBranch, setGithubBranch] = useState("main");
+  const github = useSection("GitHub status", async () => {
+    try {
+      const status = await api<{ connected: boolean; repository?: string; branch?: string }>(`/api/github/status/${slug}`, { token });
+      if (typeof status?.connected !== "boolean") throw new Error("The GitHub response is incomplete.");
+      return status;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  });
+  const githubConnected = github.data?.connected;
+  const githubRepo = github.data?.repository ?? "";
+  const [branchInput, setBranchInput] = useState<string>();
+  const githubBranch = branchInput ?? github.data?.branch ?? "main";
   const [githubRepoInput, setGithubRepoInput] = useState("");
   const [githubConnecting, setGithubConnecting] = useState(false);
   const [githubError, setGithubError] = useState<string | null>(null);
   // SSO
-  const [ssoType, setSsoType] = useState<"saml" | "oidc" | null>(null);
+  const sso = useSection("SSO settings", async () => {
+    try {
+      const config = await api<{
+        ssoType: "saml" | "oidc";
+        oidcIssuer: string | null;
+        oidcClientId: string | null;
+        allowedDomains: string[];
+      }>(`/api/sso/config/${slug}`, { token });
+      if (!config?.ssoType || !Array.isArray(config.allowedDomains)) throw new Error("The SSO response is incomplete.");
+      return config;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  });
+  const ssoType = sso.data?.ssoType;
   const [ssoError, setSsoError] = useState("");
   const [ssoSaving, setSsoSaving] = useState(false);
-  const [ssoFields, setSsoFields] = useState({ issuer: "", clientId: "", clientSecret: "", allowedDomains: "" });
+  const [ssoDraft, setSsoFields] = useState<{ issuer: string; clientId: string; clientSecret: string; allowedDomains: string }>();
+  const ssoFields = ssoDraft ?? {
+    issuer: sso.data?.oidcIssuer ?? "",
+    clientId: sso.data?.oidcClientId ?? "",
+    clientSecret: "",
+    allowedDomains: sso.data?.allowedDomains.join(", ") ?? "",
+  };
   // RBAC
-  const [roles, setRoles] = useState<Array<{ email: string; role: string }>>([]);
+  const members = useSection("members", async () => {
+    try {
+      const data = await api<{ roles: Array<{ email: string; role: string }> }>(`/api/roles/${slug}`, { token });
+      if (!Array.isArray(data?.roles)) throw new Error("The member list is incomplete.");
+      return data.roles;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) return null;
+      throw err;
+    }
+  });
+  const roles = members.data;
   const [newRoleEmail, setNewRoleEmail] = useState("");
   const [newRole, setNewRole] = useState("viewer");
   const [roleError, setRoleError] = useState("");
   const memberEmail = React.useRef<HTMLInputElement>(null);
   const [roleStatus, setRoleStatus] = useState("");
   const [changingRole, setChangingRole] = useState(false);
-  const loadRoles = useCallback(async () => {
-    setRoleError("");
-    try {
-      const data = await api<{ roles: typeof roles }>(`/api/roles/${slug}`, { token });
-      setRoles(data.roles ?? []);
-    } catch (err) {
-      setRoleError(`Could not load members. ${(err as Error).message}`);
-    }
-  }, [slug, token]);
-  useEffect(() => { void loadRoles(); }, [loadRoles]);
   // Analytics tab
   const [analyticsTab, setAnalyticsTab] = useState<"overview" | "search" | "feedback">("overview");
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const summary = useSection("analytics for this project", async () => {
     try {
-      const [deps, doms] = await Promise.all([
-        api<Deployment[]>(`/api/deploy/projects/${slug}/deployments`, { token }),
-        api<DomainStatus[]>(`/api/domains?projectSlug=${slug}`, { token }).catch(() => [] as DomainStatus[]),
-      ]);
-      setDeployments(deps);
-      setDomains(doms);
-
-      // Load password protection status from projects list
-      api<any[]>(`/api/deploy/projects`, { token })
-        .then((projects) => {
-          const proj = projects?.find((p: any) => p.slug === slug);
-          if (proj?.passwordRequired) setPasswordEnabled(true);
-        })
-        .catch(() => {});
-
-      // Load GitHub status
-      api<any>(`/api/github/status/${slug}`, { token })
-        .then((data) => { setGithubConnected(data.connected); setGithubRepo(data.repository || ""); setGithubBranch(data.branch || "main"); })
-        .catch(() => {});
-
-      // Check SSO before showing the first-member form.
-      await api<{
-        ssoType: "saml" | "oidc";
-        oidcIssuer: string | null;
-        oidcClientId: string | null;
-        allowedDomains: string[];
-      }>(`/api/sso/config/${slug}`, { token })
-        .then(config => {
-          setSsoType(config.ssoType);
-          setSsoFields({
-            issuer: config.oidcIssuer ?? "",
-            clientId: config.oidcClientId ?? "",
-            clientSecret: "",
-            allowedDomains: config.allowedDomains.join(", "),
-          });
-        })
-        .catch(() => setSsoType(null));
-    } catch {
-      // silently fail
-    } finally {
-      setLoading(false);
+      const data = await api<AnalyticsSummary>(`/api/analytics/summary?siteId=${encodeURIComponent(slug)}&range=30`, { token });
+      if (!Array.isArray(data.feedback)) throw new Error("The analytics response is incomplete.");
+      return data;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) return null;
+      throw err;
     }
-  }, [slug, token]);
-
-  useEffect(() => { loadData(); }, [loadData]);
+  });
+  const analytics = summary.data;
 
   useEffect(() => {
-    let active = true;
-    setAnalytics(null);
-    setAnalyticsError(false);
-    api<AnalyticsSummary>(`/api/analytics/summary?siteId=${encodeURIComponent(slug)}&range=30`, { token })
-      .then(summary => {
-        if (!active) return;
-        // A separately deployed Worker may still return the older summary.
-        if (!Array.isArray(summary.feedback)) setAnalyticsError(true);
-        else setAnalytics(summary);
-      })
-      .catch(() => { if (active && user.plan !== "community") setAnalyticsError(true); });
-    return () => { active = false; };
-  }, [slug, token, user.plan]);
+    if (project.data?.name) document.title = `${project.data.name} — Tome`;
+  }, [project.data?.name]);
 
   const addDomain = async (e: React.FormEvent) => {
     e.preventDefault();
     // Strip protocol and trailing slashes from domain input
     const cleanDomain = newDomain.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    if (!cleanDomain) return;
+    if (!cleanDomain || domainBusy) return;
+    if (document.activeElement?.tagName !== "INPUT") domainSection.current?.focus({ preventScroll: true });
+    setDomainBusy(true);
     setDomainError(null);
     try {
       await api("/api/domains", { method: "POST", body: { domain: cleanDomain, projectSlug: slug }, token });
       setNewDomain("");
-      loadData();
+      await domainList.reload();
     } catch (err) {
       setDomainError(err instanceof Error ? err.message : "Failed to add domain");
-    }
+    } finally { setDomainBusy(false); }
   };
 
-  const removeDomain = async (domain: string) => {
+  const updateDomain = async (domain: string, action: "verify" | "remove") => {
+    if (domainBusy || (action === "remove" && !window.confirm(`Remove ${domain} from this project?`))) return;
+    domainSection.current?.focus({ preventScroll: true });
+    setDomainBusy(true);
+    setDomainErrors(errors => ({ ...errors, [domain]: "" }));
     try {
-      await api(`/api/domains/${domain}`, { method: "DELETE", token });
-      loadData();
-    } catch {
-      // silently fail
-    }
+      if (action === "remove") {
+        await api(`/api/domains/${domain}`, { method: "DELETE", token });
+        domainList.setData(domains?.filter(d => d.domain !== domain));
+      } else {
+        const result = await api<DomainStatus>(`/api/domains/${domain}/verify`, { token });
+        if (!result.verified) {
+          setDomainErrors(errors => ({ ...errors, [domain]: "DNS not yet propagated. Try again in a few minutes." }));
+          return;
+        }
+      }
+      await domainList.reload();
+    } catch (err) {
+      const message = action === "verify" ? "Could not check DNS. Try again in a few minutes." : (err as Error).message;
+      setDomainErrors(errors => ({ ...errors, [domain]: message }));
+    } finally { setDomainBusy(false); }
   };
 
   const changeDeployment = async (id: string, restore: boolean) => {
     const path = `/api/deploy/projects/${slug}/deployments/${id}`;
     await api(restore ? path + "/restore" : path, { method: restore ? "POST" : "DELETE", token });
-    await loadData();
+    await history.reload();
   };
 
   const deleteProject = async () => {
-    if (!window.confirm(`Delete project "${slug}"? This will remove all deployments, files, and custom domains. This cannot be undone.`)) return;
+    if (deleting || !window.confirm(`Delete project "${slug}"? This will remove all deployments, files, and custom domains. This cannot be undone.`)) return;
+    setDeleting(true);
+    setDeleteError("");
     try {
       await api(`/api/deploy/projects/${slug}`, { method: "DELETE", token });
-      navigate("/");
-    } catch {
-      // silently fail
-    }
+      if (window.location.pathname === `${BASE}/project/${slug}`) navigate("/");
+    } catch (err) {
+      setDeleteError((err as Error).message);
+    } finally { setDeleting(false); }
   };
 
   // ── Password Protection handlers ──
-  const savePassword = async () => {
-    if (!passwordValue.trim() || passwordValue.length < 4) return;
+  const savePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (passwordSaving || !project.data) return;
+    setPasswordStatus("");
+    if (!passwordValue.trim() || passwordValue.length < 4) {
+      setPasswordError("Use at least 4 characters");
+      return;
+    }
+    setPasswordError("");
     setPasswordSaving(true);
     try {
       // Hash password client-side using Web Crypto (PBKDF2)
@@ -1310,20 +1387,27 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       const passwordHash = `pbkdf2:${iterations}:${saltB64}:${hashB64}`;
 
       await api("/api/deploy/protect", { method: "POST", body: { slug, passwordHash }, token });
-      setPasswordEnabled(true);
+      project.setData({ ...project.data, passwordRequired: true });
+      setPasswordOpen(false);
+      setPasswordStatus("Password saved.");
       setPasswordValue("");
     } catch (err) {
-      console.error("Failed to enable protection:", err);
+      setPasswordError((err as Error).message || "Could not save the password.");
     } finally { setPasswordSaving(false); }
   };
   const removePassword = async () => {
+    if (passwordSaving || !project.data || !window.confirm("Remove password protection? Visitors will no longer need the password.")) return;
     setPasswordSaving(true);
+    setPasswordError("");
+    setPasswordStatus("");
     try {
       await api("/api/deploy/protect", { method: "DELETE", body: { slug }, token });
-      setPasswordEnabled(false);
+      project.setData({ ...project.data, passwordRequired: false });
+      setPasswordOpen(false);
+      setPasswordStatus("Password protection removed.");
       setPasswordValue("");
     } catch (err) {
-      console.error("Failed to remove protection:", err);
+      setPasswordError((err as Error).message);
     } finally { setPasswordSaving(false); }
   };
 
@@ -1336,22 +1420,22 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
     setGithubError(null);
     try {
       await api(`/api/github/connect`, { method: "POST", body: { slug, repository, branch: githubBranch }, token });
-      setGithubConnected(true);
-      setGithubRepo(repository);
+      github.setData({ connected: true, repository, branch: githubBranch });
       setGithubRepoInput("");
     } catch (err) {
       setGithubError(err instanceof Error ? err.message : "Failed to connect the repository");
     } finally { setGithubConnecting(false); }
   };
   const disconnectGithub = async () => {
+    if (githubConnecting || !window.confirm(`Disconnect ${githubRepo} from this project?`)) return;
+    setGithubConnecting(true);
     setGithubError(null);
     try {
       await api("/api/github/connect", { method: "DELETE", body: { slug }, token });
-      setGithubConnected(false);
-      setGithubRepo("");
+      github.setData({ connected: false });
     } catch (err) {
       setGithubError(err instanceof Error && err.message ? err.message : "Failed to disconnect the repository");
-    }
+    } finally { setGithubConnecting(false); }
   };
 
   // ── SSO handlers ──
@@ -1368,7 +1452,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         allowedDomains: ssoFields.allowedDomains.split(",").map(domain => domain.trim()).filter(Boolean),
       };
       await api("/api/sso/config", { method: "POST", body, token });
-      setSsoType("oidc");
+      sso.setData({ ssoType: "oidc", oidcIssuer: body.oidcIssuer, oidcClientId: body.oidcClientId, allowedDomains: body.allowedDomains });
       setSsoFields({ ...ssoFields, clientSecret: "" });
     } catch (err) {
       setSsoError(err instanceof Error ? err.message : "Could not save the OIDC settings.");
@@ -1379,8 +1463,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
   // ── Role management handlers ──
   async function changeRole(email: string, role?: string) {
-    if (changingRole || !email.trim()) return;
-    if (role && ssoType && roles.length === 0 && !window.confirm(
+    if (changingRole || !email.trim() || !project.data || !roles || members.loading || members.error || sso.data === undefined || ssoSaving) return;
+    if (role && (ssoType || shared) && roles.length === 0 && !window.confirm(
       "Adding the first member limits SSO access to you and listed members. Other readers will lose access. Continue?",
     )) return;
     if (!role && !window.confirm(`Remove ${email} from this project?`)) return;
@@ -1393,7 +1477,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         setNewRoleEmail("");
         setNewRole("viewer");
       }
-      await loadRoles();
+      await members.reload();
       setRoleStatus(role ? `Updated access for ${email}.` : `Removed ${email}.`);
       if (!role) memberEmail.current?.focus();
     } catch (err) {
@@ -1403,14 +1487,10 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
     }
   }
 
-  if (loading) {
-    return <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>;
-  }
-
-  const activeDeployment = deployments.find((d) => d.status === "live");
+  const activeDeployment = deployments?.find((d) => d.status === "live");
 
   return (
-    <div className="rv">
+    <div className="rv dash-project">
       {/* Breadcrumb */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24, fontFamily: "Inter, sans-serif", fontSize: 13 }}>
         <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} style={{ color: "var(--txM)", textDecoration: "none", transition: "color .2s" }}
@@ -1431,13 +1511,13 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         </div>
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <button className="btn-ghost" style={{ minHeight: 44, padding: "10px 20px", fontSize: 13 }}
-            onClick={() => navigate(`/project/${slug}/chat`)}>
+            onClick={() => navigate(`/project/${slug}/chat`, project.data?.name)}>
             AI chat
           </button>
           <button
             className="btn-ghost"
             style={{ minHeight: 44, whiteSpace: "nowrap", padding: "10px 20px", fontSize: 13, display: "flex", alignItems: "center", gap: 8, borderRadius: 6 }}
-            onClick={() => navigate(`/project/${slug}/editor`)}
+            onClick={() => navigate(`/project/${slug}/editor`, project.data?.name)}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
             Editor
@@ -1457,7 +1537,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       </div>
 
       {/* Stat Cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 40 }}>
+      {deployments && !shared && <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 40 }}>
         <LiquidRing block radius={12} bg="var(--sf)">
           <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Current Status</div>
@@ -1485,16 +1565,16 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
             </div>
           </div>
         </LiquidRing>
-      </div>
+      </div>}
 
       {/* Analytics Summary */}
-      {analyticsError && <p role="status">Could not load analytics for this project.</p>}
+      {summary.notice}
       {analytics && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Analytics · Last 30 days</h3>
 
           {/* Tab bar */}
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--bd)", paddingBottom: 0 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--bd)", paddingBottom: 0 }}>
             {(["overview", "search", "feedback"] as const).map((tab) => (
               <button
                 key={tab}
@@ -1636,17 +1716,19 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       )}
 
       {/* Deployments */}
-      <div style={{ marginBottom: 40 }}>
+      {!shared && <div style={{ marginBottom: 40 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)" }}>Deployments</h3>
         </div>
-        <DeploymentHistory deployments={deployments} onChange={changeDeployment} formatBytes={formatBytes} />
-      </div>
+        {history.notice}
+        {deployments && <DeploymentHistory deployments={deployments} onChange={changeDeployment} formatBytes={formatBytes} />}
+      </div>}
 
       {/* Custom Domains */}
-      <div style={{ marginBottom: 40 }}>
+      {!shared && <div ref={domainSection} tabIndex={-1} role="region" aria-label="Custom Domains" style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Custom Domains</h3>
-        {domains.length > 0 && (
+        {domainList.notice}
+        {domains && domains.length > 0 && (
           <div style={{ marginBottom: 20 }}>
             {domains.map((d) => (
               <div key={d.domain} className="card" style={{ marginBottom: 12, padding: 20 }}>
@@ -1662,23 +1744,18 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     {!d.verified && (
-                      <button className="btn-primary btn-sm" onClick={async () => {
-                        try {
-                          const result = await api<DomainStatus>(`/api/domains/${d.domain}/verify`, { token });
-                          if (result.verified) { loadData(); }
-                          else { setDomainError("DNS not yet propagated. Try again in a few minutes."); }
-                        } catch { setDomainError("Verification check failed."); }
-                      }} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
+                      <button className="btn-primary btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "verify")} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
                         Verify DNS
                       </button>
                     )}
-                    <button className="btn-ghost btn-sm" onClick={() => removeDomain(d.domain)} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
+                    <button className="btn-ghost btn-sm" disabled={domainBusy} onClick={() => updateDomain(d.domain, "remove")} style={{ padding: "4px 12px", borderRadius: 4, minHeight: 0 }}>
                       Remove
                     </button>
                   </div>
                 </div>
+                {domainErrors[d.domain] && <p role="alert">{domainErrors[d.domain]}</p>}
                 {d.dnsRecords.map((rec, i) => (
                   <div key={i} className="dns-record">
                     {rec.type} {rec.name} → {rec.value}
@@ -1690,36 +1767,47 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         )}
 
         {/* Add domain form */}
-        <div style={{ marginTop: 16 }}>
+        {domains && owned && <div style={{ marginTop: 16 }}>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add New Domain</div>
-          <form onSubmit={addDomain} style={{ display: "flex", gap: 10 }}>
+          <form onSubmit={addDomain} style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
             <input
               className="input-field"
               placeholder="e.g. docs.example.com"
               aria-label="Custom domain"
               value={newDomain}
               onChange={(e) => setNewDomain(e.target.value)}
-              style={{ flex: 1 }}
+              readOnly={domainBusy}
+              style={{ flex: "1 1 200px", minWidth: 0 }}
             />
-            <button className="btn-primary" type="submit" style={{ padding: "10px 24px", fontSize: 13 }}>Add</button>
+            <button className="btn-primary" type="submit" disabled={domainBusy} style={{ padding: "10px 24px", fontSize: 13 }}>Add</button>
           </form>
           {domainError && (
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{domainError}</p>
+            <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{domainError}</p>
           )}
-        </div>
-      </div>
+        </div>}
+      </div>}
 
       {/* Password Protection */}
-      <div style={{ marginBottom: 40 }}>
+      {!shared && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Password Protection</h3>
-        <div className="card" style={{ padding: 24 }}>
+        {project.notice}
+        {passwordEnabled !== undefined && <div className="card" style={{ padding: 24 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <div>
               <p style={{ fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: 14, color: "var(--tx)", marginBottom: 4 }}>Require password to access site</p>
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)" }}>Visitors must enter a password before viewing your documentation.</p>
             </div>
             <button
-              onClick={() => { if (passwordEnabled) { removePassword(); } else { setPasswordEnabled(true); } }}
+              role="switch"
+              aria-checked={passwordEnabled}
+              aria-label="Require password to access site"
+              onClick={() => {
+                if (passwordEnabled) return void removePassword();
+                setPasswordOpen(!passwordOpen);
+                setPasswordError("");
+                setPasswordStatus("");
+                setPasswordValue("");
+              }}
               style={{
                 width: 44, height: 24, borderRadius: 12, border: "none", cursor: "pointer",
                 background: passwordEnabled ? "var(--coral)" : "var(--bd)",
@@ -1734,35 +1822,45 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               }} />
             </button>
           </div>
-          {passwordEnabled && (
-            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {(passwordOpen || passwordEnabled) && (
+            <form onSubmit={savePassword} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <label htmlFor="site-password" style={{ width: "100%" }}>Site password</label>
               <input
                 className="input-field"
                 type="password"
+                id="site-password"
+                autoComplete="new-password"
+                aria-describedby="password-hint"
+                aria-invalid={!!passwordError}
+                disabled={passwordSaving}
                 placeholder="Enter site password"
                 value={passwordValue}
-                onChange={(e) => setPasswordValue(e.target.value)}
-                style={{ flex: 1 }}
-                aria-label="Site password"
+                onChange={(e) => { setPasswordValue(e.target.value); setPasswordError(""); setPasswordStatus(""); }}
+                style={{ flex: "1 1 200px", minWidth: 0 }}
               />
-              <button className="btn-primary" onClick={savePassword} disabled={passwordSaving || !passwordValue.trim()} style={{ padding: "10px 20px", fontSize: 13 }}>
+              <button className="btn-primary" type="submit" disabled={passwordSaving} style={{ padding: "10px 20px", fontSize: 13 }}>
                 {passwordSaving ? "Saving..." : "Save"}
               </button>
-              <button className="btn-ghost btn-sm" onClick={removePassword} disabled={passwordSaving} style={{ padding: "10px 16px", fontSize: 13, borderRadius: 6 }}>
+              {passwordEnabled && <button type="button" className="btn-ghost btn-sm" onClick={removePassword} disabled={passwordSaving} style={{ padding: "10px 16px", fontSize: 13, borderRadius: 6 }}>
                 Remove
-              </button>
-            </div>
+              </button>}
+              <p id="password-hint" role={passwordError ? "alert" : undefined} style={{ width: "100%" }}>
+                {passwordError || "Use at least 4 characters"}
+              </p>
+            </form>
           )}
-        </div>
-      </div>
+          {passwordStatus && <p role="status">{passwordStatus}</p>}
+        </div>}
+      </div>}
 
       {/* GitHub Integration */}
-      <div style={{ marginBottom: 40 }}>
+      {github.data !== null && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>GitHub Integration</h3>
-        <div className="card" style={{ padding: 24 }}>
+        {github.notice}
+        {github.data && <div className="card" style={{ padding: 24 }}>
           {githubConnected ? (
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--green)", display: "inline-block" }} />
                   <div>
@@ -1772,14 +1870,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                     </p>
                   </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                   <span style={{
                     fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
                     textTransform: "uppercase", letterSpacing: "0.5px",
                     padding: "3px 10px", borderRadius: 4,
                     background: "rgba(21,128,61,0.1)", color: "var(--green)",
                   }}>Connected</span>
-                  <button className="btn-ghost btn-sm btn-danger" onClick={disconnectGithub} style={{ padding: "6px 14px", fontSize: 12, borderRadius: 4, minHeight: 0 }}>
+                  <button className="btn-ghost btn-sm btn-danger" disabled={githubConnecting} onClick={disconnectGithub} style={{ padding: "6px 14px", fontSize: 12, borderRadius: 4, minHeight: 0 }}>
                     Disconnect
                   </button>
                 </div>
@@ -1805,20 +1903,20 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginTop: 20, marginBottom: 12 }}>
                 After you install the app, enter the repository you want to connect.
               </p>
-              <form onSubmit={connectGithub} style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <form onSubmit={connectGithub} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
                 <input
                   className="input-field"
                   placeholder="owner/repository"
                   value={githubRepoInput}
                   onChange={(e) => setGithubRepoInput(e.target.value)}
-                  style={{ flex: 1 }}
+                  style={{ flex: "1 1 200px", minWidth: 0 }}
                   aria-label="GitHub repository"
                 />
                 <input
                   className="input-field"
                   placeholder="main"
                   value={githubBranch}
-                  onChange={(e) => setGithubBranch(e.target.value)}
+                  onChange={(e) => setBranchInput(e.target.value)}
                   style={{ width: 120 }}
                   aria-label="Branch name"
                 />
@@ -1831,13 +1929,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           {githubError && (
             <p role="alert" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)", marginTop: 8 }}>{githubError}</p>
           )}
-        </div>
-      </div>
+        </div>}
+      </div>}
 
       {githubConnected && <DocsUpdates key={slug + githubRepo} slug={slug} token={token} api={api} />}
 
       {/* SSO Configuration (Team plan only) */}
-      {user.plan === "team" && (
+      {sso.notice}
+      {user.plan === "team" && owned && sso.data !== undefined && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Single Sign-On (SSO)</h3>
           <div className="card" style={{ padding: 24 }}>
@@ -1866,7 +1965,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
             </div>
 
             {/* Save button */}
-            <div style={{ marginTop: 20, display: "flex", alignItems: "center", gap: 12 }}>
+            <div style={{ marginTop: 20, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
               <button className="btn-primary" onClick={saveSso} disabled={ssoSaving || !ssoFields.issuer.trim() || !ssoFields.clientId.trim() || !ssoFields.clientSecret} style={{ padding: "10px 24px", fontSize: 13 }}>
                 {ssoSaving ? "Saving..." : "Save SSO Configuration"}
               </button>
@@ -1882,13 +1981,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         </div>
       )}
 
-      <div style={{ marginBottom: 40 }}>
+      {roles !== null && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
         <div className="card" style={{ padding: 24 }}>
           <p>Viewers can read an SSO site. Editors, admins and owners can use the editor. Adding the first member limits SSO access to the project creator and listed members.</p>
           <div role="status">{roleStatus}</div>
           {roleError && <p role="alert" style={{ color: "var(--red)" }}>{roleError}</p>}
-          {roles.length > 0 && (
+          {members.notice}
+          {roles && roles.length > 0 && (
             <div style={{ marginBottom: 20 }}>
               <div className="table-header" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
                 <span>Email</span><span>Role</span><span>Action</span>
@@ -1910,7 +2010,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                     <button
                       className="btn-ghost btn-sm"
                       style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 44, borderRadius: 4 }}
-                      disabled={changingRole} onClick={() => changeRole(r.email)}
+                      disabled={!project.data || changingRole || members.loading || !!members.error || sso.data === undefined || ssoSaving} onClick={() => changeRole(r.email)}
                     >
                       Remove
                     </button>
@@ -1921,7 +2021,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           )}
 
           {/* Add member form */}
-          <div>
+          {project.data && roles && !members.error && sso.data !== undefined && <div>
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add Member</div>
             <form onSubmit={e => { e.preventDefault(); void changeRole(newRoleEmail, newRole); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
               <input
@@ -1944,16 +2044,16 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                 <option value="admin">Admin</option>
                 <option value="owner">Owner</option>
               </select>
-              <button className="btn-primary" type="submit" disabled={changingRole || !newRoleEmail.trim()} style={{ padding: "10px 20px", minHeight: 44, fontSize: 13 }}>
+              <button className="btn-primary" type="submit" disabled={changingRole || ssoSaving || !newRoleEmail.trim()} style={{ padding: "10px 20px", minHeight: 44, fontSize: 13 }}>
                 {changingRole ? "Saving…" : "Add or update"}
               </button>
             </form>
-          </div>
+          </div>}
         </div>
-      </div>
+      </div>}
 
       {/* Danger Zone */}
-      <div style={{ paddingTop: 24, borderTop: "1px solid var(--bd)" }}>
+      {owned && <div style={{ paddingTop: 24, borderTop: "1px solid var(--bd)" }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--red)", marginBottom: 16 }}>Danger Zone</h3>
         <div className="card dash-danger-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderColor: "rgba(239,68,68,0.3)", padding: 20 }}>
           <div>
@@ -1963,12 +2063,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           <button
             className="btn-ghost btn-sm"
             style={{ color: "var(--red)", borderColor: "rgba(239,68,68,0.4)", whiteSpace: "nowrap", minHeight: 0, borderRadius: 4 }}
+            disabled={deleting}
             onClick={deleteProject}
           >
             Delete Project
           </button>
         </div>
-      </div>
+        {deleteError && <p role="alert">{deleteError}</p>}
+      </div>}
     </div>
   );
 }
@@ -2062,11 +2164,11 @@ function BillingPage({ token, user }: { token: string; user: User }) {
       )}
 
       {/* Two-column layout */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 20, alignItems: "start" }}>
+      <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 20, alignItems: "start" }}>
         {/* Left: Current Plan */}
         <LiquidRing block radius={12} bg="var(--sf)">
         <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
             <div>
               <span style={{
                 fontFamily: "Inter, sans-serif", fontSize: 10, fontWeight: 600,
@@ -2202,14 +2304,16 @@ function BillingPage({ token, user }: { token: string; user: User }) {
 
 function SettingsPage({ user, token, onLogout }: { user: User; token: string; onLogout: () => void }) {
   const [showToken, setShowToken] = useState(false);
-  const [, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
   const plan = PLANS[user.plan] ?? PLANS.community;
 
-  const copyToken = () => {
-    navigator.clipboard.writeText(token).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+  const copyToken = async () => {
+    try {
+      await navigator.clipboard.writeText(token);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Copy failed. Select the token and copy it.");
+    }
   };
 
   const labelStyle: React.CSSProperties = {
@@ -2234,7 +2338,7 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
       </div>
 
       {/* Two-column: Profile + API Token */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 20, marginBottom: 20 }}>
+      <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 20, marginBottom: 20 }}>
         {/* Profile Card */}
         <LiquidRing block radius={12} bg="var(--sf)">
         <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
@@ -2304,7 +2408,7 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
           </p>
 
           <div className="token-box" style={{ marginBottom: 8 }}>
-            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", userSelect: "all" }}>
               {showToken ? token : "•".repeat(32)}
             </span>
             <div style={{ display: "flex", gap: 4 }}>
@@ -2318,6 +2422,7 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
               </button>
             </div>
           </div>
+          <p role="status">{copyStatus}</p>
           <p style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", lineHeight: 1.5 }}>
             For security, never share your tokens in client-side code.
           </p>
@@ -2326,7 +2431,7 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
       </div>
 
       {/* Bottom row: Plan + Danger Zone */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+      <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
         {/* Active Plan */}
         <LiquidRing block radius={12} bg="var(--coral)" onAccent>
         <div className="card-accent" style={{ padding: 28, background: "var(--coral)", color: "#fff", borderRadius: 12 }}>
@@ -2364,10 +2469,46 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
 
 // ── App ────────────────────────────────────────────────────
 
+class PageBoundary extends React.Component<{ children: React.ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert">
+        <p>This page could not be displayed.</p>
+        <button className="btn-ghost" onClick={() => window.location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
 export function App() {
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
   const [isDark, setDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
   const [route, setRoute] = useState(window.location.pathname || `${BASE}/`);
+  const [attempt, setAttempt] = useState(0);
+  const { page, params: { slug } } = matchRoute(route);
+
+  useEffect(() => {
+    if (auth.status !== "logged_in") {
+      document.title = auth.status === "logged_out" ? "Sign in — Tome" : "Tome — Dashboard";
+      return;
+    }
+    const titles: Record<string, string> = { billing: "Billing", settings: "Settings", chat: "Chat", editor: "Editor" };
+    const title = titles[page] ?? "Projects";
+    if (page === "project") {
+      document.title = `${slug} — Tome`;
+    } else if (slug) {
+      document.title = `${title} — ${window.history.state?.projectName || slug} — Tome`;
+    } else {
+      document.title = `${title} — Tome`;
+    }
+  }, [auth, page, slug]);
 
   // Listen for popstate (back/forward + navigate() calls)
   useEffect(() => {
@@ -2387,13 +2528,20 @@ export function App() {
       setAuth({ status: "logged_out" });
       return;
     }
+    let active = true;
     api<User>("/api/auth/me", { token })
-      .then((user) => setAuth({ status: "logged_in", token, user }))
-      .catch(() => {
-        localStorage.removeItem("tome_token");
-        setAuth({ status: "logged_out" });
+      .then((user) => { if (active) setAuth({ status: "logged_in", token, user }); })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          localStorage.removeItem("tome_token");
+          setAuth({ status: "logged_out" });
+        } else {
+          setAuth({ status: "error", message: err.message });
+        }
       });
-  }, []);
+    return () => { active = false; };
+  }, [attempt]);
 
   // Apply theme
   const theme = isDark ? THEMES.dark : THEMES.light;
@@ -2417,12 +2565,22 @@ export function App() {
   };
 
   // Loading state
-  if (auth.status === "loading") {
+  if (auth.status === "loading" || auth.status === "error") {
     return (
       <>
         <style>{CSS}</style>
         <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)" }}>
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>
+          {auth.status === "error" ? (
+            <div role="alert">
+              <p>{auth.message}</p>
+              <button className="btn-ghost" onClick={() => {
+                setAuth({ status: "loading" });
+                setAttempt(n => n + 1);
+              }}>Try again</button>
+            </div>
+          ) : (
+              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>
+          )}
         </div>
       </>
     );
@@ -2433,27 +2591,26 @@ export function App() {
     return (
       <>
         <style>{CSS}</style>
-        <LoginPage onLogin={handleLogin} />
+        <PageBoundary key={route}><LoginPage onLogin={handleLogin} /></PageBoundary>
       </>
     );
   }
 
   // Logged in — route to page
-  const { page, params } = matchRoute(route);
   const { token, user } = auth;
 
   let content: React.ReactNode;
   switch (page) {
     case "chat":
-      content = <ChatPage key={params.slug} slug={params.slug} token={token} api={api} />;
+      content = <ChatPage slug={slug} token={token} api={api} />;
       break;
     case "editor":
       content = <React.Suspense fallback={<p role="status">Loading editor…</p>}>
-        <EditorPage key={params.slug} slug={params.slug} token={token} user={user} />
+        <EditorPage slug={slug} token={token} user={user} />
       </React.Suspense>;
       break;
     case "project":
-      content = <ProjectDetailPage key={params.slug} slug={params.slug} token={token} user={user} />;
+      content = <ProjectDetailPage slug={slug} token={token} user={user} />;
       break;
     case "billing":
       content = <BillingPage token={token} user={user} />;
@@ -2469,7 +2626,7 @@ export function App() {
     <>
       <style>{CSS}</style>
       <Shell user={user} isDark={isDark} setDark={setDark}>
-        {content}
+        <PageBoundary key={route}>{content}</PageBoundary>
       </Shell>
     </>
   );

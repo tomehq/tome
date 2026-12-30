@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, within, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App.js";
 
@@ -20,6 +20,7 @@ const mockProjects = [
     slug: "my-docs",
     name: "my-docs",
     deployStatus: "live",
+    passwordRequired: false,
     lastDeployAt: new Date().toISOString(),
     fileCount: 12,
     totalSize: 51200,
@@ -62,6 +63,12 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
     }
     if (method === "GET" && path === "/api/docs-updates/my-docs/status") {
       return Response.json({ enabled: false, provider: "openai", connected: true, available: true, used: 0, limit: 20, runs: [] });
+    }
+    if (method === "GET" && path === "/api/github/status/my-docs") {
+      return Response.json({ connected: false });
+    }
+    if (method === "GET" && path === "/api/sso/config/my-docs") {
+      return Response.json({ error: "SSO not configured" }, { status: 404 });
     }
     if (method === "GET" && path === "/api/roles/my-docs") {
       return Response.json({ roles: overrides.roles ?? [] });
@@ -269,6 +276,7 @@ describe("Login", () => {
     });
 
     resolveProviders!(Response.json({ providers: mockProviders, emailEnabled: false }));
+    expect(await screen.findByText("Continue with GitHub")).toBeVisible();
   });
 
   it("shows fallback when no providers available", async () => {
@@ -475,6 +483,7 @@ describe("GitHub connect form", () => {
   }
 
   async function disconnectRepository(response: Response) {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const otherRoutes = mockFetch();
     const requests: RequestInit[] = [];
     vi.stubGlobal("fetch", async (url: string, opts: RequestInit = {}) => {
@@ -700,4 +709,337 @@ describe("Responsive layout", () => {
     expect(styleTag?.textContent).toContain("@media (max-width: 767px)");
     expect(styleTag?.textContent).toContain("@media (max-width: 480px)");
   });
+});
+
+// ── Loading, recovery and confirmed changes ─────────────────
+
+const projectRoute = "/project/my-docs";
+const site = { ...mockProjects[0], name: "My Handbook", url: null };
+const domain = { domain: "guide.example.test", verified: false, dnsRecords: [] };
+const unavailable = () => new Response(null, { status: 503 });
+
+function openDashboard(
+  route: string,
+  routes: Record<string, () => Response | Promise<Response>> = {},
+  fixtures: Record<string, unknown> = {},
+) {
+  if (route !== "/login") localStorage.setItem("tome_token", "saved");
+  window.history.replaceState(null, "", "/dashboard" + route);
+  const fallback = mockFetch({ projects: [site], ...fixtures });
+  const requests = vi.fn(async (url: string, init?: RequestInit) => {
+    const key = (init?.method ?? "GET") + " " + new URL(url).pathname;
+    return routes[key]?.() ?? fallback(url, init);
+  });
+  vi.stubGlobal("fetch", requests);
+  render(<App />);
+  return requests;
+}
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(done => { resolve = done; });
+  return { resolve, promise };
+}
+
+it("keeps the saved login on a blank 503, then signs out only on 401", async () => {
+  const me = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(new Response(null, { status: 401 }));
+  openDashboard("/", { "GET /api/auth/me": me });
+  expect(await screen.findByRole("alert")).toHaveTextContent("503");
+  expect(localStorage.getItem("tome_token")).toBe("saved");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Continue with GitHub")).toBeVisible();
+  expect(localStorage.getItem("tome_token")).toBeNull();
+  expect(document.title).toBe("Sign in — Tome");
+});
+
+it("retries a network failure with the saved login", async () => {
+  const me = vi.fn().mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json(mockUser));
+  openDashboard("/", { "GET /api/auth/me": me });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach Tome. Check your connection and try again.");
+  await userEvent.click(screen.getByText("Try again"));
+  expect(await screen.findByText("my-docs")).toBeVisible();
+  expect(localStorage.getItem("tome_token")).toBe("saved");
+});
+
+it("shows the empty provider message only after a successful retry", async () => {
+  const providers = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json({ providers: [] }));
+  openDashboard("/login", { "GET /api/auth/providers": providers });
+  expect(await screen.findByRole("alert")).toHaveTextContent("sign-in options");
+  expect(screen.queryByText(/No sign-in providers/)).toBeNull();
+  await userEvent.click(screen.getByText("Try again"));
+  expect(await screen.findByText(/No sign-in providers/)).toBeVisible();
+});
+
+it("keeps onboarding hidden until an empty project list loads successfully", async () => {
+  const projects = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json([]));
+  openDashboard("/", { "GET /api/deploy/projects": projects });
+  expect(await screen.findByRole("alert")).toHaveTextContent("projects");
+  expect(screen.queryByText("No projects yet")).toBeNull();
+  await userEvent.click(screen.getByText("Try again"));
+  expect(await screen.findByText("No projects yet")).toBeVisible();
+});
+
+it("keeps the remaining project visible if refreshing after deletion fails", async () => {
+  const projects = vi.fn().mockResolvedValueOnce(Response.json([site, { ...site, id: "2", slug: "keep" }]))
+    .mockImplementationOnce(unavailable);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  openDashboard("/", {
+    "GET /api/deploy/projects": projects,
+    "DELETE /api/deploy/projects/my-docs": () => Response.json({}),
+  });
+  const remaining = await screen.findByText("keep");
+  await userEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+  expect(await screen.findByRole("alert")).toHaveTextContent("projects");
+  expect(remaining).toBeVisible();
+  expect(screen.queryByText("my-docs")).toBeNull();
+});
+
+it("keeps deployment status unknown through loading and failure, then shows a real empty history", async () => {
+  const first = pendingResponse();
+  const history = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json([]));
+  openDashboard(projectRoute, { "GET /api/deploy/projects/my-docs/deployments": history });
+  expect(await screen.findByText("Loading deployments…")).toBeVisible();
+  expect(await screen.findByLabelText("Custom domain")).toBeVisible();
+  first.resolve(unavailable());
+  expect(await screen.findByRole("alert")).toHaveTextContent("deployments");
+  expect(screen.queryByText("Offline")).toBeNull();
+  expect(screen.queryByText("No deployments yet.")).toBeNull();
+  await userEvent.click(screen.getByText("Try again"));
+  expect(await screen.findByText("Offline")).toBeVisible();
+  expect(screen.getByText("No deployments yet.")).toBeVisible();
+});
+
+it.each([
+  ["/api/github/status/my-docs", "GitHub status", "GitHub repository", { connected: false }],
+  ["/api/domains", "custom domains", "Custom domain", []],
+  ["/api/roles/my-docs", "members", "Member email", { roles: [] }],
+  ["/api/deploy/projects", "project settings", "Require password to access site", [{ ...site, passwordRequired: true }]],
+] as const)("blocks editing unknown %s until retry succeeds", async (path, label, control, data) => {
+  const load = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json(data));
+  openDashboard(projectRoute, { ["GET " + path]: load });
+  expect(await screen.findByRole("alert")).toHaveTextContent(label);
+  expect(screen.queryByLabelText(control)).toBeNull();
+  await userEvent.click(screen.getByText("Try again"));
+  expect(await screen.findByLabelText(control)).toBeVisible();
+  if (label === "project settings") expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+});
+
+it("does not skip the first member warning when SSO fails to load", async () => {
+  const config = vi.fn().mockImplementationOnce(unavailable)
+    .mockResolvedValueOnce(Response.json({ ssoType: "oidc", allowedDomains: [] }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  openDashboard(projectRoute, { "GET /api/sso/config/my-docs": config }, { user: { ...mockUser, plan: "team" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("SSO settings");
+  expect(screen.queryByLabelText("OIDC issuer URL")).toBeNull();
+  expect(screen.queryByLabelText("Member email")).toBeNull();
+  await userEvent.click(screen.getByText("Try again"));
+  await userEvent.type(await screen.findByLabelText("Member email"), "reader@example.test{Enter}");
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("SSO"));
+});
+
+it("retries unavailable analytics and treats the Community plan denial as expected", async () => {
+  const summary = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(new Response(null, { status: 403 }));
+  openDashboard(projectRoute, { "GET /api/analytics/summary": summary });
+  expect(await screen.findByRole("alert")).toHaveTextContent("analytics");
+  await userEvent.click(screen.getByText("Try again"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(summary).toHaveBeenCalledTimes(2);
+});
+
+it("does not offer owner settings or report an outage for a shared editor", async () => {
+  openDashboard(projectRoute, {
+    "GET /api/github/status/my-docs": () => new Response(null, { status: 404 }),
+    "GET /api/roles/my-docs": () => new Response(null, { status: 403 }),
+    "GET /api/analytics/summary": () => new Response(null, { status: 403 }),
+  }, { projects: [{ slug: site.slug, name: site.name, shared: true }] });
+  await waitFor(() => expect(document.title).toBe("My Handbook — Tome"));
+  expect(screen.getByText("Editor")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByLabelText("GitHub repository")).toBeNull();
+  expect(screen.queryByLabelText("Custom domain")).toBeNull();
+  expect(screen.queryByText("Require password to access site")).toBeNull();
+  // The server leaves out the owner's deployments, so an empty list says nothing about the site.
+  expect(screen.queryByText("Offline")).toBeNull();
+  expect(screen.queryByText("No deployments yet.")).toBeNull();
+});
+
+it("opens the password form without a request, validates on Enter and waits for a confirmed save", async () => {
+  const saved = pendingResponse();
+  const save = vi.fn().mockImplementationOnce(unavailable).mockReturnValueOnce(saved.promise);
+  const requests = openDashboard(projectRoute, { "POST /api/deploy/protect": save });
+  const toggle = await screen.findByRole("switch", { name: "Require password to access site" });
+  const count = requests.mock.calls.length;
+  await userEvent.click(toggle);
+  const input = screen.getByLabelText("Site password");
+  expect(input).toHaveAttribute("type", "password");
+  expect(input).toHaveAttribute("autocomplete", "new-password");
+  expect(input).toHaveAccessibleDescription("Use at least 4 characters");
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  await userEvent.type(input, "abc{Enter}");
+  expect(screen.getByRole("alert")).toHaveTextContent("Use at least 4 characters");
+  expect(requests).toHaveBeenCalledTimes(count);
+  await userEvent.type(input, "d{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("503");
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  await userEvent.type(input, "{Enter}");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(toggle).toBeDisabled();
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  saved.resolve(Response.json({ ok: true }));
+  expect(await screen.findByText("Password saved.")).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(input).toHaveValue("");
+});
+
+it.each(["switch", "Remove"])("confirms password removal via %s and keeps protection on after failure", async control => {
+  const remove = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json({}));
+  vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  openDashboard(projectRoute, { "DELETE /api/deploy/protect": remove }, { projects: [{ ...site, passwordRequired: true }] });
+  const toggle = await screen.findByRole("switch");
+  const button = control === "switch" ? toggle : screen.getByRole("button", { name: control });
+  await userEvent.click(button);
+  expect(remove).not.toHaveBeenCalled();
+  await userEvent.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("503");
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(button);
+  expect(await screen.findByText("Password protection removed.")).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
+it.each([
+  ["/", "Delete", "/api/deploy/projects/my-docs"],
+  [projectRoute, "Delete Project", "/api/deploy/projects/my-docs"],
+  [projectRoute, "Disconnect", "/api/github/connect"],
+  [projectRoute, "Remove", "/api/domains/guide.example.test"],
+])("confirms %s %s, prevents duplicate requests and reports failures near the action", async (route, label, path) => {
+  const pending = pendingResponse();
+  const remove = vi.fn(() => pending.promise);
+  vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  openDashboard(route, {
+    ["DELETE " + path]: remove,
+    "GET /api/github/status/my-docs": () => Response.json({ connected: true, repository: "acme/docs" }),
+  }, { domains: [domain] });
+  const button = await screen.findByRole("button", { name: label });
+  await userEvent.click(button);
+  expect(remove).not.toHaveBeenCalled();
+  await userEvent.click(button);
+  expect(button).toBeDisabled();
+  await userEvent.click(button);
+  expect(remove).toHaveBeenCalledTimes(1);
+  pending.resolve(Response.json({ error: "Change refused" }, { status: 409 }));
+  const section = button.closest(".dash-danger-card")?.parentElement ?? button.closest(".card, a")!;
+  expect(await within(section).findByRole("alert")).toHaveTextContent("Change refused");
+  expect(button).toBeEnabled();
+});
+
+it("puts DNS errors on the affected domain and clears them on verification", async () => {
+  const verify = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json({ verified: true }));
+  const domains = vi.fn().mockResolvedValueOnce(Response.json([domain, { ...domain, domain: "second.test" }]))
+    .mockResolvedValueOnce(Response.json([{ ...domain, verified: true }]));
+  openDashboard(projectRoute, { "GET /api/domains": domains, "GET /api/domains/guide.example.test/verify": verify });
+  const card = within((await screen.findByText(domain.domain)).closest(".card")!);
+  const check = card.getByText("Verify DNS");
+  await userEvent.click(check);
+  expect(await card.findByRole("alert")).toHaveTextContent("Could not check DNS. Try again in a few minutes.");
+  await userEvent.click(check);
+  expect(await card.findByText("Verified & Active")).toBeVisible();
+  expect(card.queryByRole("alert")).toBeNull();
+});
+
+it.each(["add", "remove", "restore"])("keeps the form and scroll container mounted during %s and refreshes only what changed", async action => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const refresh = pendingResponse();
+  const deployments = [{ ...mockDeployments[0], status: "previous" }];
+  const isRestore = action === "restore";
+  const data = isRestore ? deployments : [domain];
+  const load = vi.fn().mockResolvedValueOnce(Response.json(data)).mockReturnValueOnce(refresh.promise);
+  const requests = openDashboard(projectRoute, {
+    [isRestore ? "GET /api/deploy/projects/my-docs/deployments" : "GET /api/domains"]: load,
+    "POST /api/deploy/projects/my-docs/deployments/dep-1-full-uuid/restore": () => Response.json({}),
+    "DELETE /api/domains/guide.example.test": () => Response.json({}),
+  }, { deployments });
+  const field = await screen.findByLabelText("GitHub repository");
+  await userEvent.type(field, "draft");
+  const table = screen.getByText("Deployment ID").closest(".deploy-table-wrap")!;
+  table.scrollLeft = 45;
+  if (action === "add") await userEvent.type(screen.getByLabelText("Custom domain"), "new.example.test");
+  const before = requests.mock.calls.length;
+  const button = screen.getByRole("button", { name: isRestore ? "Restore" : action === "add" ? "Add" : "Remove" });
+  await userEvent.click(button);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(field).toBeVisible();
+  expect(field).toHaveValue("draft");
+  expect(isRestore ? table : screen.getByRole("region", { name: "Custom Domains" })).toHaveFocus();
+  expect(table).toBeInTheDocument();
+  if (action === "add") {
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+  }
+  await act(async () => refresh.resolve(Response.json(isRestore ? mockDeployments : [])));
+  expect(requests).toHaveBeenCalledTimes(before + 2);
+  expect(table).toBeInTheDocument();
+  expect(table.scrollLeft).toBe(45);
+  expect(field).toHaveValue("draft");
+});
+
+it("ignores late project responses after navigating to a different project", async () => {
+  const late = pendingResponse();
+  const projects = vi.fn().mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(Response.json([{ ...site, slug: "next", name: "Next" }]));
+  openDashboard(projectRoute, { "GET /api/deploy/projects": projects });
+  await screen.findByText("Loading project settings…");
+  act(() => {
+    window.history.pushState(null, "", "/dashboard/project/next");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  const toggle = await screen.findByRole("switch");
+  await act(async () => late.resolve(Response.json([{ ...site, passwordRequired: true }])));
+  expect(document.title).toBe("Next — Tome");
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
+it("announces a failed copy and a successful retry", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error()).mockResolvedValueOnce();
+  openDashboard("/settings");
+  const copy = await screen.findByRole("button", { name: "Copy API token" });
+  await user.click(copy);
+  expect(screen.getByRole("status")).toHaveTextContent("Copy failed. Select the token and copy it.");
+  await user.click(copy);
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+});
+
+it("keeps navigation usable after a page render error and resets on a new route", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  openDashboard("/", {}, { projects: [{ ...site, fileCount: null }] });
+  expect(await screen.findByRole("button", { name: "Reload" })).toBeVisible();
+  expect(log).toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(await screen.findByText("Account Settings")).toBeVisible();
+  expect(screen.queryByText("Reload")).toBeNull();
+  expect(document.title).toBe("Settings — Tome");
+});
+
+it.each([
+  ["/", "Projects"], ["/billing", "Billing"], [projectRoute, "My Handbook"],
+  [projectRoute + "/editor", "Editor — my-docs"], [projectRoute + "/chat", "Chat — my-docs"],
+])("uses a descriptive page title for %s", async (route, title) => {
+  openDashboard(route);
+  await waitFor(() => expect(document.title).toBe(title + " — Tome"));
+});
+
+it.each([["Editor", "Editor"], ["AI chat", "Chat"]])("keeps the project display name when opening %s", async (button, title) => {
+  openDashboard(projectRoute);
+  await waitFor(() => expect(document.title).toBe("My Handbook — Tome"));
+  await userEvent.click(screen.getByRole("button", { name: button }));
+  expect(document.title).toBe(title + " — My Handbook — Tome");
+});
+
+it.each([[projectRoute, 1], ["/billing", 1], ["/settings", 2]] as const)("stacks the fixed grids on %s at the phone breakpoint", async (route, count) => {
+  openDashboard(route);
+  await waitFor(() => expect(document.querySelectorAll(".dash-grid")).toHaveLength(count));
+  const css = document.querySelector("style")!.textContent!;
+  expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.dash-grid\s*\{ grid-template-columns: minmax\(0, 1fr\)/);
+  expect(css).toMatch(/body\s*\{\s*color:\s*var\(--tx\)/);
 });
