@@ -12,7 +12,7 @@ it("uses a saved choice before first paint and falls back when storage is unavai
   function startsDark(mode: string, systemDark: boolean, saved?: string) {
     const html = firstPaint(TomeConfigSchema.parse({ theme: { mode } }));
     const classList = new Set<string>();
-    runInNewContext(html.match(/<script>([^]*?)<\/script>/)![1], {
+    runInNewContext(html.split("<script>")[1].split("</script>")[0], {
       document: { documentElement: { classList: {
         add: (name: string) => classList.add(name),
         remove: (name: string) => classList.delete(name),
