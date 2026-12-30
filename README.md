@@ -26,8 +26,7 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 | | Tome | Mintlify | Docusaurus |
 |---|---|---|---|
 | **Self-host** | Free forever | No | Free |
-| **Managed hosting** | $19/mo | $300+/mo | No |
-| **Unlimited sites** | Yes | $300 each | Manual |
+| **Managed hosting** | [Free, $19.99/month or $49.99/month](https://www.tome.center/docs/guides/plans) | Yes | No |
 | **API ref (OpenAPI)** | Built-in | Built-in | Plugin |
 | **Search** | Pagefind + Algolia | Built-in | Algolia |
 | **Setup time** | ~2 min | ~5 min | ~30 min |
@@ -47,8 +46,8 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 - **TypeDoc** — Generate API reference pages from TypeScript source
 - **i18n** — Multi-language support with locale directories
 - **Versioning** — Multi-version docs with version switcher
-- **Analytics** — Privacy-first, no cookies, <1KB script
-- **Custom domains** — Full DNS management with SSL
+- **Analytics** — Page views without cookies, on Tome Cloud's paid plans
+- **Custom domains** — Your own domain with SSL, on Tome Cloud's paid plans
 - **CI/CD auto-deploy** — Scaffolded GitHub Actions workflow, preview deploys on PRs
 - **Migrate from GitBook / Mintlify** — One-command migration with syntax conversion
 - **Redirects** — Config-level and per-page frontmatter redirects

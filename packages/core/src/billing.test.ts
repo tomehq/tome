@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { PLAN_LIMITS } from "../../api/src/plan-limits.js";
 import {
   PLANS,
   getPlan,
@@ -10,6 +11,22 @@ import {
 } from "./billing.js";
 
 describe("PLANS", () => {
+  it.each(Object.entries(PLAN_LIMITS))("describes the enforced limits for %s", (id, limits) => {
+    const { deployments, customDomains, teamMembers, storage, chatAnswers, docsUpdates } = limits;
+    const count = (value: number) => value === -1 ? "Unlimited" : value.toLocaleString("en-US");
+    expect(PLANS[id].features).toEqual([
+      `${count(teamMembers)} editor${teamMembers === 1 ? "" : "s"} per project`,
+      customDomains && `${count(customDomains)} custom domain${customDomains === 1 ? "" : "s"}`,
+      deployments === -1 ? "Unlimited deploys" : `${deployments} deploys/mo`,
+      storage >= 1000 ? `${storage / 1000} GB storage` : `${storage} MB storage`,
+      chatAnswers && `AI chat (${count(chatAnswers)} answers/month)`,
+      docsUpdates && `Docs updates (${docsUpdates} checks/month)`,
+      limits.analytics && "Analytics",
+      limits.sso && "Single sign-on (SSO)",
+      id === "community" ? "Community support" : "Priority support",
+    ].filter(Boolean));
+  });
+
   it("has all three plans defined", () => {
     expect(Object.keys(PLANS)).toEqual(["community", "cloud", "team"]);
   });

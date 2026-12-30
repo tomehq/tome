@@ -17,13 +17,13 @@ Tome transforms your Markdown and MDX files into stunning, fully-searchable docu
 
 > **OPEN SOURCE FOREVER**
 >
-> Tome is MIT licensed. No vendor lock-in, no surprise pricing changes, no feature gates. Your docs are yours.
+> Tome is free and open source under the MIT license. You own your docs and can host the built site anywhere.
 
 ## Why Tome?
 
-Documentation platforms have become unreasonably expensive. Most charge hundreds per month for features that should be table stakes. Want custom domains? Pay more. Need versioning? Upgrade your plan. Multiple projects? That'll be $450/month — per project.
+Good docs tools are often priced for large companies. We built Tome because every project deserves good docs.
 
-We built Tome because we thought that was absurd. Every developer and team deserves polished, professional documentation without paying a premium for basic functionality. Tome gives you everything you need for free when self-hosted, or at a fraction of the cost on our cloud.
+The software is free, with search, themes, components, versions and API reference pages. You can host your site anywhere, or let Tome Cloud host it. Tome Cloud’s free Community plan includes 10 deploys a month and 100 MB of storage across your projects. Paid plans add your own domain, more storage, analytics and AI chat. See [plans and limits](https://www.tome.center/docs/guides/plans).
 
 ```bash
 # Get started in 30 seconds

@@ -681,7 +681,9 @@ describe("Billing", () => {
     await waitFor(() => {
       expect(screen.getByText("10 deploys/mo")).toBeInTheDocument();
     });
-    expect(screen.getByText("Pagefind search")).toBeInTheDocument();
+    expect(screen.getByText("1 editor per project")).toBeVisible();
+    expect(screen.getByText("100 MB storage")).toBeVisible();
+    expect(screen.getByText("Community support")).toBeVisible();
   });
 });
 

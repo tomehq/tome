@@ -4,7 +4,7 @@ description: Publish your documentation site to Tome Cloud from a local build. I
 icon: cloud
 ---
 
-Tome Cloud hosts your documentation site on a global CDN with automatic SSL, custom domains, and analytics. This tutorial covers the full deployment flow.
+Tome Cloud hosts your documentation site with automatic SSL. You need the Cloud or Team plan to add a custom domain or use built-in analytics.
 
 ## Prerequisites
 
