@@ -38,6 +38,8 @@ npx wrangler pages deploy ./out
 
 ### Tome Cloud
 
+Choose a `name` in `tome.config.js` that gives you a unique Tome Cloud address (`Your Project` becomes `your-project.tome.center`).
+
 ```bash
 npm run deploy
 ```

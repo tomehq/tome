@@ -23,6 +23,8 @@ Paste the token when asked. The CLI stores it in `~/.tome/config` for future dep
 
 ## 2. Build and deploy
 
+Choose a `name` in `tome.config.js` that gives you a unique Tome Cloud address (`Your Project` becomes `your-project.tome.center`).
+
 Tome Cloud serves docs from the root of their address. For production and previews, omit `basePath` or set it to `"/"` in `tome.config.js`.
 
 Run both commands from your project directory after each change.

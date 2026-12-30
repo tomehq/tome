@@ -12,7 +12,7 @@ You need **Node.js 22.22.2+** and a package manager (`npm`, `yarn`, or `pnpm`).
 
 ## 1. Scaffold the project
 
-Run the init command to create a new project:
+For Tome Cloud, replace `my-docs` with a unique name (`acme-guides` becomes `acme-guides.tome.center`).
 
 ```bash
 npx @tomehq/cli init my-docs
