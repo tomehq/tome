@@ -231,6 +231,24 @@ describe("discoverPages", () => {
     expect(routes[0].frontmatter.title).toBe("Heading Title");
   });
 
+  it("does not take a frontmatter comment for the title", async () => {
+    writeFileSync(join(tmpDir, "page.md"), "---\n# Shown in search results\ndescription: Intro\n---\n# Heading Title");
+    const routes = await discoverPages(tmpDir);
+    expect(routes[0].frontmatter.title).toBe("Heading Title");
+  });
+
+  it("finds Markdown files at any depth, but no hidden files, packages or folders", async () => {
+    const pagesDir = join(tmpDir, "Docs [v2] {new}");
+    for (const dir of ["guide/deep", "folder.md", ".drafts", "node_modules/pkg"]) mkdirSync(join(pagesDir, dir), { recursive: true });
+    for (const file of [
+      "index.md", "guide/deep/api.mdx", "folder.md/inside.md", "notes.txt",
+      ".hidden.md", ".drafts/idea.md", "node_modules/pkg/README.md",
+    ]) writeFileSync(join(pagesDir, file), "# Page");
+    const routes = await discoverPages(pagesDir);
+    expect(routes.map(route => route.filePath)).toEqual(["folder.md/inside.md", "guide/deep/api.mdx", "index.md"]);
+    expect(routes[1].absolutePath).toBe(join(pagesDir, "guide/deep/api.mdx"));
+  });
+
   it("normalises index.md to root path", async () => {
     writeFileSync(join(tmpDir, "index.md"), "# Home");
     const routes = await discoverPages(tmpDir);

@@ -11,7 +11,7 @@ import remarkRehype from "remark-rehype";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeStringify from "rehype-stringify";
-import { readFrontmatter } from "./frontmatter.js";
+import { firstHeading, readFrontmatter } from "./frontmatter.js";
 import {
   bundledLanguages, createHighlighter, isSpecialLang,
   type BundledLanguage, type Highlighter, type SpecialLanguage,
@@ -608,11 +608,7 @@ export async function processMarkdown(
   const validated = validateFrontmatter(data as Record<string, unknown>, filePath);
 
   // Infer title from first heading if not in frontmatter
-  let title = validated.title;
-  if (!title) {
-    const titleMatch = content.match(/^#\s+(.+)$/m);
-    title = titleMatch ? titleMatch[1].trim() : "Untitled";
-  }
+  const title = validated.title || firstHeading(content) || "Untitled";
 
   const frontmatter: PageFrontmatter = {
     title,
