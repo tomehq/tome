@@ -1,3 +1,4 @@
+import { loadConfig } from './config.js';
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "fs";
 import { join } from "path";
@@ -215,7 +216,7 @@ describe("migrateFromGitbook", () => {
 structure:
   summary: SUMMARY.md
 redirects:
-  old: new`,
+  old/intro: ./guide.md#setup`,
       "utf-8",
     );
 
@@ -270,6 +271,8 @@ redirects:
     const configContent = readFileSync(configPath, "utf-8");
     expect(configContent).toContain("navigation");
     expect(configContent).toContain("Documentation");
+    expect((await loadConfig(outDir)).redirects).toEqual([{ from: "/old/intro", to: "/guide#setup" }]);
+    expect(readFileSync(join(outDir, "pages/index.md"), "utf8")).toContain("Hello world.");
 
     // pages/ directory should contain converted files
     expect(existsSync(join(outDir, "pages"))).toBe(true);

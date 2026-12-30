@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { createRemarkParser, extractHeadingsFromSource, processMarkdown, parseCodeMeta, enhanceCodeBlock } from "./markdown.js";
+import { createRemarkParser, processMarkdown, parseCodeMeta, enhanceCodeBlock } from "./markdown.js";
 import { extractMdxText } from "./mdx-text.js";
 
 describe("extractMdxText", () => {
@@ -173,53 +173,6 @@ describe("extractMdxText", () => {
   });
 });
 
-describe("extractHeadingsFromSource", () => {
-  it("returns empty array for empty source", () => {
-    expect(extractHeadingsFromSource("")).toEqual([]);
-  });
-
-  it("extracts h2 headings", () => {
-    const source = "# Title\n\n## Introduction\n\nSome text.";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings).toHaveLength(1);
-    expect(headings[0]).toEqual({ depth: 2, text: "Introduction", id: "introduction" });
-  });
-
-  it("extracts h2, h3, and h4 headings", () => {
-    const source = "## Section\n### Subsection\n#### Deep\n";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings).toHaveLength(3);
-    expect(headings[0].depth).toBe(2);
-    expect(headings[1].depth).toBe(3);
-    expect(headings[2].depth).toBe(4);
-  });
-
-  it("ignores h1 and h5+ headings", () => {
-    const source = "# Top\n## Two\n##### Five\n";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings).toHaveLength(1);
-    expect(headings[0].depth).toBe(2);
-  });
-
-  it("generates kebab-case ids from heading text", () => {
-    const source = "## Hello World\n### Getting Started Today\n";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings[0].id).toBe("hello-world");
-    expect(headings[1].id).toBe("getting-started-today");
-  });
-
-  it("strips special characters from ids", () => {
-    const source = "## What's New? (2024)\n";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings[0].id).toBe("whats-new-2024");
-  });
-
-  it("handles multiple spaces in heading text", () => {
-    const source = "## hello   world\n";
-    const headings = extractHeadingsFromSource(source);
-    expect(headings[0].id).toBe("hello-world");
-  });
-});
 
 describe("processMarkdown", () => {
   it("returns html, frontmatter, headings, and raw for simple markdown", async () => {

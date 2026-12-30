@@ -75,6 +75,14 @@ export interface I18nConfig {
 }
 
 // ── PAGE DISCOVERY ───────────────────────────────────────
+function readFrontmatter(source: string, file: string) {
+  try {
+    return matter(source).data;
+  } catch (error) {
+    throw new Error(`Invalid frontmatter in ${file}: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
 export async function discoverPages(
   pagesDir: string,
   versioning?: VersioningConfig,
@@ -103,7 +111,7 @@ export async function discoverPages(
       for (const file of files.sort()) {
         const absolutePath = resolve(localeDir, file);
         const source = readFileSync(absolutePath, "utf-8");
-        const { data } = matter(source);
+        const data = readFrontmatter(source, absolutePath);
 
         const ext = file.endsWith(".mdx") ? ".mdx" : ".md";
         const nfile = file.replace(/\\/g, "/");
@@ -206,7 +214,7 @@ export async function discoverPages(
       for (const file of files.sort()) {
         const absolutePath = resolve(versionDir, file);
         const source = readFileSync(absolutePath, "utf-8");
-        const { data } = matter(source);
+        const data = readFrontmatter(source, absolutePath);
 
         const ext = file.endsWith(".mdx") ? ".mdx" : ".md";
         const nfile = file.replace(/\\/g, "/");
@@ -266,7 +274,7 @@ export async function discoverPages(
   for (const file of files.sort()) {
     const absolutePath = resolve(pagesDir, file);
     const source = readFileSync(absolutePath, "utf-8");
-    const { data } = matter(source);
+    const data = readFrontmatter(source, absolutePath);
 
     // Derive ID and URL path from file path (normalize backslashes for Windows)
     const ext = file.endsWith(".mdx") ? ".mdx" : ".md";

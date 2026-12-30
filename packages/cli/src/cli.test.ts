@@ -5,13 +5,14 @@ import {
   symlinkSync,
   existsSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   mkdirSync,
 } from "fs";
 import { createRequire } from "module";
 import { join, dirname, matchesGlob } from "path";
 import { tmpdir } from "os";
-import { execSync, spawn, spawnSync } from "child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "child_process";
 import { fileURLToPath } from "url";
 import { stripVTControlCharacters } from "util";
 
@@ -593,4 +594,132 @@ describe("CLI mcp command", () => {
     expect(response.result.capabilities).toHaveProperty("tools");
     expect(response.result.capabilities).toHaveProperty("resources");
   }, 10000);
+});
+
+describe("migrate", () => {
+  it("reports every access warning in full before the migration summary", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "migration-access-"));
+    try {
+      writeFileSync(join(tmp, "docs.json"), "{}");
+      const names = Array.from({ length: 12 }, (_, i) => "restricted-" + "a".repeat(90) + i + ".mdx");
+      for (const file of names) writeFileSync(join(tmp, file), "---\ngroups: [staff]\n---\nPrivate");
+      writeFileSync(join(tmp, "index.mdx"), '<Visibility for="signed-in">Private</Visibility>');
+      const report = execFileSync(process.execPath, [
+        join(__dir, "../dist/cli.js"), "migrate", "mintlify", ".", "site", "--dry-run",
+      ], { cwd: tmp, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+      const [access] = report.split("Would import");
+      expect(report).toContain("Would import");
+      expect(access).toContain("Mintlify dashboard");
+      for (const file of names) expect(access).toContain(file);
+      expect(access).toContain("index.mdx — skipped 1 Visibility");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("groups warnings by kind, shows three pages and lists every detail with --verbose", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "migration-warnings-"));
+    try {
+      const settings = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ["setting" + i, true]));
+      writeFileSync(join(tmp, "docs.json"), JSON.stringify({ ...settings, navigation: {
+        groups: [{ group: "Docs", pages: ["a"], icon: "book" }, { group: "More", pages: ["b"], icon: "book" }],
+      } }));
+      for (const page of ["a", "b", "c", "d"]) {
+        writeFileSync(join(tmp, page + ".mdx"), `---\ncustom_${page}: true\n---\nHello\n\n{${"x".repeat(150)}}`);
+      }
+      const run = (...args: string[]) => execFileSync(process.execPath, [
+        join(__dir, "../dist/cli.js"), "migrate", "mintlify", ".", "site", "--dry-run", ...args,
+      ], { cwd: tmp, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+      const summary = run();
+      expect(summary).toContain([
+        "(4) Tome does not use frontmatter field",
+        "        (1) custom_a", "        (1) custom_b", "        (1) custom_c",
+        "        and 1 more", "        a.mdx, b.mdx, c.mdx and 1 more",
+      ].join("\n"));
+      expect(summary).not.toContain("custom_d");
+      expect(summary).toContain([
+        "(14) Skipped setting", "        (2) navigation.icon",
+        ...Array.from({ length: 9 }, (_, i) => "        (1) setting" + i),
+        "        and 3 more", "        docs.json",
+      ].join("\n"));
+      expect(summary).not.toContain("setting9");
+      expect(summary).toContain("(4) " + "x".repeat(79) + "…");
+      expect(summary).not.toContain("x".repeat(81));
+      expect(summary).not.toContain("d.mdx");
+      expect(summary).toContain("--verbose");
+      const all = run("--verbose");
+      expect(all.match(/Tome does not use frontmatter field/g)).toHaveLength(4);
+      expect(all).toMatch(/d\.mdx: .*custom_d/);
+      expect(existsSync(join(tmp, "site"))).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("builds a fresh Mintlify import with the real theme, routes, snippets and assets", () => {
+    // Use the docs workspace's installed theme and React, as a new project would after install.
+    const tmp = mkdtempSync(join(ROOT, "packages/docs/.test-import-"));
+    const site = join(tmp, "converted");
+    function seed(path: string, content: string) {
+      const full = join(tmp, "source", path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+    try {
+      seed("docs.json", JSON.stringify({
+        name: "Acorn",
+        navigation: { tabs: [{ tab: "Handbook", groups: [
+          { group: "Planting", pages: ["guide/start", "care"] },
+        ] }] },
+        logo: "/brand/acorn.svg",
+        redirects: [{ source: "/old", destination: "/care" }],
+      }));
+      seed(".mintignore", "style-guide/\nimages/private.png\n");
+      seed("style-guide/notes.mdx", "PRIVATE_ACORN");
+      seed("README.md", "PRIVATE_ACORN");
+      seed("images/private.png", "PRIVATE_ACORN");
+      seed("brand/acorn.svg", '<svg xmlns="http://www.w3.org/2000/svg"><title>Acorn</title></svg>');
+      seed("guide/start.mdx", [
+        "---", "title: Plant an acorn", "noindex: true", "---",
+        'import Soil from "/snippets/soil.mdx"', 'import Plant from "/_snippets/plant.mdx"', "",
+        '<Steps>', '<Step title="Prepare">', '<Soil />', '</Step>', '</Steps>', "",
+        '<Snippet file="/snippets/photo.mdx" />', "",
+        '[Water](../care.mdx)', "", '<Plant plant="OAKVALUE" />',
+      ].join("\n"));
+      seed("_snippets/plant.mdx", "Plant {plant} today.");
+      seed("snippets/soil.mdx", "<Note>Use fresh soil</Note>");
+      seed("snippets/photo.mdx", "![Acorn](../brand/acorn.svg)");
+      seed("care.mdx", "---\ntitle: Tree care\n---\n<Tabs>\n<Tab title=\"Spring\">Water often</Tab>\n<Tab title=\"Winter\">Keep dry</Tab>\n</Tabs>");
+      const run = (cwd: string, ...args: string[]) => execFileSync(process.execPath, [join(__dir, "../dist/cli.js"), ...args], {
+        cwd, encoding: "utf8", env: { ...process.env, PATH: "", NO_COLOR: "1" }, stdio: ["ignore", "pipe", "inherit"],
+      });
+      const report = run(tmp, "migrate", "mintlify", "source", "converted");
+      expect(report).toContain("2 pages");
+      expect(report).toMatch(/Tome does not use frontmatter field\s+\(1\) noindex\s+guide\/start\.mdx/);
+      const read = (name: string) => readFileSync(join(site, name), "utf8");
+      expect(JSON.parse(read("package.json")).scripts.build).toBe("tome build");
+      expect(read("pages/index.mdx")).toEqual(read("pages/guide/start.mdx"));
+      expect(read("pages/index.mdx")).toContain("![Acorn](/brand/acorn.svg)");
+      expect(read("pages/index.mdx")).toContain("[Water](/care)");
+      expect(read("pages/index.mdx")).toContain('<Callout type="info">Use fresh soil</Callout>');
+      expect(read("pages/guide/start.mdx")).toContain("Plant OAKVALUE today.");
+      run(site, "build");
+      expect(read("out/guide/start/index.html")).toContain("Use fresh soil");
+      expect(read("out/guide/start/index.html")).toContain("OAKVALUE");
+      expect(existsSync(join(site, "out/images/private.png"))).toBe(false);
+      for (const file of ["out/llms-full.txt", "out/mcp.json"]) {
+        expect(read(file)).toContain("OAKVALUE");
+        expect(read(file)).not.toContain("PRIVATE_ACORN");
+      }
+      expect(read("out/care/index.html")).toContain("Water often");
+      expect(read("out/brand/acorn.svg")).toContain("Acorn");
+      expect(read("out/old.html")).toContain("/care");
+      const client = readdirSync(join(site, "out/assets")).filter(f => f.endsWith(".js"))
+        .map(file => read("out/assets/" + file)).join("\n");
+      expect(client).toMatch(/Handbook.{0,100}Planting.{0,160}guide\/start.{0,160}care/);
+      expect(client).toContain("Keep dry");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 30000);
 });
