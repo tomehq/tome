@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Shell } from "./Shell.js";
+import { ensureMathStyles, renderBlock } from "./render-block.js";
 import { MOBILE_MEDIA } from "./breakpoints.js";
 import {
   isSiteRoot,
@@ -32,6 +33,7 @@ import {
   Callout,
   Tabs,
   Tab,
+  CodeGroup,
   Card,
   CardGroup,
   Steps,
@@ -48,10 +50,55 @@ import {
   AsyncApiReference,
 } from "@tomehq/components";
 
+function addCopyButton(pre: Element) {
+  if (pre.querySelector(".tome-copy-btn")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tome-copy-btn";
+  button.textContent = "Copy";
+  button.addEventListener("click", async () => {
+    const code = pre.querySelector("code")?.cloneNode(true) as HTMLElement | undefined;
+    if (!code) return;
+    code.querySelectorAll(".twoslash-popup-container").forEach(popup => popup.remove());
+    try {
+      await navigator.clipboard.writeText(code.textContent || "");
+      button.textContent = "Copied!";
+    } catch {
+      button.textContent = "Failed";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+  pre.appendChild(button);
+  return () => button.remove();
+}
+
+// Tabs and accordions can mount new blocks after the page effect has run.
+function MdxPre(props: React.ComponentPropsWithoutRef<"pre">) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (ref.current) return addCopyButton(ref.current);
+  }, []);
+  return <pre {...props} ref={ref} />;
+}
+
+function MdxDiv(props: React.ComponentPropsWithoutRef<"div"> & {
+  "data-mermaid"?: string;
+  "data-math"?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) return renderBlock(ref.current);
+  }, [props["data-mermaid"], props["data-math"]]);
+  return <div {...props} ref={ref} />;
+}
+
 const MDX_COMPONENTS: Record<string, React.ComponentType<any>> = {
+  div: MdxDiv,
+  pre: MdxPre,
   Callout,
   Tabs,
   Tab,
+  CodeGroup,
   Card,
   CardGroup,
   Steps,
@@ -392,113 +439,19 @@ function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [currentPageId, loading, navigateTo]);
 
-  // Mermaid diagram rendering: load from CDN and render .tome-mermaid elements.
-  // Also re-renders when theme changes (dark ↔ light) so colors stay correct.
-  const mermaidModuleRef = useRef<any>(null);
-  const [mermaidTheme, setMermaidTheme] = useState(() => {
-    if (typeof document === "undefined") return "light";
-    // Check the class first (already set), then fall back to config + system preference
-    // to avoid a white flash before Shell syncs the dark class onto <html>
-    if (document.documentElement.classList.contains("dark")) return "dark";
-    const mode = config.theme?.mode || "auto";
-    if (mode === "dark") return "dark";
-    if (mode === "light") return "light";
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-
-  // Watch for dark class changes on <html> to trigger mermaid re-render
   useEffect(() => {
-    const observer = new MutationObserver(() => {
-      const isDark = document.documentElement.classList.contains("dark");
-      setMermaidTheme(isDark ? "dark" : "light");
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const els = document.querySelectorAll(".tome-mermaid[data-mermaid]");
-    if (els.length === 0) return;
-    let cancelled = false;
-
-    const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-
-    (async () => {
-      try {
-        if (!mermaidModuleRef.current) {
-          mermaidModuleRef.current = (await import(/* @vite-ignore */ MERMAID_CDN)).default;
-        }
-        const mermaid = mermaidModuleRef.current;
-        if (cancelled) return;
-        const isDark = mermaidTheme === "dark";
-        const resolvedFont = getComputedStyle(document.documentElement).getPropertyValue("--font-body").trim() || "sans-serif";
-        mermaid.initialize({
-          startOnLoad: false,
-          theme: isDark ? "dark" : "default",
-          fontFamily: resolvedFont,
-          flowchart: { padding: 15, nodeSpacing: 30, rankSpacing: 40 },
-        });
-
-        for (let i = 0; i < els.length; i++) {
-          const el = els[i] as HTMLElement;
-          const encoded = el.getAttribute("data-mermaid");
-          if (!encoded) continue;
-          try {
-            const code = atob(encoded);
-            // Render new SVG off-screen first, then swap — avoids white flash on theme change
-            const { svg } = await mermaid.render(`tome-mermaid-${i}-${Date.now()}`, code);
-            if (!cancelled) {
-              el.innerHTML = svg;
-            }
-          } catch (err) {
-            console.warn("[tome] Mermaid render failed:", err);
-            el.textContent = "Diagram rendering failed";
-            (el as HTMLElement).style.cssText = "padding:16px;color:var(--txM);font-size:13px;border:1px dashed var(--bd);border-radius:2px;text-align:center;";
-          }
-        }
-      } catch (err) {
-        console.warn("[tome] Failed to load mermaid from CDN:", err);
-        els.forEach((el) => {
-          (el as HTMLElement).textContent = "Failed to load diagram renderer";
-          (el as HTMLElement).style.cssText = "padding:16px;color:var(--txM);font-size:13px;border:1px dashed var(--bd);border-radius:2px;text-align:center;";
-        });
-      }
-    })();
-
-    return () => { cancelled = true; };
-  }, [pageData, loading, mermaidTheme]);
+    if (loading || pageData?.isMdx) return;
+    if (config.math && document.querySelector(".katex")) ensureMathStyles();
+    const blocks = document.querySelectorAll<HTMLElement>(".tome-mermaid[data-mermaid], .tome-math[data-math]");
+    const cleanups = Array.from(blocks, renderBlock);
+    return () => cleanups.forEach(remove => remove?.());
+  }, [pageData, loading]);
 
   // Add copy buttons to all pre blocks (expressive code blocks)
   useEffect(() => {
     if (loading) return;
-    const preBlocks = document.querySelectorAll(".tome-content pre");
-    const buttons: HTMLButtonElement[] = [];
-    preBlocks.forEach((pre) => {
-      // Skip if already has a copy button
-      if (pre.querySelector(".tome-copy-btn")) return;
-      const btn = document.createElement("button");
-      btn.className = "tome-copy-btn";
-      btn.textContent = "Copy";
-      btn.addEventListener("click", async () => {
-        const code = pre.querySelector("code");
-        if (code) {
-          try {
-            await navigator.clipboard.writeText(code.textContent || "");
-            btn.textContent = "Copied!";
-            setTimeout(() => { btn.textContent = "Copy"; }, 2000);
-          } catch {
-            // Fallback for non-HTTPS contexts
-            btn.textContent = "Failed";
-            setTimeout(() => { btn.textContent = "Copy"; }, 2000);
-          }
-        }
-      });
-      pre.appendChild(btn);
-      buttons.push(btn);
-    });
-    return () => {
-      buttons.forEach((btn) => btn.remove());
-    };
+    const cleanups = Array.from(document.querySelectorAll(".tome-content pre"), addCopyButton);
+    return () => cleanups.forEach(remove => remove?.());
   }, [pageData, loading]);
 
   const allPages = routes.map((r: any) => ({
@@ -515,54 +468,6 @@ function App() {
   // RTL: detect current locale and compute text direction
   const currentLocale = currentRoute?.locale || i18n?.defaultLocale || "en";
   const dir: "ltr" | "rtl" = i18n?.localeDirs?.[currentLocale] || "ltr";
-
-  // KaTeX CSS: inject stylesheet when math is enabled or math placeholders exist
-  useEffect(() => {
-    const hasMathPlaceholders = document.querySelectorAll(".tome-math[data-math]").length > 0;
-    if (!(config as any).math && !hasMathPlaceholders) return;
-    const id = "tome-katex-css";
-    if (document.getElementById(id)) return;
-    const link = document.createElement("link");
-    link.id = id;
-    link.rel = "stylesheet";
-    link.href = "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css";
-    link.crossOrigin = "anonymous";
-    document.head.appendChild(link);
-  }, [pageData, loading]);
-
-  // Client-side KaTeX rendering for MDX math placeholders (.tome-math[data-math])
-  useEffect(() => {
-    const els = document.querySelectorAll(".tome-math[data-math]");
-    if (els.length === 0) return;
-    let cancelled = false;
-
-    const KATEX_CDN = "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.mjs";
-
-    (async () => {
-      try {
-        const katex = (await import(/* @vite-ignore */ KATEX_CDN)).default;
-        if (cancelled) return;
-        for (const el of els) {
-          const encoded = el.getAttribute("data-math");
-          if (!encoded) continue;
-          try {
-            const tex = atob(encoded);
-            const isBlock = el.classList.contains("tome-math-block");
-            katex.render(tex, el as HTMLElement, {
-              displayMode: isBlock,
-              throwOnError: false,
-            });
-          } catch (err) {
-            console.warn("[tome] KaTeX render failed:", err);
-          }
-        }
-      } catch (err) {
-        console.warn("[tome] Failed to load KaTeX from CDN:", err);
-      }
-    })();
-
-    return () => { cancelled = true; };
-  }, [pageData, loading]);
 
   return (
     <>

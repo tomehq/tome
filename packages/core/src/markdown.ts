@@ -1,5 +1,9 @@
+import { setImmediate } from "node:timers/promises";
 import { unified } from "unified";
-import type { Root } from "hast";
+import type { ElementContent, Root } from "hast";
+import { visit, SKIP } from "unist-util-visit";
+import rehypeRaw from "rehype-raw";
+import { toHtml } from "hast-util-to-html";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
@@ -8,7 +12,10 @@ import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeStringify from "rehype-stringify";
 import matter from "gray-matter";
-import { createHighlighter, type Highlighter } from "shiki";
+import {
+  bundledLanguages, createHighlighter, isSpecialLang,
+  type BundledLanguage, type Highlighter, type SpecialLanguage,
+} from "shiki";
 import { z } from "zod";
 import DOMPurify from "isomorphic-dompurify";
 
@@ -126,13 +133,14 @@ export interface ProcessedPage {
   raw: string;
 }
 
-// ── SHIKI HIGHLIGHTER (singleton) ────────────────────────
+// ── SHIKI HIGHLIGHTERS ──────────────────────────────────
+const themes = { dark: "github-dark", light: "github-light" };
 let highlighterPromise: Promise<Highlighter> | null = null;
 
 function getHighlighter(): Promise<Highlighter> {
   if (!highlighterPromise) {
     highlighterPromise = createHighlighter({
-      themes: ["github-dark", "github-light"],
+      themes: Object.values(themes),
       langs: [
         "javascript", "typescript", "jsx", "tsx", "bash", "shell",
         "json", "yaml", "markdown", "css", "html", "python",
@@ -210,9 +218,9 @@ export function parseCodeMeta(info: string): CodeMeta {
   let remaining = info.trim();
 
   // Extract language (first word)
-  const langMatch = remaining.match(/^(\w+)/);
+  const langMatch = remaining.match(/^([^\s{]+)/);
   if (langMatch) {
-    meta.lang = langMatch[1];
+    meta.lang = langMatch[1].toLowerCase();
     remaining = remaining.slice(langMatch[0].length).trim();
   }
 
@@ -356,7 +364,7 @@ export function enhanceCodeBlock(html: string, meta: CodeMeta): string {
           if (!text.includes(word)) return match;
           const highlighted = text.replace(
             new RegExp(escaped, "g"),
-            `<span class="tome-word-highlight">${word}</span>`
+            () => `<span class="tome-word-highlight">${word}</span>`
           );
           return tag + highlighted;
         }
@@ -366,31 +374,24 @@ export function enhanceCodeBlock(html: string, meta: CodeMeta): string {
 
   // Wrap in container with title header if title exists
   if (meta.title) {
-    result = `<div class="tome-code-block-wrapper"><div class="tome-code-title">${meta.title}</div>${result}</div>`;
+    const title = toHtml({ type: "text", value: meta.title });
+    result = `<div class="tome-code-block-wrapper"><div class="tome-code-title">${title}</div>${result}</div>`;
   }
 
   return result;
 }
 
 // ── EXTRACT CODE FENCE META FROM MARKDOWN ────────────────
-// remark-rehype discards the info string beyond the language name.
-// We extract meta strings from the raw markdown source and store them
-// in a queue that the code block transformer consumes in order.
+// Public helper for callers that inspect fence metadata without parsing a document.
 export function extractCodeFenceMetas(source: string): string[] {
-  const metas: string[] = [];
-  const regex = /^```(\w+)([ \t].*)?$/gm;
-  let match;
-  while ((match = regex.exec(source)) !== null) {
-    const meta = (match[2] || "").trim();
-    metas.push(meta);
-  }
-  return metas;
+  return Array.from(source.matchAll(/^```(?=[^`\s{])(.+)$/gm), ([, info]) => info.replace(/^[^\s{]+/, "").trim());
 }
 
 // ── TWOSLASH TRANSFORMER (lazy-loaded) ───────────────────
-let twoslashTransformerPromise: Promise<any> | null = null;
+type TwoslashFactory = typeof import("@shikijs/twoslash").transformerTwoslash;
+let twoslashTransformerPromise: Promise<TwoslashFactory | null> | null = null;
 
-function getTwoslashTransformer(): Promise<any> {
+function getTwoslashTransformer() {
   if (!twoslashTransformerPromise) {
     twoslashTransformerPromise = import("@shikijs/twoslash")
       .then((mod) => mod.transformerTwoslash)
@@ -403,65 +404,149 @@ function getTwoslashTransformer(): Promise<any> {
 }
 
 // ── CODE BLOCK TRANSFORM ─────────────────────────────────
-function createCodeBlockTransformer(highlighter: Highlighter, codeMetas: string[], twoslashFactory: any) {
-  let metaIndex = 0;
-  return (html: string): string => {
-    // Replace <pre><code class="language-xxx"> blocks with Shiki output
-    return html.replace(
-      /<pre><code class="language-(\w+)"[^>]*>([\s\S]*?)<\/code><\/pre>/g,
-      (_match, lang: string, code: string) => {
-        // Get the meta string for this code block (in order of appearance)
-        const metaStr = codeMetas[metaIndex] || "";
-        metaIndex++;
+// Shiki can change existing grammars when it loads an embedded language.
+// Keep the common set fixed and cache other grammars separately by loader.
+type LanguageLoader = (typeof bundledLanguages)[BundledLanguage];
+const extraHighlighters = new Map<LanguageLoader, Promise<Highlighter>>();
 
-        // Decode HTML entities back to raw text for Shiki
-        // Single-pass replacement avoids double-unescaping (e.g. &#x26;amp; → &amp; → &)
-        const decoded = code.replace(
-          /&#x26;|&#x3C;|&#x3E;|&#x27;|&#x22;|&amp;|&lt;|&gt;|&quot;|&#39;/g,
-          (entity) => {
-            switch (entity) {
-              case "&#x26;": case "&amp;": return "&";
-              case "&#x3C;": case "&lt;": return "<";
-              case "&#x3E;": case "&gt;": return ">";
-              case "&#x27;": case "&#39;": return "'";
-              case "&#x22;": case "&quot;": return '"';
-              default: return entity;
-            }
-          }
-        );
+function isBundledLanguage(lang: string): lang is BundledLanguage {
+  return Object.hasOwn(bundledLanguages, lang);
+}
 
-        // Mermaid: emit a placeholder div for client-side rendering
-        if (lang === "mermaid") {
-          const encoded = Buffer.from(decoded.trim()).toString("base64");
-          return `<div class="tome-mermaid" data-mermaid="${encoded}"></div>`;
-        }
+function highlighterFor(common: Highlighter, lang: BundledLanguage | SpecialLanguage) {
+  if (isSpecialLang(lang) || common.getLoadedLanguages().includes(lang)) return common;
 
-        // Parse code fence meta info
-        const meta = parseCodeMeta(lang + (metaStr ? " " + metaStr : ""));
+  const load = bundledLanguages[lang];
+  let highlighter = extraHighlighters.get(load);
+  if (!highlighter) {
+    highlighter = createHighlighter({ themes: Object.values(themes), langs: [load], warnings: false });
+    extraHighlighters.set(load, highlighter);
+  }
+  return highlighter;
+}
 
-        try {
-          // Build transformers array — include twoslash when requested and available
-          const transformers: any[] = [];
-          if (meta.twoslash && twoslashFactory) {
-            transformers.push(twoslashFactory());
-          }
+function firstTwoslashError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  // Twoslash puts compiler diagnostics after a generic heading and setup instructions.
+  return message.match(/^\s*\[\d+\].+$/m)?.[0].trim() ?? message.trim().split("\n")[0];
+}
 
-          let shikiHtml = highlighter.codeToHtml(decoded.trim(), {
-            lang: meta.lang || "text",
-            themes: { dark: "github-dark", light: "github-light" },
-            transformers: transformers.length > 0 ? transformers : undefined,
-          });
+async function renderCodeBlock(common: Highlighter, meta: CodeMeta, code: string, location: string) {
+  const source = code.replace(/^\s*\n/, "").trimEnd();
+  if (meta.lang === "mermaid" || meta.lang === "math") {
+    const encoded = Buffer.from(source).toString("base64");
+    return meta.lang === "mermaid"
+      ? `<div class="tome-mermaid" data-mermaid="${encoded}"></div>`
+      : `<div class="tome-math tome-math-block" data-math="${encoded}"></div>`;
+  }
 
-          // Apply enhancements (line highlighting, diff, title, etc.)
-          shikiHtml = enhanceCodeBlock(shikiHtml, meta);
+  const language = meta.lang === "shell-session" ? "shellsession" : meta.lang;
+  const lang = isSpecialLang(language) || isBundledLanguage(language) ? language : "text";
+  const highlighter = await highlighterFor(common, lang);
+  const twoslash = meta.twoslash ? await getTwoslashTransformer() : null;
+  let html: string | undefined;
+  if (twoslash) {
+    try {
+      html = highlighter.codeToHtml(source, { lang, themes, transformers: [twoslash()] });
+    } catch (error) {
+      console.warn(`[tome] ${location} Twoslash skipped: ${firstTwoslashError(error)}`);
+    }
+  }
+  return enhanceCodeBlock(html ?? highlighter.codeToHtml(source, { lang, themes }), meta);
+}
 
-          return shikiHtml;
-        } catch {
-          // Fallback: return original with basic styling
-          return `<pre class="tome-code" data-lang="${lang}"><code>${code}</code></pre>`;
-        }
-      }
-    );
+const parseFragment = unified().use(rehypeRaw);
+
+function mdxCodeElement(html: string): ElementContent {
+  // Use a literal so even code containing JSX or template strings stays data.
+  const property = {
+    type: "Property",
+    kind: "init",
+    computed: false,
+    method: false,
+    shorthand: false,
+    key: { type: "Identifier", name: "__html" },
+    value: { type: "Literal", value: html },
+  } as const;
+  const statement = {
+    type: "ExpressionStatement" as const,
+    expression: { type: "ObjectExpression" as const, properties: [property] },
+  };
+  return {
+    type: "mdxJsxFlowElement",
+    name: "code",
+    attributes: [{
+      type: "mdxJsxAttribute",
+      name: "dangerouslySetInnerHTML",
+      value: {
+        type: "mdxJsxAttributeValueExpression",
+        value: "",
+        data: { estree: { type: "Program", sourceType: "module", body: [statement] } },
+      },
+    }],
+    children: [],
+  };
+}
+
+function mdxCodeBlock(html: string, label?: string) {
+  // Parse only the wrapper. Match through the last closing tag because
+  // Twoslash hints can contain nested code elements.
+  let tokens: string | undefined;
+  const wrapper = sanitizeHtml(html).replace(/<code>(.*)<\/code>/s, (_, inner: string) => {
+    tokens = inner;
+    return "";
+  });
+  const fragment = parseFragment.runSync({
+    type: "root", children: [{ type: "raw", value: wrapper }],
+  });
+  const block = fragment.children[0];
+  if (block?.type !== "element") throw new Error("Expected a rendered code block");
+  if (label) block.properties.dataCodeLabel = label;
+
+  // Keep pre overridable and its copy button outside the HTML React replaces.
+  visit(block, "element", pre => {
+    if (pre.tagName !== "pre") return;
+    if (tokens === undefined) throw new Error("Expected Shiki to render a code element");
+    pre.children = [mdxCodeElement(tokens)];
+    return SKIP;
+  });
+  return block;
+}
+
+export function rehypeCodeBlocks(format: "markdown" | "mdx", lineOffset = 0) {
+  return async (tree: Root, file: { path?: string }) => {
+    const common = await getHighlighter();
+    // Vite can transform many MDX pages in one tick. Give jsdom a chance to
+    // release the previous page's DOM before sanitizing the next one.
+    if (format === "mdx") await setImmediate();
+    const pending: Promise<void>[] = [];
+
+    visit(tree, "element", (pre, index, parent) => {
+      if (pre.tagName !== "pre" || pre.children.length !== 1 || !parent || index === undefined) return;
+      const code = pre.children[0];
+      if (code.type !== "element" || code.tagName !== "code") return;
+      const text = code.children[0];
+      if (code.children.length > 1 || (text && text.type !== "text")) return;
+
+      const classes = code.properties.className;
+      if (!Array.isArray(classes)) return;
+      const language = classes.find(c => typeof c === "string" && c.startsWith("language-"));
+      if (typeof language !== "string") return;
+      const lang = language.slice("language-".length);
+      const meta = parseCodeMeta(`${lang} ${code.data?.meta ?? ""}`);
+      const grouped = parent.type === "mdxJsxFlowElement" && parent.name === "CodeGroup";
+      const label = grouped ? meta.title ?? meta.lang : undefined;
+      if (grouped) delete meta.title;
+
+      const line = (pre.position?.start.line ?? 1) + lineOffset;
+      const location = `${file.path || "<input>"}:${line}`;
+      pending.push(renderCodeBlock(common, meta, text?.value ?? "", location).then(html => {
+        // Markdown is sanitized as a whole after serialization.
+        parent.children[index] = format === "markdown" ? { type: "raw", value: html } : mdxCodeBlock(html, label);
+      }));
+      return SKIP;
+    });
+    await Promise.all(pending);
   };
 }
 
@@ -556,23 +641,14 @@ export async function processMarkdown(
 
   const plugins = mathOptions?.math ? await withMath(pluginOptions) : pluginOptions;
   const processor = createMarkdownProcessor(plugins);
+  const offset = source.slice(0, source.length - content.length).split("\n").length - 1;
   if (onTree) {
-    const offset = source.slice(0, source.length - content.length).split("\n").length - 1;
     processor.use(() => (tree: Root) => { onTree(tree, offset); });
   }
 
-  const result = await processor.process(content);
+  const result = await processor.use(rehypeCodeBlocks, "markdown", offset)
+    .process(filePath ? { value: content, path: filePath } : content);
   let html = String(result);
-
-  // Extract code fence meta strings from raw markdown source
-  // (remark-rehype discards the info string beyond the language name)
-  const codeMetas = extractCodeFenceMetas(content);
-
-  // Apply syntax highlighting
-  const highlighter = await getHighlighter();
-  const twoslashFactory = await getTwoslashTransformer();
-  const transformCodeBlocks = createCodeBlockTransformer(highlighter, codeMetas, twoslashFactory);
-  html = transformCodeBlocks(html);
 
   // Sanitize HTML to prevent XSS (blocks script, iframe, event handlers, etc.)
   html = sanitizeHtml(html);

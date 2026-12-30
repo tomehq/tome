@@ -15,7 +15,7 @@ const greeting = "hello";
 console.log(greeting);
 ```
 
-Shiki supports [200+ languages](https://shiki.style/languages). Common identifiers: `javascript`, `typescript`, `python`, `go`, `rust`, `bash`, `json`, `yaml`, `sql`, `graphql`, `html`, `css`.
+Tome loads [Shiki’s 200+ languages](https://shiki.style/languages) as needed. Language names are case-insensitive, so `JSON` and `json` work the same way. If Tome doesn’t recognize a language, it displays plain text and keeps the title, line numbers, and highlights.
 
 ## Code block titles
 
@@ -28,6 +28,24 @@ export default {
 ```
 
 The title renders as a label bar above the code, styled to match your theme.
+
+## CodeGroup
+
+In `.mdx` files only, wrap code blocks in `<CodeGroup>` to show one tab per block. Each tab uses the block’s title or, if you omit the title, its language.
+
+````mdx
+<CodeGroup>
+
+```bash title="npm"
+npm install @tomehq/cli
+```
+
+```bash title="pnpm"
+pnpm add @tomehq/cli
+```
+
+</CodeGroup>
+````
 
 ## Line highlighting
 
@@ -105,7 +123,7 @@ Twoslash requires an optional peer dependency:
 npm install @shikijs/twoslash
 ```
 
-If the package is not installed, Tome logs a warning and renders the code block without type annotations — your build won't break.
+If the package is missing or Twoslash reports an unexpected error, Tome warns you and continues the build. The code keeps its syntax colors and formatting without the type hints.
 
 ### Twoslash features
 

@@ -57,6 +57,36 @@ Use one `<Tab>` per label in `items`, in the same order. The first tab opens by 
 </Tabs>
 ```
 
+## CodeGroup
+
+Use `<CodeGroup>` in `.mdx` files only. Each code block gets a tab labeled with its title or language.
+
+<CodeGroup>
+
+```bash title="npm"
+npm install @tomehq/cli
+```
+
+```bash title="pnpm"
+pnpm add @tomehq/cli
+```
+
+</CodeGroup>
+
+````mdx
+<CodeGroup>
+
+```bash title="npm"
+npm install @tomehq/cli
+```
+
+```bash title="pnpm"
+pnpm add @tomehq/cli
+```
+
+</CodeGroup>
+````
+
 ## Card
 
 Link to related pages or external resources:

@@ -45,6 +45,26 @@ Each `<Tab>` matches a label in `items`, in order. You can also use other elemen
 
 ---
 
+## CodeGroup
+
+`<CodeGroup>` works only in `.mdx` files. Each fenced block becomes a tab. Set `title` to name the tab, or omit it to use the language name.
+
+````mdx
+<CodeGroup>
+
+```bash title="npm"
+npm install @tomehq/cli
+```
+
+```bash title="pnpm"
+pnpm add @tomehq/cli
+```
+
+</CodeGroup>
+````
+
+---
+
 ## Card
 
 A linked or static content card.
