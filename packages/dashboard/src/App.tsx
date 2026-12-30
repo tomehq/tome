@@ -207,7 +207,7 @@ const THEMES = {
     "--accentFaint": "rgba(139,58,47,0.08)", "--accentGlow": "rgba(139,58,47,0.25)",
     "--coralBtn": "#8b3a2f", "--coral": "#8b3a2f",
     "--coralD": "rgba(139,58,47,0.08)", "--coralT": "#a34838",
-    "--green": "#15803d", "--yellow": "#a16207", "--red": "#b91c1c",
+    "--green": "#166534", "--yellow": "#854d0e", "--red": "#b01919",
     "--cdBg": "#edeae4", "--cdTx": "#3a3530", "--cdBd": "#ddd9d0",
     "--shadowColor": "rgba(0,0,0,0.18)", "--shadowHeavy": "rgba(0,0,0,0.3)",
     "--shadowFloat": "0 8px 32px rgba(0,0,0,0.14), 0 3px 12px rgba(0,0,0,0.1), 0 0 1px rgba(0,0,0,0.12)",
@@ -220,7 +220,7 @@ const THEMES = {
     "--tx": "#e8e6f0", "--tx2": "#b5b1c8", "--txM": "#9490ae",
     "--accent": "#ff6b4a", "--accentLight": "#ff8a70",
     "--accentFaint": "rgba(255,107,74,0.1)", "--accentGlow": "rgba(255,107,74,0.3)",
-    "--coralBtn": "#c0402a", "--coral": "#ff6b4a",
+    "--coralBtn": "#ac351b", "--coral": "#ff6b4a",
     "--coralD": "rgba(255,107,74,0.1)", "--coralT": "#ff8a70",
     "--green": "#22c55e", "--yellow": "#eab308", "--red": "#f87171",
     "--cdBg": "#0a0e27", "--cdTx": "#b8b4cc", "--cdBd": "#1a2050",
@@ -315,7 +315,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   transition-property:box-shadow,transform;
 }
 .btn-primary:active{transform:translateY(0);box-shadow:0 2px 8px var(--shadowColor);transition:box-shadow .12s ease,transform .12s ease}
-.btn-primary:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none}
+.btn-primary:disabled{background:var(--bd);color:var(--tx2);cursor:not-allowed;transform:none;box-shadow:none}
 
 .btn-ghost{
   display:inline-flex;align-items:center;justify-content:center;gap:8px;
@@ -325,7 +325,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   box-shadow:var(--shadowFloat);
   transition-property:border-color,box-shadow,transform,color;
 }
-.btn-danger{color:var(--red);border-color:rgba(239,68,68,0.3)}
+.btn-danger{color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent)}
 
 .card-accent{transition:filter .4s ease}
 .btn-ghost:active{box-shadow:0 2px 8px var(--shadowColor)}
@@ -366,8 +366,8 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   padding:3px 10px;border-radius:4px;justify-self:start;
   background:var(--coralD);color:var(--txM)
 }
-.deploy-status.status-live{background:rgba(21,128,61,.1);color:var(--green)}
-.deploy-status.status-failed{background:rgba(185,28,28,.1);color:var(--red)}
+.deploy-status.status-live{background:color-mix(in srgb, var(--green) 10%, transparent);color:var(--green)}
+.deploy-status.status-failed{background:color-mix(in srgb, var(--red) 10%, transparent);color:var(--red)}
 .deploy-status a{color:inherit}
 
 .card{
@@ -1864,7 +1864,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                     fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
                     textTransform: "uppercase", letterSpacing: "0.5px",
                     padding: "3px 10px", borderRadius: 4,
-                    background: "rgba(21,128,61,0.1)", color: "var(--green)",
+                    background: "color-mix(in srgb, var(--green) 10%, transparent)", color: "var(--green)",
                   }}>Connected</span>
                   <button className="btn-ghost btn-sm btn-danger" disabled={githubConnecting} onClick={disconnectGithub} style={{ padding: "6px 14px", fontSize: 12, borderRadius: 4 }}>
                     Disconnect
@@ -2056,14 +2056,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {/* Danger Zone */}
       {owned && <div style={{ paddingTop: 24, borderTop: "1px solid var(--bd)" }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--red)", marginBottom: 16 }}>Danger Zone</h3>
-        <div className="card dash-danger-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderColor: "rgba(239,68,68,0.3)", padding: 20 }}>
+        <div className="card dash-danger-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderColor: "color-mix(in srgb, var(--red) 30%, transparent)", padding: 20 }}>
           <div>
             <p style={{ fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: 14, color: "var(--tx)", marginBottom: 4 }}>Delete this project</p>
             <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)" }}>Permanently removes all deployments, files, and custom domains.</p>
           </div>
           <button
             className="btn-ghost btn-sm"
-            style={{ color: "var(--red)", borderColor: "rgba(239,68,68,0.4)", whiteSpace: "nowrap", borderRadius: 4 }}
+            style={{ color: "var(--red)", borderColor: "color-mix(in srgb, var(--red) 30%, transparent)", whiteSpace: "nowrap", borderRadius: 4 }}
             disabled={deleting}
             onClick={deleteProject}
           >
@@ -2154,12 +2154,12 @@ function BillingPage({ token, user }: { token: string; user: User }) {
 
       {/* Alerts */}
       {success && (
-        <div style={{ padding: "14px 18px", marginBottom: 20, background: "rgba(34,197,94,.08)", border: "1px solid rgba(34,197,94,.3)", borderRadius: 8, fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--green)" }}>
+        <div style={{ padding: "14px 18px", marginBottom: 20, background: "color-mix(in srgb, var(--green) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--green) 30%, transparent)", borderRadius: 8, fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--green)" }}>
           {success}
         </div>
       )}
       {error && (
-        <div style={{ padding: "14px 18px", marginBottom: 20, background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.3)", borderRadius: 8, fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)" }}>
+        <div style={{ padding: "14px 18px", marginBottom: 20, background: "color-mix(in srgb, var(--red) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--red) 30%, transparent)", borderRadius: 8, fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--red)" }}>
           {error}
         </div>
       )}
@@ -2175,7 +2175,7 @@ function BillingPage({ token, user }: { token: string; user: User }) {
                 fontFamily: "Inter, sans-serif", fontSize: 10, fontWeight: 600,
                 textTransform: "uppercase", letterSpacing: "0.5px",
                 padding: "4px 10px", borderRadius: 4,
-                background: "rgba(21,128,61,0.1)", color: "var(--green)",
+                background: "color-mix(in srgb, var(--green) 10%, transparent)", color: "var(--green)",
               }}>
                 Active
               </span>
@@ -2221,8 +2221,8 @@ function BillingPage({ token, user }: { token: string; user: User }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {/* Upgrade card (if not on highest tier) */}
           {nextPlan && (
-            <LiquidRing block radius={12} bg="var(--coral)" onAccent>
-            <div className="card-accent" style={{ padding: 28, background: "var(--coral)", color: "#fff", borderRadius: 12 }}>
+            <LiquidRing block radius={12} bg="var(--coralBtn)" onAccent>
+            <div className="card-accent" style={{ padding: 28, background: "var(--coralBtn)", color: "#fff", borderRadius: 12 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.5">
                   <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -2434,8 +2434,8 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
       {/* Bottom row: Plan + Danger Zone */}
       <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
         {/* Active Plan */}
-        <LiquidRing block radius={12} bg="var(--coral)" onAccent>
-        <div className="card-accent" style={{ padding: 28, background: "var(--coral)", color: "#fff", borderRadius: 12 }}>
+        <LiquidRing block radius={12} bg="var(--coralBtn)" onAccent>
+        <div className="card-accent" style={{ padding: 28, background: "var(--coralBtn)", color: "#fff", borderRadius: 12 }}>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.5px", color: "rgba(255,255,255,0.9)", marginBottom: 8 }}>Active Plan</div>
           <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 28, fontWeight: 400, marginBottom: 4 }}>
             {plan.name}
@@ -2490,7 +2490,7 @@ class PageBoundary extends React.Component<{ children: React.ReactNode }> {
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
-  const [isDark, setDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
+  const [isDark, setIsDark] = useState(() => document.documentElement.style.colorScheme === "dark");
   const [route, setRoute] = useState(window.location.pathname || `${BASE}/`);
   const [attempt, setAttempt] = useState(0);
   const { page, params: { slug } } = matchRoute(route);
@@ -2524,7 +2524,13 @@ export function App() {
       setAuth({ status: "logged_in", token: "mock", user: MOCK_USER });
       return;
     }
-    const token = localStorage.getItem("tome_token");
+    let token;
+    try {
+      token = localStorage.getItem("tome_token");
+    } catch {
+      setAuth({ status: "error", message: "Allow site storage to sign in." });
+      return;
+    }
     if (!token) {
       setAuth({ status: "logged_out" });
       return;
@@ -2544,14 +2550,38 @@ export function App() {
     return () => { active = false; };
   }, [attempt]);
 
-  // Apply theme
-  const theme = isDark ? THEMES.dark : THEMES.light;
-  useEffect(() => {
+  // Only an explicit override sets data-theme, including before React loads.
+  React.useLayoutEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const followSystem = () => {
+      if (!document.documentElement.dataset.theme) setIsDark(media.matches);
+    };
+    followSystem();
+    media.addEventListener("change", followSystem);
+    return () => media.removeEventListener("change", followSystem);
+  }, []);
+
+  function setDark(dark: boolean) {
+    const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
     const root = document.documentElement;
+    if (dark === systemDark) delete root.dataset.theme;
+    else root.dataset.theme = dark ? "dark" : "light";
+    setIsDark(dark);
+    try {
+      if (root.dataset.theme) localStorage.setItem("tome-theme", root.dataset.theme);
+      else localStorage.removeItem("tome-theme");
+    } catch { /* Keep the choice for this visit. */ }
+  }
+
+  const theme = isDark ? THEMES.dark : THEMES.light;
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.colorScheme = isDark ? "dark" : "light";
     for (const [key, val] of Object.entries(theme)) {
       root.style.setProperty(key, val);
     }
-  }, [theme]);
+  }, [theme, isDark]);
 
   const handleLogin = useCallback((token: string, user: User) => {
     localStorage.setItem("tome_token", token);

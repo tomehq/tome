@@ -55,17 +55,17 @@ Control dark/light mode behavior:
 | `"light"` | Always light mode |
 | `"dark"` | Always dark mode |
 
-Users can toggle the mode using the theme switch in the header.
+In `auto` mode, readers can switch between light and dark. Tome remembers the choice in this browser. Switching back to the system setting makes the reader follow system changes again.
 
 ## Custom fonts
 
-Override any font family. Make sure to add the appropriate `<link>` tag to `index.html` if using custom Google Fonts.
+Tome loads the preset’s Google Fonts and any overrides that match a built-in font family. For other families, add a stylesheet to `index.html` or host the fonts yourself.
 
 ```javascript
 theme: {
   fonts: {
     heading: "Playfair Display",
-    body: "Source Sans Pro",
+    body: "Source Sans 3",
     code: "Fira Code",
   },
 }
@@ -78,8 +78,9 @@ For fine-grained control, override CSS variables in a custom stylesheet. The key
 | Variable | Description |
 |----------|-------------|
 | `--ac` | Accent color |
-| `--acD` | Accent dark variant |
-| `--acT` | Accent tint |
+| `--acD` | Tinted accent background |
+| `--acT` | Text on the tinted background |
+| `--acF` | Text on the solid accent color |
 | `--bg` | Page background |
 | `--sf` | Surface (cards, sidebar) |
 | `--sfH` | Surface hover state |
@@ -92,11 +93,10 @@ See the [Theme presets reference](/docs/reference/theme-presets) for the complet
 
 ## Border radius
 
-Adjust the global border radius:
+Set `theme.radius` to a number of pixels or a CSS length such as `"0.5rem"`. Omit it to keep each component’s own corners. Badges and circles keep their shape.
 
 ```javascript
 theme: {
-  radius: "4px",   // Sharper corners
-  radius: "12px",  // Rounder corners
+  radius: "12px",
 }
 ```

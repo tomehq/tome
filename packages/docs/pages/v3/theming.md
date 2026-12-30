@@ -73,7 +73,7 @@ theme: {
 }
 ```
 
-When set to `auto`, a theme toggle appears in the sidebar. The default fallback is light mode when system preference is unavailable.
+In `auto` mode, readers can switch between light and dark. Tome remembers the choice in this browser. Switching back to the system setting makes the reader follow system changes again.
 
 ## Custom fonts
 
@@ -89,15 +89,15 @@ theme: {
 }
 ```
 
-Load your fonts via Google Fonts in `index.html` or self-host them.
+Tome loads the preset’s Google Fonts and any overrides that match a built-in font family. For other families, add a stylesheet to `index.html` or host the fonts yourself.
 
 ## Border radius
 
-Control the roundness of UI elements:
+Set `theme.radius` to a number of pixels or a CSS length such as `"0.5rem"`. Omit it to keep each component’s own corners. Badges and circles keep their shape.
 
 ```javascript
 theme: {
-  radius: 8,  // pixels, default varies by preset
+  radius: 8,  // pixels
 }
 ```
 

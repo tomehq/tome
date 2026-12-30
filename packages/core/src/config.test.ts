@@ -2,6 +2,12 @@ import { describe, it, expect } from "vitest";
 import { TomeConfigSchema, defineConfig } from "./config.js";
 
 describe("TomeConfigSchema", () => {
+  it("accepts a pixel count as well as a CSS radius", () => {
+    for (const radius of [8, 0, "0.75rem"]) {
+      expect(TomeConfigSchema.parse({ theme: { radius } }).theme.radius).toBe(radius);
+    }
+  });
+
   it("applies defaults when given an empty object", () => {
     const result = TomeConfigSchema.parse({});
     expect(result.name).toBe("My Docs");

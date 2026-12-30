@@ -58,6 +58,19 @@ async function pageMarkup(config: TomeConfig, page?: Page, render?: Render) {
   };
 }
 
+const presetFonts: Record<string, string[]> = {
+  amber: ["Instrument Serif", "DM Sans", "JetBrains Mono"],
+  editorial: ["Cormorant Garamond", "Bricolage Grotesque", "Fira Code"],
+  cipher: ["Bodoni Moda", "Space Grotesk", "Source Code Pro"],
+  mint: ["Inter", "Fira Code"],
+  ocean: ["Outfit", "Inter", "JetBrains Mono"],
+  rose: ["Playfair Display", "Source Sans 3", "Fira Code"],
+  forest: ["Merriweather", "Nunito Sans", "Source Code Pro"],
+  slate: ["Inter", "JetBrains Mono"],
+  sunset: ["Sora", "DM Sans", "Fira Code"],
+  carbon: ["Geist", "Geist Mono"],
+};
+
 const googleFonts = [
   "Instrument+Serif:ital@0;1",
   "DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400",
@@ -69,18 +82,42 @@ const googleFonts = [
   "Space+Grotesk:wght@400;500;600;700",
   "Source+Code+Pro:wght@400;500;600",
   "Inter:wght@300;400;500;600;700",
-].join("&family=");
+  "Outfit:wght@400;500;600;700",
+  "Playfair+Display:wght@400;500;600;700",
+  "Source+Sans+3:wght@400;500;600;700",
+  "Merriweather:wght@400;500;600;700",
+  "Nunito+Sans:wght@400;500;600;700",
+  "Sora:wght@400;500;600;700",
+  "Geist:wght@400;500;600;700",
+  "Geist+Mono:wght@400;500;600;700",
+];
+
+function fontQuery(config: TomeConfig) {
+  const preset = presetFonts[config.theme?.preset] ?? presetFonts.amber;
+  const names = [...preset, ...Object.values(config.theme?.fonts ?? {})].map(name => name?.toLowerCase());
+  return googleFonts.filter(font => names.includes(font.split(":")[0].replaceAll("+", " ").toLowerCase())).join("&family=");
+}
 
 export function firstPaint(config: TomeConfig) {
   const mode = config.theme?.mode || "auto";
   const dark = mode === "auto" ? 'matchMedia("(prefers-color-scheme: dark)").matches' : String(mode === "dark");
+  // Fixed modes have no switch, so a saved choice only counts in "auto".
+  const restore = mode === "auto" ? `try {
+    const saved = localStorage.getItem("tome-theme");
+    if (saved === "dark" || saved === "light") dark = saved === "dark";
+  } catch {}` : "";
   const banner = config.banner?.text;
   const hash = banner && Array.from(banner).reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0).toString(36);
   return `<script>
-if(${dark}) document.documentElement.classList.add("dark");
+(() => {
+  let dark = ${dark};
+  ${restore}
+  if (dark) document.documentElement.classList.add("dark");
+  else document.documentElement.classList.remove("dark");
+})();
 ${hash ? `try{if(localStorage.getItem("tome-banner-dismissed")==="${hash}")document.documentElement.classList.add("tome-dismissed")}catch{}` : ""}
 </script>
-<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=${googleFonts}&display=swap">`;
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=${fontQuery(config)}&display=swap">`;
 }
 
 export function articleTag(config: TomeConfig, siteUrl: string, route: PageRoute) {

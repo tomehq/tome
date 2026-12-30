@@ -1,10 +1,21 @@
 import { MOBILE_BREAKPOINT, MOBILE_MEDIA } from "./breakpoints.js";
 import { THEME_PRESETS } from "./presets.js";
 
-const darkColors = Object.keys(THEME_PRESETS.amber.dark)
+const darkColors = [...Object.keys(THEME_PRESETS.amber.dark), "acF"]
   .map(key => `--${key}:var(--dark-${key}) !important;`).join("");
 
+const darkStatus = `
+  --tome-red: #f87171; --tome-amber: #fbbf24; --tome-green: #4ade80;
+  --tome-blue: #7ab0ff; --tome-violet: #b7a0fb; --tome-orange: #fb923c; --tome-gray: #a1a1aa;
+`;
+
 export const readerStyles = `
+html {
+  color-scheme: light;
+  --tome-red: #b01919; --tome-amber: #854d0e; --tome-green: #166534;
+  --tome-blue: #1d4ed8; --tome-violet: #6d28d9; --tome-orange: #9a3412; --tome-gray: #4b5563;
+}
+html.dark { color-scheme: dark; ${darkStatus} }
 /* The project's reset determines whether the article width includes its padding. */
 :where(.tome-grain, .tome-grain *):not(:where(main)) { box-sizing: border-box; }
 :where(.tome-grain) :where(h1,h2,h3,h4,p,ul,ol,blockquote,pre) { margin: 0; }
@@ -77,10 +88,13 @@ html.tome-dismissed .tome-banner { display: none !important; }
   .tome-pagination { grid-template-columns: 1fr !important; }
 }
 @media (scripting: none) and (prefers-color-scheme: dark) {
+  html:has(.tome-grain[data-mode="auto"]) { color-scheme: dark; ${darkStatus} }
   .tome-grain[data-mode="auto"] { ${darkColors} }
   .tome-grain[data-mode="auto"] .shiki span { color: var(--shiki-dark) !important; }
 }
 @media (scripting: none) {
+  html:has(.tome-grain[data-mode="dark"]) { color-scheme: dark; ${darkStatus} }
+  .tome-grain[data-mode="dark"] { ${darkColors} }
   html, body, #tome-root, .tome-grain { height: auto !important; overflow: visible !important; }
   .tome-grain { min-height: 100dvh; }
   .tome-grain[data-mode="dark"] .shiki span { color: var(--shiki-dark) !important; }

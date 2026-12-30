@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, within, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App.js";
+import html from "../index.html?raw";
 
 // ── Helpers ────────────────────────────────────────────────
 
@@ -103,6 +104,80 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/dashboard");
   vi.restoreAllMocks();
+});
+
+describe("Dashboard theme", () => {
+  function start(dark: boolean) {
+    const media = Object.assign(new EventTarget(), { matches: dark });
+    vi.stubGlobal("matchMedia", () => media);
+    vi.stubGlobal("fetch", mockFetch());
+    localStorage.setItem("tome_token", "dummy");
+    const script = new DOMParser().parseFromString(html, "text/html").querySelector("head script");
+    new Function(script!.textContent!)();
+    render(<App />);
+    return (matches: boolean) => act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.theme;
+    document.documentElement.style.removeProperty("color-scheme");
+    document.documentElement.style.removeProperty("--bg");
+  });
+
+  it("restores light on a dark system and resumes following the system after clearing it", async () => {
+    localStorage.setItem("tome-theme", "light");
+    const change = start(true);
+    const toggle = await screen.findByLabelText("Toggle theme");
+    expect(toggle).toHaveTextContent("Dark mode");
+    change(false);
+    change(true);
+    expect(toggle).toHaveTextContent("Dark mode");
+    await userEvent.click(toggle);
+    expect(localStorage.getItem("tome-theme")).toBeNull();
+    change(false);
+    expect(toggle).toHaveTextContent("Dark mode");
+  });
+
+  it("tracks the system until the user saves an override", async () => {
+    const change = start(false);
+    const toggle = await screen.findByLabelText("Toggle theme");
+    change(true);
+    expect(toggle).toHaveTextContent("Light mode");
+    expect(localStorage.getItem("tome-theme")).toBeNull();
+    await userEvent.click(toggle);
+    expect(localStorage.getItem("tome-theme")).toBe("light");
+    change(false);
+    change(true);
+    expect(toggle).toHaveTextContent("Dark mode");
+  });
+
+  it("keeps the selected theme for this visit when theme storage throws", async () => {
+    const { getItem, setItem } = Storage.prototype;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === "tome-theme") throw new Error("Storage unavailable");
+      return getItem.call(this, key);
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "tome-theme") throw new Error("Storage unavailable");
+      setItem.call(this, key, value);
+    });
+    const change = start(true);
+    await userEvent.click(await screen.findByLabelText("Toggle theme"));
+    change(false);
+    change(true);
+    expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
+  it("keeps the system theme and shows a retry when site storage is blocked", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Storage blocked"); });
+    start(true);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Allow site storage");
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+  });
 });
 
 it("confirms the first SSO member and returns focus after removal", async () => {

@@ -69,13 +69,13 @@ describe("ProtocolBadge", () => {
 
   it("applies the correct background color for each protocol", () => {
     const protocols: Array<{ protocol: string; color: string }> = [
-      { protocol: "ws", color: "rgb(59, 130, 246)" },
-      { protocol: "wss", color: "rgb(59, 130, 246)" },
-      { protocol: "mqtt", color: "rgb(34, 197, 94)" },
-      { protocol: "mqtts", color: "rgb(34, 197, 94)" },
-      { protocol: "kafka", color: "rgb(168, 85, 247)" },
-      { protocol: "amqp", color: "rgb(245, 158, 11)" },
-      { protocol: "amqps", color: "rgb(245, 158, 11)" },
+      { protocol: "ws", color: "var(--tome-blue, #1d4ed8)" },
+      { protocol: "wss", color: "var(--tome-blue, #1d4ed8)" },
+      { protocol: "mqtt", color: "var(--tome-green, #166534)" },
+      { protocol: "mqtts", color: "var(--tome-green, #166534)" },
+      { protocol: "kafka", color: "var(--tome-violet, #6d28d9)" },
+      { protocol: "amqp", color: "var(--tome-amber, #854d0e)" },
+      { protocol: "amqps", color: "var(--tome-amber, #854d0e)" },
     ];
 
     for (const { protocol, color } of protocols) {
@@ -90,7 +90,7 @@ describe("ProtocolBadge", () => {
     render(<ProtocolBadge protocol="stomp" />);
     const badge = screen.getByTestId("protocol-badge");
     // #6b7280 normalized by jsdom
-    expect(badge.style.background).toBe("rgb(107, 114, 128)");
+    expect(badge.style.background).toBe("var(--tome-gray, #4b5563)");
   });
 });
 
@@ -111,11 +111,11 @@ describe("DirectionBadge", () => {
 
   it("applies blue for publish and green for subscribe", () => {
     const { unmount } = render(<DirectionBadge direction="publish" />);
-    expect(screen.getByTestId("direction-badge").style.background).toBe("rgb(59, 130, 246)");
+    expect(screen.getByTestId("direction-badge").style.background).toBe("var(--tome-blue, #1d4ed8)");
     unmount();
 
     render(<DirectionBadge direction="subscribe" />);
-    expect(screen.getByTestId("direction-badge").style.background).toBe("rgb(34, 197, 94)");
+    expect(screen.getByTestId("direction-badge").style.background).toBe("var(--tome-green, #166534)");
   });
 });
 

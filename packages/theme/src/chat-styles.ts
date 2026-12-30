@@ -6,7 +6,7 @@ export const chatStyles = `
   width: min(410px, 100vw - 40px); height: min(620px, 100dvh - 40px);
   max-height: none; max-width: none; padding: 0; margin: 0; box-sizing: border-box;
   background: var(--bg); color: var(--tx); font: 15px/1.55 var(--font-body);
-  border: 1px solid var(--bd); border-radius: 16px; box-shadow: 0 12px 56px #0002, 0 2px 8px #0001;
+  border: 1px solid var(--bd); border-radius: var(--radius, 16px); box-shadow: 0 12px 56px #0002, 0 2px 8px #0001;
   overflow: hidden; overflow-wrap: anywhere;
 }
 .tome-chat[open] { display: flex; flex-direction: column; }
@@ -14,7 +14,7 @@ export const chatStyles = `
 .tome-chat header strong { margin-inline: 12px auto; font-size: 16px; }
 .tome-chat button, .tome-chat a { touch-action: manipulation; color: var(--tx); }
 .tome-chat button {
-  border: none; border-radius: 8px; padding: 0 10px; min-width: 44px; min-height: 44px;
+  border: none; border-radius: var(--radius, 8px); padding: 0 10px; min-width: 44px; min-height: 44px;
   background: transparent; font: 500 14px var(--font-body); cursor: pointer;
 }
 .tome-chat .chat-close { font-size: 24px; }
@@ -32,7 +32,7 @@ export const chatStyles = `
   padding: 10px 14px; border-radius: 14px; background: var(--acD); white-space: pre-wrap;
 }
 .tome-chat code { font: 0.88em/1.6 var(--font-code); padding: 2px 4px; border-radius: 4px; color: var(--cdTx); background: var(--cdBg); }
-.tome-chat pre { overflow: auto; padding: 12px; background: var(--cdBg); border-radius: 8px; }
+.tome-chat pre { overflow: auto; padding: 12px; background: var(--cdBg); border-radius: var(--radius, 8px); }
 .tome-chat pre code { padding: 0; }
 .tome-chat a { text-decoration: underline; text-underline-offset: 3px; }
 .tome-chat .chat-sources { display: grid; margin: 16px 0; border-top: 1px solid var(--bd); padding-top: 12px; font-size: 14px; }
@@ -41,7 +41,7 @@ export const chatStyles = `
 .tome-chat .chat-welcome strong { font: 600 22px/1.3 var(--font-heading); text-wrap: balance; }
 .tome-chat .chat-welcome p { margin-top: 8px; }
 .tome-chat footer { padding: 8px 16px 14px; }
-.tome-chat form { display: flex; align-items: end; padding: 6px; border: 1px solid var(--bd); border-radius: 14px; }
+.tome-chat form { display: flex; align-items: end; padding: 6px; border: 1px solid var(--bd); border-radius: var(--radius, 14px); }
 .tome-chat form:focus-within { border-color: var(--tx); }
 .tome-chat textarea {
   flex: 1; min-width: 0; background: transparent; color: inherit; border: 0; padding: 8px;

@@ -1,9 +1,38 @@
 import { existsSync, readdirSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { expect, it, vi } from "vitest";
 import tomePlugin from "./vite-plugin.js";
+import { TomeConfigSchema } from "./config.js";
+import { firstPaint } from "./static-pages.js";
+
+it("uses a saved choice before first paint and falls back when storage is unavailable", () => {
+  function startsDark(mode: string, systemDark: boolean, saved?: string) {
+    const html = firstPaint(TomeConfigSchema.parse({ theme: { mode } }));
+    const classList = new Set<string>();
+    runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+      document: { documentElement: { classList: {
+        add: (name: string) => classList.add(name),
+        remove: (name: string) => classList.delete(name),
+      } } },
+      matchMedia: () => ({ matches: systemDark }),
+      localStorage: { getItem(key: string) {
+        if (saved === undefined) throw new Error("Storage disabled");
+        return key === "tome-theme" ? saved : null;
+      } },
+    });
+    return classList.has("dark");
+  }
+  expect(startsDark("auto", false, "dark")).toBe(true);
+  expect(startsDark("auto", true, "light")).toBe(false);
+  // Fixed modes have no switch, so a choice made elsewhere on the domain can't change them.
+  expect(startsDark("dark", false, "light")).toBe(true);
+  expect(startsDark("light", true, "dark")).toBe(false);
+  expect(startsDark("auto", true)).toBe(true);
+  expect(startsDark("light", true)).toBe(false);
+});
 
 // Resolve the same workspace dependencies as an installed docs project.
 it("builds readable pages with their own URLs and isolates failing components", async () => {

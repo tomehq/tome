@@ -1,3 +1,4 @@
+import { statusColor } from "./status.js";
 import { Fragment, useState } from "react";
 import { apiNavStyles, useApiNav } from "./api-nav.js";
 import { useComponentStyles, useTabs } from "./interactions.js";
@@ -57,13 +58,13 @@ export interface AsyncApiManifest {
 // ── PROTOCOL BADGE ─────────────────────────────────────
 
 const protocolColors: Record<string, string> = {
-  ws: "#3b82f6",
-  wss: "#3b82f6",
-  mqtt: "#22c55e",
-  mqtts: "#22c55e",
-  kafka: "#a855f7",
-  amqp: "#f59e0b",
-  amqps: "#f59e0b",
+  ws: statusColor.blue,
+  wss: statusColor.blue,
+  mqtt: statusColor.green,
+  mqtts: statusColor.green,
+  kafka: statusColor.violet,
+  amqp: statusColor.amber,
+  amqps: statusColor.amber,
 };
 
 export interface ProtocolBadgeProps {
@@ -71,7 +72,7 @@ export interface ProtocolBadgeProps {
 }
 
 export function ProtocolBadge({ protocol }: ProtocolBadgeProps) {
-  const color = protocolColors[protocol.toLowerCase()] || "#6b7280";
+  const color = protocolColors[protocol.toLowerCase()] || statusColor.gray;
   return (
     <span
       data-testid="protocol-badge"
@@ -83,7 +84,7 @@ export function ProtocolBadge({ protocol }: ProtocolBadgeProps) {
         fontWeight: 700,
         fontFamily: "var(--font-code, monospace)",
         textTransform: "uppercase",
-        color: "#fff",
+        color: "var(--bg)",
         background: color,
         letterSpacing: "0.05em",
       }}
@@ -96,8 +97,8 @@ export function ProtocolBadge({ protocol }: ProtocolBadgeProps) {
 // ── DIRECTION BADGE ────────────────────────────────────
 
 const directionConfig: Record<string, { label: string; color: string }> = {
-  publish: { label: "PUB", color: "#3b82f6" },
-  subscribe: { label: "SUB", color: "#22c55e" },
+  publish: { label: "PUB", color: statusColor.blue },
+  subscribe: { label: "SUB", color: statusColor.green },
 };
 
 export interface DirectionBadgeProps {
@@ -117,7 +118,7 @@ export function DirectionBadge({ direction }: DirectionBadgeProps) {
         fontWeight: 700,
         fontFamily: "var(--font-code, monospace)",
         textTransform: "uppercase",
-        color: "#fff",
+        color: "var(--bg)",
         background: config.color,
         letterSpacing: "0.05em",
       }}
@@ -255,7 +256,7 @@ export function MessageBlock({ message }: MessageBlockProps) {
               background: "var(--cdBg)",
               color: "var(--cdTx)",
               padding: 16,
-              borderRadius: 6,
+              borderRadius: "var(--radius, 6px)",
               fontSize: 12,
               fontFamily: "var(--font-code, monospace)",
               overflow: "auto",
@@ -282,7 +283,7 @@ export function MessageBlock({ message }: MessageBlockProps) {
                   background: "var(--cdBg)",
                   color: "var(--cdTx)",
                   padding: 12,
-                  borderRadius: 6,
+                  borderRadius: "var(--radius, 6px)",
                   fontSize: 12,
                   fontFamily: "var(--font-code, monospace)",
                   overflow: "auto",
@@ -330,7 +331,7 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
       id={channelId}
       style={{
         border: "1px solid var(--bd)",
-        borderRadius: 8,
+        borderRadius: "var(--radius, 8px)",
         marginBottom: 12,
         overflow: "hidden",
         scrollMarginTop: 24,
@@ -568,7 +569,7 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
           background: "var(--cdBg)",
           color: "var(--cdTx)",
           padding: 16,
-          borderRadius: "0 0 6px 6px",
+          borderRadius: "var(--radius, 0 0 6px 6px)",
           fontSize: 12,
           fontFamily: "var(--font-code, monospace)",
           overflow: "auto",
@@ -715,7 +716,7 @@ export function AsyncApiReference({ manifest, embedded }: AsyncApiReferenceProps
                     gap: 10,
                     padding: "10px 14px",
                     border: "1px solid var(--bd)",
-                    borderRadius: 6,
+                    borderRadius: "var(--radius, 6px)",
                     background: "var(--sf)",
                   }}
                 >

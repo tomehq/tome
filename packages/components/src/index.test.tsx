@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { Callout, Tabs, Tab, Card, CardGroup, Steps, Step, Accordion, PackageManager, TypeTable, FileTree, LinkCard, CardGrid } from "./index.js";
+import { Callout, CodeGroup, Tabs, Tab, Card, CardGroup, Steps, Step, Accordion, PackageManager, TypeTable, FileTree, LinkCard, CardGrid } from "./index.js";
 
 // ── Callout ───────────────────────────────────────────────
 
@@ -36,11 +36,8 @@ describe("Callout", () => {
 
   it("defaults to info type when type is omitted", () => {
     const { container } = render(<Callout>Text</Callout>);
-    // info color is #3b82f6 — jsdom normalizes to rgb(59, 130, 246)
     const el = container.firstElementChild as HTMLElement;
-    const border = el.style.borderLeft;
-    const hasInfoColor = border.includes("#3b82f6") || border.includes("rgb(59, 130, 246)");
-    expect(hasInfoColor).toBe(true);
+    expect(el.style.borderLeft).toBe("3px solid var(--tome-blue, #1d4ed8)");
   });
 });
 
@@ -119,6 +116,95 @@ describe("Tabs", () => {
     fireEvent.click(screen.getByText("First"));
     expect(screen.getByText("Content A")).toBeInTheDocument();
   });
+});
+
+describe("component customization", () => {
+  it("spreads attributes and merges styles on each root", () => {
+    const attrs = { id: "example", className: "custom", style: { marginBottom: 37 }, "aria-label": "demo", "data-key": "key" };
+    for (const element of [
+      <Callout {...attrs}>Note</Callout>,
+      <Tabs {...attrs} items={["One"]}>Panel</Tabs>,
+      <CodeGroup {...attrs}><pre>code</pre></CodeGroup>,
+      <Card {...attrs} title="Plain" />,
+      <Card {...attrs} title="Linked" href="/guide" />,
+      <CardGroup {...attrs}>Cards</CardGroup>,
+      <CardGrid {...attrs}>Grid</CardGrid>,
+      <LinkCard {...attrs} title="Link" href="/docs" />,
+      <Steps {...attrs}>Steps</Steps>,
+      <Step {...attrs}>Step</Step>,
+      <Accordion {...attrs} title="Details">Panel</Accordion>,
+      <PackageManager {...attrs} command="install" />,
+      <TypeTable {...attrs} name="Props" fields={[]} />,
+      <FileTree {...attrs}>Files</FileTree>,
+    ]) {
+      const { container, unmount } = render(element);
+      const root = container.firstElementChild!;
+      expect(root).toHaveAttribute("id", "example");
+      expect(root).toHaveAttribute("aria-label", "demo");
+      expect(root).toHaveAttribute("data-key", "key");
+      expect(root).toHaveClass("custom");
+      expect(root).toHaveStyle({ marginBottom: "37px" });
+      if (root.tagName === "A") {
+        expect(root).toHaveClass(root.textContent === "Linked" ? "tome-card" : "tome-link-card");
+        expect(root).toHaveStyle({ textDecoration: "none" });
+      }
+      unmount();
+    }
+  });
+
+  it("keeps short text, emoji, known icons and nodes but hides unknown icon names", () => {
+    const { container } = render(<>
+      {["rocket", "new-icon42", "constructor", "API", "🚀", "book", <b>custom</b>].map((icon, i) =>
+        <Card key={i} title="Example" icon={icon} />)}
+    </>);
+    expect(container.querySelectorAll("span")).toHaveLength(4);
+    expect(container.querySelector("svg")).toBeTruthy();
+    expect(container).toHaveTextContent("API");
+    expect(container).toHaveTextContent("🚀");
+    expect(container.querySelector("b")).toHaveTextContent("custom");
+  });
+});
+
+it.each([
+  ["add foo", "npm add foo", "pnpm add foo"],
+  ["install foo && cd site", "npm install foo && cd site", "pnpm add foo && cd site"],
+  ["install -E react", "npm install -E react", "pnpm add -E react"],
+  ["install --prod", "npm install --prod", "pnpm install --prod"],
+  ["ci --omit=dev", "npm ci --omit=dev", "pnpm ci --omit=dev"],
+  ['run say "two  spaces"', 'npm run say "two  spaces"', 'pnpm say "two  spaces"'],
+])("puts the package manager in front of %s", (command, npm, pnpm) => {
+  const { container } = render(<PackageManager command={command} />);
+  expect(container.querySelector("code")?.textContent).toBe(npm);
+  fireEvent.click(screen.getByRole("tab", { name: "pnpm" }));
+  expect(container.querySelector("code")?.textContent).toBe(pnpm);
+});
+
+it.each([
+  ["install", "npm install", "yarn install", "pnpm install", "bun install"],
+  ["i", "npm i", "yarn install", "pnpm install", "bun install"],
+  ["install foo", "npm install foo", "yarn add foo", "pnpm add foo", "bun add foo"],
+  ["install -D foo", "npm install -D foo", "yarn add -D foo", "pnpm add -D foo", "bun add -D foo"],
+  ["install --save-dev foo", "npm install --save-dev foo", "yarn add -D foo", "pnpm add -D foo", "bun add -D foo"],
+  ["install -g foo", "npm install -g foo", "npm install -g foo", "pnpm add -g foo", "bun add -g foo"],
+  ["run dev", "npm run dev", "yarn dev", "pnpm dev", "bun run dev"],
+  ["exec foo", "npx foo", "yarn dlx foo", "pnpm dlx foo", "bunx foo"],
+  ["npx foo", "npx foo", "yarn dlx foo", "pnpm dlx foo", "bunx foo"],
+  ["create x@latest my-app", "npm create x@latest my-app", "yarn create x@latest my-app", "pnpm create x@latest my-app", "bun create x@latest my-app"],
+  ["uninstall foo", "npm uninstall foo", "yarn remove foo", "pnpm remove foo", "bun remove foo"],
+  ["ci", "npm ci", "yarn install --frozen-lockfile", "pnpm install --frozen-lockfile", "bun install --frozen-lockfile"],
+  ["npm config list", "npm config list", "npm config list", "npm config list", "npm config list"],
+  ["npm install foo && npm run dev", ...Array(4).fill("npm install foo && npm run dev")],
+  ["yarn add foo", ...Array(4).fill("yarn add foo")],
+  ["npm install --save-exact foo", ...Array(4).fill("npm install --save-exact foo")],
+])("shows working commands for %s", (input, ...expected) => {
+  for (const command of /^(npm|npx|yarn) /.test(input) ? [input] : [input, "npm " + input]) {
+    const { container, unmount } = render(<PackageManager command={command} />);
+    for (const [i, tab] of screen.getAllByRole("tab").entries()) {
+      fireEvent.click(tab);
+      expect(container.querySelector("code")?.textContent).toBe(expected[i]);
+    }
+    unmount();
+  }
 });
 
 // ── Card ──────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 .tome-nav-group > :is(button, a, span) {
   display: flex; align-items: center; gap: 6px; width: 100%;
   background: none; border: none; padding: 8px 10px;
-  border-radius: 2px; color: var(--txM); font-size: 10px; font-weight: 600;
+  border-radius: var(--radius, 2px); color: var(--txM); font-size: 10px; font-weight: 600;
   text-transform: uppercase; letter-spacing: .1em; font-family: var(--font-code);
   text-align: start; text-decoration: none; line-height: 1.4;
 }
@@ -23,17 +23,17 @@
 }
 .tome-nav-group .tome-nav-group { margin-block: 8px 4px; }
 .tome-nav-group .tome-nav-group > :is(button, a, span) {
-  padding: 6px 14px; border-radius: 0; font-size: 11px; letter-spacing: .04em;
+  padding: 6px 14px; border-radius: var(--radius, 0px); font-size: 11px; letter-spacing: .04em;
 }
 .tome-nav-group .tome-nav-group > div { padding-inline-start: 4px; }
 .tome-nav-badge {
   font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;
   margin-left: 6px; white-space: nowrap; background: var(--sf); color: var(--tx2);
 }
-.tome-nav-badge[data-variant="info"] { background: rgba(59,130,246,.15); color: rgb(59,130,246); }
-.tome-nav-badge[data-variant="success"] { background: rgba(34,197,94,.15); color: rgb(34,197,94); }
-.tome-nav-badge[data-variant="warning"] { background: rgba(234,179,8,.15); color: rgb(202,138,4); }
-.tome-nav-badge[data-variant="danger"] { background: rgba(239,68,68,.15); color: rgb(239,68,68); }
+.tome-nav-badge[data-variant="info"] { color: var(--tome-blue); background: color-mix(in srgb, currentColor 10%, transparent); }
+.tome-nav-badge[data-variant="success"] { color: var(--tome-green); background: color-mix(in srgb, currentColor 10%, transparent); }
+.tome-nav-badge[data-variant="warning"] { color: var(--tome-amber); background: color-mix(in srgb, currentColor 10%, transparent); }
+.tome-nav-badge[data-variant="danger"] { color: var(--tome-red); background: color-mix(in srgb, currentColor 10%, transparent); }
 
 .tome-content h2 { font-family: var(--font-body); font-size: 1.35em; font-weight: 600; margin-top: 2em; margin-bottom: 0.5em; letter-spacing: 0.01em; }
 .tome-content h3 { font-family: var(--font-body); font-size: 1.15em; font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; }
@@ -48,14 +48,14 @@
 .tome-content ul, .tome-content ol { color: var(--tx2); padding-inline-start: 1.5em; margin-bottom: 1em; }
 .tome-content li { margin-bottom: 0.3em; line-height: 1.7; }
 .tome-content code { font-family: var(--font-code); font-size: 0.88em; background: var(--cdBg); padding: 0.15em 0.4em; border-radius: 2px; color: var(--ac); }
-.tome-content pre { margin-bottom: 1.2em; border-radius: 2px; overflow-x: auto; border: 1px solid var(--bd); }
+.tome-content pre { margin-bottom: 1.2em; border-radius: var(--radius, 2px); overflow-x: auto; border: 1px solid var(--bd); }
 .tome-content pre code { background: none; padding: 1em 1.2em; display: block; font-size: 12.5px; line-height: 1.7; color: var(--cdTx); }
-.tome-content blockquote { border-inline-start: 3px solid var(--ac); padding: 0.5em 1em; margin: 1em 0; background: var(--acD); border-radius: 0 2px 2px 0; }
+.tome-content blockquote { border-inline-start: 3px solid var(--ac); padding: 0.5em 1em; margin: 1em 0; background: var(--acD); border-start-end-radius: var(--radius, 2px); border-end-end-radius: var(--radius, 2px); }
 .tome-content blockquote p { color: var(--tx2); margin: 0; }
 .tome-content table { width: 100%; border-collapse: collapse; margin-bottom: 1em; }
 .tome-content th, .tome-content td { padding: 0.5em 0.8em; border: 1px solid var(--bd); text-align: start; font-size: 0.9em; }
 .tome-content th { background: var(--sf); font-weight: 600; }
-.tome-content img { max-width: 100%; border-radius: 2px; }
+.tome-content img { max-width: 100%; border-radius: var(--radius, 2px); }
 .tome-content img[aria-haspopup="dialog"] { cursor: zoom-in; }
 .tome-content hr { border: none; border-top: 1px solid var(--bd); margin: 2em 0; }
 .tome-mermaid { margin: 1.2em 0; text-align: center; overflow-x: auto; }
@@ -102,7 +102,7 @@ html.dark .tome-mermaid svg text { fill: #f0f0f0 !important; }
 /* ── Expressive code blocks ───────────────────────────── */
 
 /* Code block wrapper (for titled blocks) */
-.tome-code-block-wrapper { position: relative; margin-bottom: 1.2em; border: 1px solid var(--bd); border-radius: 2px; overflow: hidden; }
+.tome-code-block-wrapper { position: relative; margin-bottom: 1.2em; border: 1px solid var(--bd); border-radius: var(--radius, 2px); overflow: hidden; }
 .tome-code-block-wrapper pre { margin-bottom: 0; border: none; border-radius: 0; }
 .tome-code-title {
   font-family: var(--font-code); font-size: 12px; color: var(--tx2);
@@ -160,7 +160,7 @@ html.dark .tome-word-highlight {
   position: absolute; top: 8px; inset-inline-end: 8px;
   font-family: var(--font-code); font-size: 11px;
   color: var(--tx2); background: var(--sf); border: 1px solid var(--bd);
-  padding: 3px 8px; border-radius: 2px; cursor: pointer;
+  padding: 3px 8px; border-radius: var(--radius, 2px); cursor: pointer;
   opacity: 0; transition: opacity 0.15s;
   z-index: 2; line-height: 1.4;
 }

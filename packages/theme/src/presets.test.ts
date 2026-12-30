@@ -1,4 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { firstPaint } from "../../core/src/static-pages.js";
+import { TomeConfigSchema } from "../../core/src/config.js";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { Shell } from "./Shell.js";
 import { THEME_PRESETS } from "./presets.js";
 import type { PresetName } from "./presets.js";
 
@@ -57,5 +62,62 @@ describe("THEME_PRESETS", () => {
         });
       });
     });
+  }
+});
+
+it("requests exactly the preset fonts and known custom families", () => {
+  function families(preset: string, fonts = {}) {
+    const html = firstPaint(TomeConfigSchema.parse({ theme: { preset, fonts } }));
+    const params = new URL(html.match(/href="([^"]+)"/)![1]).searchParams;
+    return params.getAll("family").map(value => value.split(":")[0]).sort();
+  }
+  for (const [preset, { fonts }] of Object.entries(THEME_PRESETS)) {
+    expect(families(preset)).toEqual([...new Set(Object.values(fonts))].sort());
+  }
+  expect(families("carbon", { heading: "Outfit", body: "Custom font", code: "Geist Mono" }))
+    .toEqual(["Geist", "Geist Mono", "Outfit"]);
+});
+
+function rgb(hex: string) {
+  const digits = hex.slice(1);
+  const full = digits.length === 3 ? digits.replace(/./g, "$&$&") : digits;
+  return full.match(/../g)!.map(pair => parseInt(pair, 16));
+}
+
+function contrast(a: number[], b: number[]) {
+  function lightness(color: number[]) {
+    return color.reduce((sum, channel, i) => {
+      const s = channel / 255;
+      const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      return sum + linear * [0.2126, 0.7152, 0.0722][i];
+    }, 0.05);
+  }
+  const ratio = lightness(a) / lightness(b);
+  return Math.max(ratio, 1 / ratio);
+}
+
+it("keeps text, tinted labels and accent fills at 4.5:1 in every preset and mode", () => {
+  for (const [preset, palette] of Object.entries(THEME_PRESETS)) {
+    const host = document.createElement("div");
+    host.innerHTML = renderToString(createElement(Shell, {
+      config: { name: "Docs", theme: { preset } }, navigation: [], headings: [], allPages: [],
+      currentPageId: "intro", pageTitle: "Intro", pageHtml: "", onNavigate() {},
+    }));
+    const style = host.querySelector<HTMLElement>(".tome-grain")!.style;
+    for (const mode of ["light", "dark"] as const) {
+      const t = palette[mode];
+      for (const fg of ["txM", "tx2", "tx", "ac"] as const) {
+        for (const bg of ["bg", "sf", "sfH", "cdBg", "sbBg"] as const) {
+          expect(contrast(rgb(t[fg]), rgb(t[bg])), `${preset} ${mode} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      const tint = t.acD.slice(5, -1).split(",").map(Number);
+      for (const bg of [t.bg, t.sf]) {
+        const fill = rgb(bg).map((c, i) => c * (1 - tint[3]) + tint[i] * tint[3]);
+        expect(contrast(rgb(t.acT), fill), `${preset} ${mode} acT`).toBeGreaterThanOrEqual(4.5);
+      }
+      const foreground = style.getPropertyValue(mode === "dark" ? "--dark-acF" : "--acF");
+      expect(contrast(rgb(foreground), rgb(t.ac)), `${preset} ${mode} acF`).toBeGreaterThanOrEqual(4.5);
+    }
   }
 });

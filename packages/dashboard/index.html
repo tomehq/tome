@@ -3,6 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <style>
+      html, body { margin: 0; background: var(--bg); }
+    </style>
+    <script>
+      {
+        const root = document.documentElement;
+        try {
+          const saved = localStorage.getItem("tome-theme");
+          if (saved === "light" || saved === "dark") root.dataset.theme = saved;
+        } catch { /* Storage may be disabled. */ }
+        root.style.colorScheme = root.dataset.theme ??
+          (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        root.style.setProperty("--bg", root.style.colorScheme === "dark" ? "#080c1f" : "#f5f2ed");
+      }
+    </script>
     <title>Tome — Dashboard</title>
     <meta name="description" content="Manage your Tome documentation projects, deployments, domains, and billing." />
 
@@ -26,7 +41,7 @@
     <meta name="twitter:description" content="Manage your Tome documentation projects, deployments, domains, and billing." />
     <meta name="twitter:image" content="https://tome.center/og.png" />
   </head>
-  <body style="margin: 0; background: #080c1f">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

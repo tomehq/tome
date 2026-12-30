@@ -764,7 +764,7 @@ export function App() {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim();
     try {
-      localStorage.setItem("theme", theme);
+      localStorage.setItem("tome-theme", theme);
     } catch { /* Storage may be disabled. */ }
   }, [isDark]);
 
