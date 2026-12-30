@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { globSync } from "glob";
 import matter from "gray-matter";
 import { expect, it } from "vitest";
-import { readFrontmatter } from "./frontmatter.js";
+import { firstHeading, readFrontmatter } from "./frontmatter.js";
 import { notionBlocksToMarkdown } from "./content-source.js";
 
 it.each([
@@ -19,14 +19,24 @@ it.each([
 
 it("matches gray-matter throughout Tome's docs", () => {
   const cwd = fileURLToPath(new URL("../../docs/pages", import.meta.url));
-  const files = globSync("**/*.{md,mdx}", { cwd, absolute: true });
+  const files = globSync("**/*.{md,mdx}", { cwd });
   expect(files.length).toBeGreaterThan(0);
   for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const source = readFileSync(join(cwd, file), "utf8");
     const page = readFrontmatter(source, file);
     const { data, content } = matter(source);
     expect(page, file).toEqual({ data, content });
   }
+});
+
+it.each([
+  ["Intro\n\n#  Getting started \n# Second", "Getting started"],
+  ["#\t`tome` CLI\r\nText", "`tome` CLI"],
+  ["# \n\nText\n# Real title", "Real title"],
+  ["#\n\nText", undefined],
+  ["## Section\n#hashtag", undefined],
+])("reads the first top-level heading of %j", (content, title) => {
+  expect(firstHeading(content)).toBe(title);
 });
 
 it("keeps the API alias limit", () => {

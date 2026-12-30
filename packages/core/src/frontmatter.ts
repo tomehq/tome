@@ -32,3 +32,8 @@ export function readFrontmatter(source: string, file = "Markdown input", options
     throw new Error(`Invalid frontmatter in ${file}: ${error instanceof Error ? error.message : error}`, { cause: error });
   }
 }
+
+/** The page's first top-level heading, used as its title when the frontmatter has none. */
+export function firstHeading(content: string) {
+  return /^#[ \t]+(\S.*)$/m.exec(content)?.[1].trim();
+}

@@ -55,7 +55,6 @@
     "@shikijs/twoslash": "^4.7.0",
     "@types/hast": "3.0.5",
     "estree-util-visit": "^2.0.0",
-    "glob": "^13.0.7",
     "gray-matter": "^4.0.3",
     "hast-util-to-html": "^9.0.7",
     "ignore": "5.3.2",

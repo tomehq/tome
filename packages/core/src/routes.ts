@@ -1,7 +1,7 @@
-import { resolve, basename, dirname, join } from "path";
+import { resolve, basename, dirname, join, relative } from "path";
 import { readFileSync, existsSync } from "fs";
-import { glob } from "glob";
-import { readFrontmatter } from "./frontmatter.js";
+import { glob } from "fs/promises";
+import { firstHeading, readFrontmatter } from "./frontmatter.js";
 import type { TomeConfig } from "./config.js";
 import type { PageFrontmatter } from "./markdown.js";
 
@@ -75,6 +75,15 @@ export interface I18nConfig {
 }
 
 // ── PAGE DISCOVERY ───────────────────────────────────────
+async function findPages(dir: string) {
+  const files: string[] = [];
+  const entries = glob("**/*.{md,mdx}", { cwd: dir, exclude: ["node_modules/**"], withFileTypes: true });
+  for await (const entry of entries) {
+    if (!entry.isDirectory()) files.push(relative(dir, join(entry.parentPath, entry.name)));
+  }
+  return files.sort();
+}
+
 export async function discoverPages(
   pagesDir: string,
   versioning?: VersioningConfig,
@@ -92,18 +101,14 @@ export async function discoverPages(
       const localeDir = join(pagesDir, locale);
       if (!existsSync(localeDir)) continue;
 
-      const files = await glob("**/*.{md,mdx}", {
-        cwd: localeDir,
-        nodir: true,
-        ignore: ["node_modules/**"],
-      });
+      const files = await findPages(localeDir);
 
       const isDefault = locale === i18n.defaultLocale;
 
-      for (const file of files.sort()) {
+      for (const file of files) {
         const absolutePath = resolve(localeDir, file);
         const source = readFileSync(absolutePath, "utf-8");
-        const { data } = readFrontmatter(source, absolutePath);
+        const { data, content } = readFrontmatter(source, absolutePath);
 
         const ext = file.endsWith(".mdx") ? ".mdx" : ".md";
         const nfile = file.replace(/\\/g, "/");
@@ -120,11 +125,7 @@ export async function discoverPages(
           ? (id === "" ? "/" : `/${id}`)
           : (id === "" ? `/${locale}` : `/${locale}/${id}`);
 
-        let title = data.title;
-        if (!title) {
-          const titleMatch = source.match(/^#\s+(.+)$/m);
-          title = titleMatch ? titleMatch[1].trim() : basename(file, ext);
-        }
+        const title = data.title || firstHeading(content) || basename(file, ext);
 
         const frontmatter: PageFrontmatter = {
           title,
@@ -197,16 +198,12 @@ export async function discoverPages(
       const versionDir = join(pagesDir, version);
       if (!existsSync(versionDir)) continue;
 
-      const files = await glob("**/*.{md,mdx}", {
-        cwd: versionDir,
-        nodir: true,
-        ignore: ["node_modules/**"],
-      });
+      const files = await findPages(versionDir);
 
-      for (const file of files.sort()) {
+      for (const file of files) {
         const absolutePath = resolve(versionDir, file);
         const source = readFileSync(absolutePath, "utf-8");
-        const { data } = readFrontmatter(source, absolutePath);
+        const { data, content } = readFrontmatter(source, absolutePath);
 
         const ext = file.endsWith(".mdx") ? ".mdx" : ".md";
         const nfile = file.replace(/\\/g, "/");
@@ -221,11 +218,7 @@ export async function discoverPages(
           ? (id === "" ? "/" : `/${id}`)
           : (id === "" ? `/${version}` : `/${version}/${id}`);
 
-        let title = data.title;
-        if (!title) {
-          const titleMatch = source.match(/^#\s+(.+)$/m);
-          title = titleMatch ? titleMatch[1].trim() : basename(file, ext);
-        }
+        const title = data.title || firstHeading(content) || basename(file, ext);
 
         const frontmatter: PageFrontmatter = {
           title,
@@ -255,18 +248,14 @@ export async function discoverPages(
   }
 
   // Non-versioned, non-i18n: original behavior
-  const files = await glob("**/*.{md,mdx}", {
-    cwd: pagesDir,
-    nodir: true,
-    ignore: ["node_modules/**"],
-  });
+  const files = await findPages(pagesDir);
 
   const routes: PageRoute[] = [];
 
-  for (const file of files.sort()) {
+  for (const file of files) {
     const absolutePath = resolve(pagesDir, file);
     const source = readFileSync(absolutePath, "utf-8");
-    const { data } = readFrontmatter(source, absolutePath);
+    const { data, content } = readFrontmatter(source, absolutePath);
 
     // Derive ID and URL path from file path (normalize backslashes for Windows)
     const ext = file.endsWith(".mdx") ? ".mdx" : ".md";
@@ -279,11 +268,7 @@ export async function discoverPages(
     const urlPath = id === "" ? "/" : `/${id}`;
 
     // Infer title from frontmatter or first heading
-    let title = data.title;
-    if (!title) {
-      const titleMatch = source.match(/^#\s+(.+)$/m);
-      title = titleMatch ? titleMatch[1].trim() : basename(file, ext);
-    }
+    const title = data.title || firstHeading(content) || basename(file, ext);
 
     const frontmatter: PageFrontmatter = {
       title,

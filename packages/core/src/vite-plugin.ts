@@ -20,7 +20,7 @@ import { recmaSandbox } from "./recma-sandbox.js";
 import { providerScript } from "./analytics-client.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
-import { readFrontmatter } from "./frontmatter.js";
+import { firstHeading, readFrontmatter } from "./frontmatter.js";
 import { buildChatIndex, collectPassages, pageScope } from "./chat-index.js";
 import { serveChat } from "./chat-dev.js";
 import { checkRemoteMdx, extractMdxText, mdxHeadings } from "./mdx-text.js";
@@ -321,7 +321,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         }
         const urlPath = id === "" || id === "index" ? "/" : `/${id}`;
 
-        const title = data.title || content.match(/^#\s+(.+)$/m)?.[1].trim() || "Untitled";
+        const title = data.title || firstHeading(content) || "Untitled";
 
         routes.push({
           id: id || "index",
@@ -475,11 +475,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     const source = readFileSync(route.absolutePath, "utf-8");
     const { data, content } = readFrontmatter(source, route.filePath);
 
-    let title = data.title as string | undefined;
-    if (!title) {
-      const m = content.match(/^#\s+(.+)$/m);
-      title = m ? m[1].trim() : "Untitled";
-    }
+    const title = (data.title as string | undefined) || firstHeading(content) || "Untitled";
 
     return {
       frontmatter: {
