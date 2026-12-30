@@ -1,3 +1,5 @@
+import { PLAN_FEATURES } from "./plan-features.js";
+
 // ── PLAN DEFINITIONS ──────────────────────────────────
 
 export interface Plan {
@@ -21,11 +23,7 @@ export const PLANS: Record<string, Plan> = {
     name: "Community",
     price: 0,
     annualPrice: 0,
-    features: [
-      "Unlimited public docs",
-      "Pagefind search",
-      "Community support",
-    ],
+    features: PLAN_FEATURES.community,
     limits: {
       deployments: 10,
       customDomains: 0,
@@ -38,13 +36,7 @@ export const PLANS: Record<string, Plan> = {
     name: "Cloud",
     price: 1999, // $19.99/mo
     annualPrice: 19990, // $199.90/yr (2 months free)
-    features: [
-      "Custom domain",
-      "Algolia search",
-      "Analytics",
-      "AI chat (500 answers/month)",
-      "Priority support",
-    ],
+    features: PLAN_FEATURES.cloud,
     limits: {
       deployments: -1,
       customDomains: 1,
@@ -57,13 +49,7 @@ export const PLANS: Record<string, Plan> = {
     name: "Team",
     price: 4999, // $49.99/mo
     annualPrice: 49990, // $499.90/yr (2 months free)
-    features: [
-      "Everything in Cloud",
-      "Unlimited custom domains",
-      "Team collaboration",
-      "AI chat (2,000 answers/month)",
-      "SSO",
-    ],
+    features: PLAN_FEATURES.team,
     limits: {
       deployments: -1,
       customDomains: -1,

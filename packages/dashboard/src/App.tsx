@@ -1,5 +1,6 @@
 import { DeploymentHistory, type Deployment } from "./DeploymentHistory";
 import type { AnalyticsSummary } from "../../api/src/analytics-summary.js";
+import { PLAN_FEATURES } from "../../core/src/plan-features.js";
 import React, { useState, useEffect, useCallback } from "react";
 import DocsUpdates from "./DocsUpdates";
 import ChatPage from "./ChatPage";
@@ -226,9 +227,9 @@ const THEMES = {
 // ── Plans ──────────────────────────────────────────────────
 
 const PLANS: Record<string, { name: string; price: string; features: string[] }> = {
-  community: { name: "Community", price: "Free", features: ["10 deploys/mo", "Pagefind search", "Community support"] },
-  cloud: { name: "Cloud", price: "$19.99/mo", features: ["Unlimited deploys", "AI chat (500 answers/month)", "1 custom domain", "Analytics", "Priority support"] },
-  team: { name: "Team", price: "$49.99/mo", features: ["Everything in Cloud", "AI chat (2,000 answers/month)", "Unlimited custom domains", "SSO", "Team collaboration"] },
+  community: { name: "Community", price: "Free", features: PLAN_FEATURES.community },
+  cloud: { name: "Cloud", price: "$19.99/mo", features: PLAN_FEATURES.cloud },
+  team: { name: "Team", price: "$49.99/mo", features: PLAN_FEATURES.team },
 };
 
 // ── CSS ────────────────────────────────────────────────────
@@ -2029,6 +2030,9 @@ function BillingPage({ token, user }: { token: string; user: User }) {
                 {f}
               </div>
             ))}
+            <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--txM)", marginTop: 12 }}>
+              The project creator counts as an editor. Viewers don’t count. Your projects share all other limits.
+            </p>
           </div>
 
           {user.hasBillingAccount && (
@@ -2049,7 +2053,7 @@ function BillingPage({ token, user }: { token: string; user: User }) {
                 {nextPlan.name}
               </div>
               <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, lineHeight: 1.5, marginBottom: 20 }}>
-                Unlock more with {nextPlan.name}: {nextPlan.features.slice(0, 2).join(", ")}, and more.
+                {nextPlan.name} includes {nextPlan.features.slice(0, 2).join(" and ").toLowerCase()}.
               </p>
               <button
                 onClick={() => handleCheckout(nextPlanKey!)}

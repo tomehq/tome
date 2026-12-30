@@ -123,13 +123,13 @@ search: {
 Display an announcement banner at the top of every page:
 
 <Callout type="tip" title="Live example">
-  Look at the top of this page — the coral banner saying "New in v3" is a live banner configured in this site's `tome.config.js`.
+  This site sets its banner in `tome.config.js`. For a site under `/docs/`, include that prefix in links to your docs.
 </Callout>
 
 ```javascript
 banner: {
-  text: "v2.0 is now available!",
-  link: "/changelog",         // Optional — makes the text a link
+  text: "Read the latest release notes",
+  link: "/docs/changelog",
   dismissible: true,          // Default: true — shows a close button
 },
 ```
@@ -220,7 +220,7 @@ export default {
   ],
   search: { provider: "local" },
   banner: {
-    text: "v2.0 is now available!",
+    text: "Read the latest release notes",
     link: "/changelog",
     dismissible: true,
   },

@@ -9,8 +9,8 @@ export default {
     mode: "auto",
   },
   banner: {
-    text: "New in v3 — Agent-friendly output, MDX mermaid & math, JSON-LD schema markup!",
-    link: "/docs/configuration",
+    text: "New: readers can ask your docs a question and get an answer with sources.",
+    link: "/docs/guides/ai-search",
     dismissible: true,
   },
   socialLinks: [
@@ -83,6 +83,7 @@ export default {
         {
           group: "Cloud & Analytics",
           pages: [
+            "guides/plans",
             "guides/ai-search",
             "guides/feedback-widget",
             "guides/search-analytics",
