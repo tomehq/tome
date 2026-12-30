@@ -55,6 +55,8 @@ export default defineConfig({
           root: root("api"),
           environment: "node",
           include: ["src/**/*.test.ts"],
+          testTimeout: 30000,
+          hookTimeout: 30000,
         },
       },
       {

@@ -17,7 +17,7 @@
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "pnpm build && pnpm vitest run packages/core/src/built-exports.test.ts && changeset publish",
-    "build:deploy": "pnpm build && pnpm --filter @tomehq/docs build && rm -rf packages/landing/public/docs && cp -r packages/docs/out packages/landing/public/docs && pnpm --filter @tomehq/dashboard build && rm -rf packages/landing/public/dashboard && cp -r packages/dashboard/dist packages/landing/public/dashboard && cd packages/landing && npx vite build"
+    "build:deploy": "pnpm build && (cd packages/docs && node ../cli/dist/cli.js build) && rm -rf packages/landing/public/docs && cp -r packages/docs/out packages/landing/public/docs && pnpm --filter @tomehq/dashboard build && rm -rf packages/landing/public/dashboard && cp -r packages/dashboard/dist packages/landing/public/dashboard && cd packages/landing && npx vite build && cp dist/docs/404.html dist/404.html"
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.1",

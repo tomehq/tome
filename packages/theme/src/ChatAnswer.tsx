@@ -70,7 +70,7 @@ export function ChatAnswer({ answer, sources, onNavigate }: AnswerProps) {
     {blocks}
     {cited.size > 0 && <div className="chat-sources">
       <strong>Sources</strong>
-      {Array.from(cited.values(), source => link(source,
+      {Array.from(cited.values()).sort((a, b) => a.number - b.number).map(source => link(source,
         `[${source.number}] ${source.title}${source.heading ? " › " + source.heading : ""}`, source.number))}
     </div>}
   </div>;

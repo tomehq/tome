@@ -295,6 +295,18 @@ it("counts code points near the limit and blocks overlong messages", async () =>
   expect(fetchChat).toHaveBeenCalledTimes(2);
 });
 
+it("lists sources by number and keeps inline citations in answer order", async () => {
+  await open();
+  ask();
+  await events({ type: "sources", sources: [
+    { number: 10, title: "Deploy", heading: "", url: "/docs/deploy" },
+    ...sources.sources,
+  ] }, text("See [10], [1] and [2]."), done);
+  expect(within(screen.getByRole("article")).getAllByRole("link").map(a => a.textContent)).toEqual([
+    "[10]", "[1]", "[2]", "[1] Home › Start", "[2] Config › Install", "[10] Deploy",
+  ]);
+});
+
 it("renders only safe formatting, joins split citations, lists cited sources in order and preserves history", async () => {
   const view = await open(true);
   ask();
@@ -311,7 +323,7 @@ it("renders only safe formatting, joins split citations, lists cited sources in 
   expect(article).toHaveTextContent("[8]");
   expect(article).toHaveTextContent("<img src=x> [evil](https://evil.test)");
   expect(within(article).getAllByRole("link").map(a => a.textContent)).toEqual([
-    "[2]", "[1]", "[2]", "[2] Config › Install", "[1] Home › Start",
+    "[2]", "[1]", "[2]", "[1] Home › Start", "[2] Config › Install",
   ]);
   fireEvent.click(within(article).getAllByText("[2]")[0]);
   expect(navigate).toHaveBeenCalledWith("/docs/config#install");
