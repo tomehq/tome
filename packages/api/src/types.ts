@@ -4,6 +4,7 @@ export interface Env {
   CHAT_API_KEY?: string;
   CHAT_PROVIDER?: "openai" | "anthropic";
   CHAT_MODEL?: string;
+  DOCS_MODEL?: string;
   MCP_RATE_LIMIT?: RateLimit;
   CHAT_RATE_LIMIT?: RateLimit;
   STRIPE_SECRET_KEY: string;

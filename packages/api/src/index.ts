@@ -1,3 +1,5 @@
+import { docsUpdates } from "./routes/docs-updates.js";
+import { processDocsUpdates } from "./docs-updates/queue.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { Env } from "./types.js";
@@ -242,6 +244,7 @@ app.post("/api/sso/config", requirePlan("team"));
 app.use("/api/roles", auth);
 app.use("/api/roles/*", auth);
 app.use("/api/editor/*", auth);
+app.use("/api/docs-updates/*", auth);
 app.use("/api/chat/*", auth);
 app.use("/api/chat/*", async (c, next) => {
   c.header("Cache-Control", "no-store");
@@ -257,6 +260,7 @@ app.route("/api/github", github);
 app.route("/api/sso", sso);
 app.route("/api/roles", roles);
 app.route("/api/editor", editor);
+app.route("/api/docs-updates", docsUpdates);
 app.route("/api/chat", chat);
 
 // ── Global error handler ─────────────────────────────────
@@ -276,10 +280,12 @@ app.notFound((c) =>
 export default Object.assign(app, {
   // Cloudflare runs each cron in wrangler.toml separately, so a failed job can't stop another.
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    if (event.cron !== "0 0 * * *") return cleanupHosting(env);
-    // The Worker may stop as soon as this rejects, so let both finish first.
-    const jobs = await Promise.allSettled([cleanUpChat(env.TOME_DB), cleanUpEvents(env.TOME_DB)]);
+    const daily = event.cron === "0 0 * * *";
+    // The Worker may stop as soon as this rejects, so let every job finish first.
+    const jobs = await Promise.allSettled(daily
+      ? [cleanUpChat(env.TOME_DB), cleanUpEvents(env.TOME_DB)]
+      : [cleanupHosting(env), processDocsUpdates(env)]);
     const errors = jobs.flatMap(job => job.status === "rejected" ? [job.reason] : []);
-    if (errors.length) throw new AggregateError(errors, `Daily cleanup failed: ${errors.join("; ")}`);
+    if (errors.length) throw new AggregateError(errors, `Scheduled jobs failed: ${errors.join("; ")}`);
   },
 });

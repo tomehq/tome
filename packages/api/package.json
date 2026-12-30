@@ -16,7 +16,13 @@
   "dependencies": {
     "@tomehq/core": "workspace:*",
     "hono": "^4.13.27",
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-mdx": "3.1.1",
+    "remark-parse": "^11.0.0",
     "stripe": "^20.4.1",
+    "unified": "^11.0.5",
+    "unist-util-visit": "^5.2.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

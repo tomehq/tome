@@ -1,0 +1,22 @@
+.docs-updates { margin-bottom: 40px; color: var(--tx); font: 14px/1.5 Inter, sans-serif; }
+.docs-updates h3 { margin-bottom: 16px; font: italic 400 24px "Cormorant Garamond", serif; }
+.docs-updates .card { padding: clamp(16px, 4vw, 24px); }
+.docs-updates p, .docs-updates span { color: var(--txM); font-size: 13px; overflow-wrap: anywhere; }
+.docs-updates p[role="alert"] { color: var(--red); }
+.docs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.docs-updates :is(label, button, a, .input-field) {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 44px; touch-action: manipulation;
+}
+.docs-updates :is(button, a) { min-width: 44px; }
+.docs-updates button { padding: 8px 16px; font-size: 14px; justify-content: center; }
+.docs-updates :focus-visible { outline: 2px solid var(--tx); outline-offset: 3px; }
+.docs-updates [role="switch"] { width: 18px; height: 18px; accent-color: var(--tx); }
+.docs-updates .input-field { width: 8ch; flex: 1 1 8ch; max-width: 160px; font-size: 16px; }
+.docs-updates h4 { margin: 24px 0 8px; }
+.docs-run { margin-top: 0; border-top: 1px solid var(--bd, currentColor); padding: 6px 0; }
+.docs-run > div { flex: 1 1 140px; }
+.docs-run a { color: var(--tx); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 540px) {
+  .docs-updates form label { width: 100%; }
+  .docs-updates .input-field { max-width: none; }
+}
