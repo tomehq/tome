@@ -1209,7 +1209,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   });
   const shared = project.data?.shared;
   const owned = project.data && !shared;
-  const deployments = history.data;
+  // Members get an empty list as well, so "no deployments" only means something for the owner.
+  const deployments = history.data?.length || owned ? history.data : undefined;
   const domains = domainList.data;
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");

@@ -851,16 +851,30 @@ it("does not offer owner settings or report an outage for a shared editor", asyn
     "GET /api/github/status/my-docs": () => new Response(null, { status: 404 }),
     "GET /api/roles/my-docs": () => new Response(null, { status: 403 }),
     "GET /api/analytics/summary": () => new Response(null, { status: 403 }),
-  }, { projects: [{ slug: site.slug, name: site.name, shared: true }] });
+  }, { projects: [{ slug: site.slug, name: site.name, shared: true }], deployments: [] });
   await waitFor(() => expect(document.title).toBe("My Handbook — Tome"));
   expect(screen.getByText("Editor")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByLabelText("GitHub repository")).toBeNull();
   expect(screen.queryByLabelText("Custom domain")).toBeNull();
   expect(screen.queryByText("Require password to access site")).toBeNull();
-  // The server leaves out the owner's deployments, so an empty list says nothing about the site.
+  for (const heading of ["Deployments", "Custom Domains", "Password Protection"]) {
+    expect(screen.queryByRole("heading", { name: heading })).toBeNull();
+  }
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("calls a site offline only once it knows who owns the project", async () => {
+  const settings = vi.fn().mockImplementationOnce(unavailable);
+  openDashboard(projectRoute, { "GET /api/deploy/projects": settings }, { deployments: [] });
+  expect(await screen.findByText(/Could not load project settings/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Deployments" })).toBeVisible();
   expect(screen.queryByText("Offline")).toBeNull();
   expect(screen.queryByText("No deployments yet.")).toBeNull();
+  settings.mockImplementation(() => Response.json([site]));
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No deployments yet.")).toBeVisible();
+  expect(screen.getByText("Offline")).toBeVisible();
 });
 
 it("opens the password form without a request, validates on Enter and waits for a confirmed save", async () => {
