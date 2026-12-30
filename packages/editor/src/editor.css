@@ -155,6 +155,16 @@
   outline: none;
 }
 
+@media (pointer: coarse) {
+  .tome-editor-toolbar { flex-wrap: nowrap !important; overflow-x: auto; }
+  .tome-editor-toolbar > * { flex-shrink: 0; }
+  .tome-editor-toolbar button { min-width: 44px !important; min-height: 44px; white-space: nowrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tome-editor * { transition: none !important; animation: none !important; }
+}
+
 /* Strong/Bold */
 .tome-editor-content .tiptap strong {
   font-weight: 600;

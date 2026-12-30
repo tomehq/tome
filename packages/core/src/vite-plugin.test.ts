@@ -1235,6 +1235,15 @@ describe("vite-plugin contentSources integration", () => {
 // ── transformIndexHtml ───────────────────────────────────
 
 describe("vite-plugin transformIndexHtml", () => {
+  it("opts only the old default viewport into safe-area insets", async () => {
+    const plugin = await createPlugin({ "pages/index.md": "# Home" });
+    const transform = plugin.transformIndexHtml as Function;
+    const original = '<meta name="viewport" content="width=device-width, initial-scale=1.0" />';
+    const custom = original.replace("1.0", "1.0, viewport-fit=contain");
+    expect(transform(`<html><head>${original}</head></html>`)).toContain("initial-scale=1.0, viewport-fit=cover");
+    expect(transform(`<html><head>${custom}</head></html>`)).toContain(custom);
+  });
+
   it("injects plugin headTags into HTML", async () => {
     const configJs = `
       export default {

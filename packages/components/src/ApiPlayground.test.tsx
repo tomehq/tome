@@ -289,7 +289,7 @@ describe("requests sent from the form", () => {
     expect(input).toHaveAttribute("multiple");
     await userEvent.upload(input, files);
     for (const name of ["cURL", "JavaScript", "Python", "Go", "Java", "C#"]) {
-      fireEvent.click(screen.getByRole("button", { name }));
+      fireEvent.click(screen.getByRole("tab", { name }));
       expect(screen.getByTestId("code-samples").textContent?.match(/path\/to\/file/g)).toHaveLength(2);
     }
     submit();

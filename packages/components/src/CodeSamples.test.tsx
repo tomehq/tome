@@ -19,11 +19,11 @@ describe("CodeSamples", () => {
     expect(screen.getByTestId("code-samples")).toBeInTheDocument();
   });
 
-  it("renders all sample labels as buttons", () => {
+  it("renders all sample labels as tabs", () => {
     render(<CodeSamples samples={sampleData} />);
-    expect(screen.getByRole("button", { name: "JavaScript" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Python" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ruby" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "JavaScript" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Python" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Ruby" })).toBeInTheDocument();
   });
 
   it("shows first sample's code by default", () => {
@@ -37,15 +37,15 @@ describe("CodeSamples", () => {
     expect(screen.getByText('console.log("hello");')).toBeInTheDocument();
 
     // Click Python tab
-    fireEvent.click(screen.getByRole("button", { name: "Python" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Python" }));
     expect(screen.getByText('print("hello")')).toBeInTheDocument();
 
     // Click Ruby tab
-    fireEvent.click(screen.getByRole("button", { name: "Ruby" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Ruby" }));
     expect(screen.getByText('puts "hello"')).toBeInTheDocument();
 
     // Click back to JavaScript
-    fireEvent.click(screen.getByRole("button", { name: "JavaScript" }));
+    fireEvent.click(screen.getByRole("tab", { name: "JavaScript" }));
     expect(screen.getByText('console.log("hello");')).toBeInTheDocument();
   });
 
@@ -54,14 +54,14 @@ describe("CodeSamples", () => {
       { language: "go", label: "Go", code: 'fmt.Println("hello")' },
     ];
     render(<CodeSamples samples={single} />);
-    expect(screen.getByRole("button", { name: "Go" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Go" })).toBeInTheDocument();
     expect(screen.getByText('fmt.Println("hello")')).toBeInTheDocument();
   });
 
   it("active tab has distinct styling compared to inactive tabs", () => {
     render(<CodeSamples samples={sampleData} />);
-    const jsButton = screen.getByRole("button", { name: "JavaScript" });
-    const pyButton = screen.getByRole("button", { name: "Python" });
+    const jsButton = screen.getByRole("tab", { name: "JavaScript" });
+    const pyButton = screen.getByRole("tab", { name: "Python" });
 
     // First tab is active by default — check border-bottom indicates active
     expect(jsButton.style.borderBottom).toBe("2px solid var(--ac)");

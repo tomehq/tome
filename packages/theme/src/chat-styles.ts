@@ -2,7 +2,7 @@ import { MOBILE_MEDIA } from "./breakpoints.js";
 
 export const chatStyles = `
 .tome-chat {
-  position: fixed; inset: auto; inset-inline-end: 20px; bottom: 20px; z-index: 220;
+  position: fixed; inset: auto; inset-inline-end: calc(20px + var(--tome-safe-edge, 0px)); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 220;
   width: min(410px, 100vw - 40px); height: min(620px, 100dvh - 40px);
   max-height: none; max-width: none; padding: 0; margin: 0; box-sizing: border-box;
   background: var(--bg); color: var(--tx); font: 15px/1.55 var(--font-body);
@@ -65,6 +65,6 @@ export const chatStyles = `
 }
 @media ${MOBILE_MEDIA} {
   .tome-chat { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0;
-    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 }
 `;

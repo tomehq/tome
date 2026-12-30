@@ -332,6 +332,20 @@ describe("AsyncApiReference", () => {
     expect(screen.getByText("Device telemetry and control")).toBeInTheDocument();
   });
 
+  it("collapses the channels list after choosing an existing target", () => {
+    render(<AsyncApiReference embedded manifest={manifest} />);
+    const menu = within(screen.getByTestId("asyncapi-toc"));
+    const toggle = menu.getByText("Channels", { selector: "button" });
+    expect(screen.getByRole("heading", { name: manifest.title, level: 2 })).toBeVisible();
+    for (const link of menu.getAllByRole("link")) {
+      expect(document.getElementById(link.getAttribute("href")!.slice(1))).toBeTruthy();
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(link);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   it("TOC links use onClick handler (not bare href navigation)", () => {
     render(<AsyncApiReference manifest={manifest} />);
     const toc = screen.getByTestId("asyncapi-toc");

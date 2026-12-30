@@ -1,3 +1,4 @@
+import { useTabs } from "./interactions.js";
 import { useEffect, useState } from "react";
 import { StaticContent } from "./StaticContent.js";
 
@@ -13,6 +14,7 @@ export interface CodeSamplesProps {
 
 export function CodeSamples({ samples }: CodeSamplesProps) {
   const [active, setActive] = useState(0);
+  const tabs = useTabs(samples.length, active, setActive);
 
   const [notice, setNotice] = useState("");
   useEffect(() => setNotice(""), [active, samples[active]?.code]);
@@ -28,7 +30,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
         overflow: "hidden",
       }}
     >
-      <div
+      <div {...tabs.list}
         style={{
           display: "flex",
           borderBottom: "1px solid var(--bd)",
@@ -39,10 +41,8 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
       >
         {samples.map((s, i) => (
           <button
-            type="button"
-            aria-pressed={i === active}
+            {...tabs.tab(i)}
             key={s.language}
-            onClick={() => setActive(i)}
             style={{
               minHeight: 44,
               padding: "8px 16px",
@@ -63,7 +63,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
       </div>
       <StaticContent><p>{samples[active]?.label}</p></StaticContent>
       <pre
-        tabIndex={0}
+        {...tabs.panel}
         style={{
           margin: 0,
           padding: 16,

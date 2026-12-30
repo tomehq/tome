@@ -1,4 +1,6 @@
 import { Fragment, useState } from "react";
+import { apiNavStyles, useApiNav } from "./api-nav.js";
+import { useComponentStyles, useTabs } from "./interactions.js";
 import { StaticContent } from "./StaticContent.js";
 
 // ── TYPES (mirrored for components package independence) ──
@@ -307,6 +309,7 @@ export interface ChannelCardProps {
 }
 
 export function ChannelCard({ channel, servers, defaultExpanded = false }: ChannelCardProps) {
+  useComponentStyles();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const Details = expanded ? Fragment : StaticContent;
   const channelId = channel.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -335,10 +338,12 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
     >
       {/* Header */}
       <button
+        type="button" aria-expanded={hasDetails ? expanded : undefined}
         onClick={() => hasDetails && setExpanded(!expanded)}
         style={{
           display: "flex",
           alignItems: "center",
+          flexWrap: "wrap",
           gap: 10,
           width: "100%",
           padding: "14px 18px",
@@ -527,6 +532,7 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
   const [active, setActive] = useState(0);
 
   const tabs: string[] = ["WebSocket", "MQTT"];
+  const controls = useTabs(tabs.length, active, setActive);
   const examples: string[] = [
     generateWsCode(channel),
     generateMqttCode(channel),
@@ -534,11 +540,11 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
 
   return (
     <div style={{ marginBottom: 16 }}>
-      <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)", overflowX: "auto", WebkitOverflowScrolling: "touch" as any }}>
+      <div {...controls.list} style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)", overflowX: "auto", WebkitOverflowScrolling: "touch" as any }}>
         {tabs.map((tab, i) => (
           <button
             key={tab}
-            onClick={() => setActive(i)}
+            {...controls.tab(i)}
             style={{
               padding: "6px 14px",
               background: "none",
@@ -557,7 +563,7 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
         ))}
       </div>
       <StaticContent><p>{tabs[active]}</p></StaticContent>
-      <pre
+      <pre {...controls.panel}
         style={{
           background: "var(--cdBg)",
           color: "var(--cdTx)",
@@ -584,9 +590,12 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
 
 export interface AsyncApiReferenceProps {
   manifest: AsyncApiManifest;
+  embedded?: boolean;
 }
 
-export function AsyncApiReference({ manifest }: AsyncApiReferenceProps) {
+export function AsyncApiReference({ manifest, embedded }: AsyncApiReferenceProps) {
+  const Title = embedded ? "h2" : "h1";
+  const { menuOpen, setMenuOpen, visitSection } = useApiNav(true);
   // Group channels by their first tag (or "Other" if untagged)
   const grouped = new Map<string, AsyncApiChannel[]>();
   for (const ch of manifest.channels) {
@@ -610,82 +619,67 @@ export function AsyncApiReference({ manifest }: AsyncApiReferenceProps) {
   }
 
   return (
-    <div style={{ display: "flex", gap: 32 }}>
-      {/* Sidebar / TOC */}
-      <nav
-        data-testid="asyncapi-toc"
-        style={{
-          width: 200,
-          flexShrink: 0,
-          position: "sticky",
-          top: 24,
-          alignSelf: "flex-start",
-          maxHeight: "calc(100vh - 48px)",
-          overflowY: "auto",
-        }}
-      >
-        <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--txM)", marginBottom: 12, letterSpacing: "0.05em" }}>
+    <div style={{ display: "flex", gap: 32, flexWrap: "wrap", overflowWrap: "anywhere", containerType: "inline-size" }}>
+      <style dangerouslySetInnerHTML={{ __html: apiNavStyles }} />
+      <nav aria-label="Channels" className="tome-api-nav tome-channel-nav" data-testid="asyncapi-toc">
+        <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           Channels
+        </button>
+        <div>
+          {orderedTags.map((tag) => {
+            const tagId = tag.toLowerCase().replace(/\s+/g, "-");
+            return (
+              <div key={tag} style={{ marginBottom: 14 }}>
+                <a
+                  href={`#${tagId}`}
+                  onClick={(e) => visitSection(e, tagId)}
+                  style={{
+                    display: "block",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "var(--tx)",
+                    textDecoration: "none",
+                    marginBottom: 4,
+                  }}
+                >
+                  {tag}
+                </a>
+                {(grouped.get(tag) || []).map((ch) => {
+                  const chId = ch.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+                  return (
+                    <a
+                      key={ch.name}
+                      href={`#${chId}`}
+                      onClick={(e) => visitSection(e, chId)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        color: "var(--tx2)",
+                        textDecoration: "none",
+                        padding: "3px 0",
+                      }}
+                    >
+                      <span style={{ fontFamily: "var(--font-code, monospace)" }}>
+                        {ch.name}
+                      </span>
+                    </a>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
-        {orderedTags.map((tag) => {
-          const tagId = tag.toLowerCase().replace(/\s+/g, "-");
-          return (
-            <div key={tag} style={{ marginBottom: 14 }}>
-              <a
-                href={`#${tagId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById(tagId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }}
-                style={{
-                  display: "block",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: "var(--tx)",
-                  textDecoration: "none",
-                  marginBottom: 4,
-                }}
-              >
-                {tag}
-              </a>
-              {(grouped.get(tag) || []).map((ch) => {
-                const chId = ch.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-                return (
-                  <a
-                    key={ch.name}
-                    href={`#${chId}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      document.getElementById(chId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: 12,
-                      color: "var(--tx2)",
-                      textDecoration: "none",
-                      padding: "3px 0",
-                    }}
-                  >
-                    <span style={{ fontFamily: "var(--font-code, monospace)" }}>
-                      {ch.name}
-                    </span>
-                  </a>
-                );
-              })}
-            </div>
-          );
-        })}
       </nav>
 
       {/* Main content */}
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: "1 1 420px", minWidth: 0 }}>
         {/* Header */}
         <div style={{ marginBottom: 32 }}>
-          <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>
+          <Title style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>
             {manifest.title}
-          </h1>
+          </Title>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span
               style={{
@@ -764,7 +758,7 @@ export function AsyncApiReference({ manifest }: AsyncApiReferenceProps) {
             data-testid="tag-section"
             style={{ marginBottom: 40 }}
           >
-            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>{tag}</h2>
+            <h2 tabIndex={-1} style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>{tag}</h2>
             {tagDescriptions.get(tag) && (
               <p style={{ fontSize: 14, color: "var(--tx2)", lineHeight: 1.65, marginTop: 0, marginBottom: 16 }}>
                 {tagDescriptions.get(tag)}

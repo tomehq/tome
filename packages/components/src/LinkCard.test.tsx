@@ -73,18 +73,19 @@ describe("LinkCard", () => {
     expect(screen.getByText("→")).toBeInTheDocument();
   });
 
-  it("hover triggers style change via mouseEnter and mouseLeave", () => {
+  it("leaves hover to fine pointers and never persists a simulated touch hover", () => {
     render(<LinkCard href="/docs" title="Hoverable" />);
     const link = screen.getByRole("link", { name: /Hoverable/ });
 
-    // Mouse enter changes styles
+    const css = document.getElementById("tome-component-styles")?.textContent;
+    expect(css).toContain("@media (hover: hover) and (pointer: fine)");
+    expect(css).toContain("a.tome-link-card[href]:hover { border-color: var(--ac) !important; background: var(--sfH) !important; }");
     fireEvent.mouseEnter(link);
-    expect(link.style.borderColor).toBe("var(--ac)");
-    expect(link.style.background).toBe("var(--sfH)");
+    expect(link.style.border).toBe("1px solid var(--bd)");
+    expect(link.style.background).toBe("var(--sf)");
 
-    // Mouse leave resets styles
     fireEvent.mouseLeave(link);
-    expect(link.style.borderColor).toBe("var(--bd)");
+    expect(link.style.border).toBe("1px solid var(--bd)");
     expect(link.style.background).toBe("var(--sf)");
   });
 });
@@ -108,7 +109,7 @@ describe("CardGrid", () => {
       </CardGrid>
     );
     const grid = container.firstElementChild as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toBe("repeat(2, 1fr)");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(auto-fill, minmax(min(100%, max(min(200px, 820px - 100%), (100% - 12px) / 2)), 1fr))");
   });
 
   it("supports custom 3 columns", () => {
@@ -118,7 +119,12 @@ describe("CardGrid", () => {
       </CardGrid>
     );
     const grid = container.firstElementChild as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toBe("repeat(3, 1fr)");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(auto-fill, minmax(min(100%, max(min(200px, 820px - 100%), (100% - 24px) / 3)), 1fr))");
+  });
+
+  it("also accepts cols like CardGroup", () => {
+    const { container } = render(<CardGrid cols={3}>Item</CardGrid>);
+    expect((container.firstElementChild as HTMLElement).style.gridTemplateColumns).toContain("24px) / 3");
   });
 
   it("uses grid display layout", () => {

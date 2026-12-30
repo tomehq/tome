@@ -91,7 +91,7 @@ export function ChatLauncher({ chat, ...props }: LauncherProps) {
   return <>
     <button ref={button} type="button" data-testid="ai-chat-button" aria-haspopup="dialog"
       hidden={!!chat.request} onClick={() => chat.show()}
-      style={{ position: "fixed", insetInlineEnd: 20, bottom: "calc(20px + env(safe-area-inset-bottom))",
+      style={{ position: "fixed", insetInlineEnd: "calc(20px + var(--tome-safe-edge, 0px))", bottom: "calc(20px + env(safe-area-inset-bottom))",
         zIndex: 190, minHeight: 44, padding: "0 18px", background: "var(--tx)", color: "var(--bg)",
         border: 0, borderRadius: 24, font: "inherit", fontSize: 14, fontWeight: 600,
         boxShadow: "0 4px 16px #0002", cursor: "pointer", touchAction: "manipulation" }}>
@@ -99,7 +99,7 @@ export function ChatLauncher({ chat, ...props }: LauncherProps) {
     </button>
     {failed && !chat.request ? (
       <span role="alert" style={{
-        position: "fixed", insetInlineEnd: 20, bottom: "calc(72px + env(safe-area-inset-bottom))",
+        position: "fixed", insetInlineEnd: "calc(20px + var(--tome-safe-edge, 0px))", bottom: "calc(72px + env(safe-area-inset-bottom))",
         background: "var(--sf)", padding: 8, zIndex: 190,
       }}>Chat couldn’t open. Try again.</span>
     ) : chat.request !== undefined && (

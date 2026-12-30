@@ -1,4 +1,6 @@
 import { StaticContent } from "./StaticContent.js";
+import { cardColumns } from "./LinkCard.js";
+import { useComponentStyles, useTabs } from "./interactions.js";
 import React, { useState } from "react";
 export { StaticContent };
 
@@ -95,16 +97,17 @@ export function Tab({ children }: { children?: React.ReactNode }) {
 
 export function Tabs({ items, children }: TabsProps) {
   const [active, setActive] = useState(0);
+  const tabs = useTabs(items.length, active, setActive);
   const panels = nonBlankChildren(children);
   return (
     <div style={{ marginBottom: 20 }}>
-      <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)" }}>
+      <div {...tabs.list} style={{ overflowX: "auto", display: "flex", gap: 0, borderBottom: "1px solid var(--bd)" }}>
         {items.map((item, i) => (
           <button
             key={i}
-            onClick={() => setActive(i)}
+            {...tabs.tab(i)}
             style={{
-              padding: "8px 16px",
+              whiteSpace: "nowrap", padding: "8px 16px",
               background: "none",
               border: "none",
               borderBottom: active === i ? "2px solid var(--ac)" : "2px solid transparent",
@@ -119,7 +122,7 @@ export function Tabs({ items, children }: TabsProps) {
           </button>
         ))}
       </div>
-      <div style={{ padding: "16px 0" }}>
+      <div {...tabs.panel} style={{ padding: "16px 0" }}>
         <StaticContent><strong>{items[active]}</strong></StaticContent>
         {panels[active]}
         <StaticContent>
@@ -162,6 +165,7 @@ const CARD_ICONS: Record<string, React.ReactNode> = {
 };
 
 export function Card({ title, icon, href, children }: CardProps) {
+  useComponentStyles();
   const resolvedIcon = typeof icon === "string" && CARD_ICONS[icon] ? CARD_ICONS[icon] : icon;
   const content = (
     <div
@@ -173,8 +177,6 @@ export function Card({ title, icon, href, children }: CardProps) {
         cursor: href ? "pointer" : "default",
         boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
       }}
-      onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--ac)"; e.currentTarget.style.boxShadow = "0 4px 16px rgba(0,0,0,0.1)"; }}
-      onMouseOut={(e) => { e.currentTarget.style.borderColor = "var(--bd)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.06)"; }}
     >
       {resolvedIcon && <span style={{ display: "block", marginBottom: 8, color: "var(--ac)" }}>{resolvedIcon}</span>}
       <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{title}</div>
@@ -183,7 +185,7 @@ export function Card({ title, icon, href, children }: CardProps) {
   );
 
   if (href) {
-    return <a href={href} style={{ textDecoration: "none", color: "inherit" }}>{content}</a>;
+    return <a className="tome-card" href={href} style={{ textDecoration: "none", color: "inherit" }}>{content}</a>;
   }
   return content;
 }
@@ -192,7 +194,7 @@ export function CardGroup({ cols = 2, children }: { cols?: number; children: Rea
   return (
     <div style={{
       display: "grid",
-      gridTemplateColumns: `repeat(${cols}, 1fr)`,
+      gridTemplateColumns: cardColumns(cols),
       gap: 12,
       marginBottom: 20,
     }}>
@@ -234,11 +236,13 @@ export function Steps({ children }: { children: React.ReactNode }) {
 
 // ── ACCORDION ────────────────────────────────────────────
 export function Accordion({ title, children }: { title: string; children: React.ReactNode }) {
+  useComponentStyles();
+  const panel = React.useId();
   const [open, setOpen] = useState(false);
   return (
     <div style={{ border: "1px solid var(--bd)", borderRadius: 2, marginBottom: 8, overflow: "hidden" }}>
       <button
-        className="tome-label"
+        type="button" className="tome-label" aria-expanded={open} aria-controls={panel}
         onClick={() => setOpen(!open)}
         style={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -252,12 +256,14 @@ export function Accordion({ title, children }: { title: string; children: React.
           ▾
         </span>
       </button>
-      {!open && <StaticContent>{children}</StaticContent>}
-      {open && (
-        <div style={{ padding: "12px 16px", borderTop: "1px solid var(--bd)", fontSize: 14, color: "var(--tx2)", lineHeight: 1.65 }}>
-          {children}
-        </div>
-      )}
+      <div id={panel}>
+        {!open && <StaticContent>{children}</StaticContent>}
+        {open && (
+          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--bd)", fontSize: 14, color: "var(--tx2)", lineHeight: 1.65 }}>
+            {children}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -285,15 +291,22 @@ function translateCommand(command: string, pm: string): string {
 
 export function PackageManager({ command }: { command: string }) {
   const [active, setActive] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState("");
   const pms = ["npm", "yarn", "pnpm", "bun"] as const;
+  const tabs = useTabs(pms.length, active, setActive);
   const cmd = translateCommand(command, pms[active]);
+  React.useEffect(() => setNotice(""), [cmd]);
+  React.useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 2000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   return (
     <div style={{ border: "1px solid var(--bd)", borderRadius: 2, marginBottom: 16, overflow: "hidden" }}>
-      <div style={{ display: "flex", borderBottom: "1px solid var(--bd)", background: "var(--sf)", overflowX: "auto" }}>
+      <div {...tabs.list} style={{ display: "flex", borderBottom: "1px solid var(--bd)", background: "var(--sf)", overflowX: "auto" }}>
         {pms.map((pm, i) => (
-          <button key={pm} onClick={() => { setActive(i); setCopied(false); }} style={{
+          <button key={pm} {...tabs.tab(i)} style={{
             padding: "8px 14px", background: "none", border: "none", cursor: "pointer",
             fontSize: 12, fontFamily: "var(--font-code)", fontWeight: i === active ? 600 : 400,
             color: i === active ? "var(--ac)" : "var(--txM)",
@@ -302,13 +315,20 @@ export function PackageManager({ command }: { command: string }) {
           }}>{pm}</button>
         ))}
       </div>
-      <div style={{ display: "flex", alignItems: "center", padding: "10px 14px", background: "var(--cdBg)", gap: 8 }}>
+      <div {...tabs.panel} style={{ display: "flex", alignItems: "center", padding: "10px 14px", background: "var(--cdBg)", gap: 8 }}>
         <code style={{ flex: 1, fontFamily: "var(--font-code)", fontSize: 13, color: "var(--cdTx)", whiteSpace: "pre", overflowX: "auto" }}>
           {cmd}
         </code>
-        <button onClick={() => { navigator.clipboard?.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 2000); }} style={{
+        <button type="button" className="tome-control" aria-live="polite" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(cmd);
+            setNotice("Copied!");
+          } catch {
+            setNotice("Copy failed");
+          }
+        }} style={{
           background: "none", border: "none", cursor: "pointer", color: "var(--txM)", fontSize: 12, fontFamily: "var(--font-code)", flexShrink: 0,
-        }}>{copied ? "✓" : "Copy"}</button>
+        }}>{notice || "Copy"}</button>
       </div>
       <StaticContent>
         {pms.slice(1).map(pm => <pre key={pm}>{translateCommand(command, pm)}</pre>)}
@@ -368,18 +388,22 @@ function FileTreeFile({ name }: { name: string }) {
 }
 
 function FileTreeFolder({ name, defaultOpen, children }: { name: string; defaultOpen?: boolean; children?: React.ReactNode }) {
+  useComponentStyles();
+  const panel = React.useId();
   const [open, setOpen] = useState(defaultOpen ?? false);
   return (
     <div>
-      <button className="tome-label" onClick={() => setOpen(!open)} style={{
+      <button type="button" aria-expanded={open} aria-controls={panel} className="tome-label" onClick={() => setOpen(!open)} style={{
         display: "flex", alignItems: "center", gap: 6, padding: "3px 0",
         background: "none", border: "none", cursor: "pointer",
         fontFamily: "var(--font-code)", fontSize: 13, color: "var(--tx)", fontWeight: 500,
       }}>
         <span>{open ? "📂" : "📁"}</span> {name}
       </button>
-      {!open && <StaticContent>{children}</StaticContent>}
-      {open && <div style={{ paddingLeft: 18, borderLeft: "1px solid var(--bd)", marginLeft: 8 }}>{children}</div>}
+      <div id={panel}>
+        {!open && <StaticContent>{children}</StaticContent>}
+        {open && <div style={{ paddingLeft: 18, borderLeft: "1px solid var(--bd)", marginLeft: 8 }}>{children}</div>}
+      </div>
     </div>
   );
 }

@@ -341,11 +341,12 @@ interface ShellProps {
   apiAuth?: { type?: "bearer" | "apiKey" | "oauth2"; header?: string };
   ApiReferenceComponent?: React.ComponentType<{
     manifest: any;
+    embedded?: boolean;
     baseUrl?: string;
     showPlayground?: boolean;
     playgroundAuth?: { type?: "bearer" | "apiKey" | "oauth2"; header?: string };
   }>;
-  AsyncApiReferenceComponent?: React.ComponentType<{ manifest: any }>;
+  AsyncApiReferenceComponent?: React.ComponentType<{ manifest: any; embedded?: boolean }>;
   onNavigate: (id: string, options?: NavigationOptions) => void;
   allPages: Array<{ id: string; title: string; description?: string }>;
   versioning?: VersioningInfo;
@@ -398,7 +399,8 @@ export function Shell({
   }
   const [versionDropdownOpen, setVersionDropdown] = useState(false);
   const [localeDropdownOpen, setLocaleDropdown] = useState(false);
-  const [zoomSrc, setZoomSrc] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<HTMLImageElement | null>(null);
+  const zoomDialog = useRef<HTMLDialogElement>(null);
   const feedback = usePageFeedback(currentPageId, config.feedback);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const bannerText = config.banner?.text;
@@ -534,18 +536,36 @@ export function Shell({
     else onNavigate(knownId ?? id);
   }, [basePath, onNavigate, routes]);
 
-  // ── Image zoom: delegate click on .tome-content img ──
+  // Markdown HTML and MDX (including newly opened tabs) share the same controls.
   useEffect(() => {
-    const el = contentRef.current;
-    if (!el) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.tagName === "IMG" && target.closest(".tome-content")) {
-        setZoomSrc((target as HTMLImageElement).src);
-      }
+    const root = contentRef.current;
+    if (!root) return;
+    function prepareImages() {
+      root?.querySelectorAll<HTMLImageElement>(".tome-content img:not([role])").forEach(img => {
+        if (img.closest("a, button")) return;
+        img.tabIndex = 0;
+        img.setAttribute("role", "button");
+        img.setAttribute("aria-label", img.alt ? `Zoom image: ${img.alt}` : "Zoom image");
+        img.setAttribute("aria-haspopup", "dialog");
+      });
+    }
+    prepareImages();
+    const observer = new MutationObserver(prepareImages);
+    observer.observe(root, { childList: true, subtree: true });
+    const open = (event: MouseEvent | KeyboardEvent) => {
+      const img = event.target;
+      if (!(img instanceof HTMLImageElement) || !img.matches('.tome-content img[aria-haspopup="dialog"]')) return;
+      if ("key" in event && event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      setZoom(img);
     };
-    el.addEventListener("click", handler);
-    return () => el.removeEventListener("click", handler);
+    root.addEventListener("click", open);
+    root.addEventListener("keydown", open);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("click", open);
+      root.removeEventListener("keydown", open);
+    };
   }, []);
 
   // ── Content link interception: delegate click on .tome-content a ──
@@ -567,13 +587,15 @@ export function Shell({
     return () => el.removeEventListener("click", handler);
   }, [basePath, navigateToHref, routes]);
 
-  // ── Image zoom: Escape to dismiss ──
-  useEffect(() => {
-    if (!zoomSrc) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") setZoomSrc(null); };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [zoomSrc]);
+  useLayoutEffect(() => {
+    const dialog = zoomDialog.current;
+    if (!zoom || !dialog) return;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      zoom.focus({ preventScroll: true });
+    };
+  }, [zoom]);
 
   // ── TOC: Config-based depth filtering + frontmatter opt-out ──
   const tocConfig = config.toc;
@@ -644,8 +666,11 @@ export function Shell({
         titleId = heading.match(/^<h1\b[^>]*\sid="([^"]+)"/)?.[1];
         return "";
       })
+      .replace(/<(\/?)h1\b/gi, "<$1h2")
       .replace(/(<a\b[^>]*?\shref=")([^"]+)"/gi, (_, start, value) => start + href(value) + '"');
     const components = { ...mdxComponents };
+    // The shell renders the title. Preserve MDX fragment targets without a second h1.
+    components.h1 ??= ({ id }: { id?: string }) => id ? <span id={id} /> : null;
     for (const name of ["a", "Card", "LinkCard"]) {
       const Link: React.ElementType<{ href?: string }> | null = components[name] || (name === "a" ? "a" : null);
       if (Link) components[name] = (props: React.ComponentProps<"a">) =>
@@ -682,14 +707,15 @@ export function Shell({
     if (!scrollRoot) return;
     const target = scrollRoot.querySelector(`#${CSS.escape(id)}`);
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
       setActiveHeadingId(id);
     }
   }, []);
 
   function openSearch() {
     setMobileOpen(false);
-    setZoomSrc(null);
+    setZoom(null);
     if (chat.request) chat.close();
     setSearch(true);
   }
@@ -807,7 +833,7 @@ export function Shell({
           display: "flex", alignItems: "center", justifyContent: "center", gap: 12,
           background: "var(--ac)", color: "#fff", padding: "8px 16px",
           fontSize: 13, fontFamily: "var(--font-body)", fontWeight: 500, textAlign: "center",
-          width: "100vw", boxSizing: "border-box",
+          width: "100%", boxSizing: "border-box",
         }}>
           {config.banner.link ? (
             <a
@@ -993,8 +1019,7 @@ export function Shell({
                         fontFamily: "var(--font-body)", fontWeight: 500,
                         transition: "color .15s",
                       }}
-                      onMouseOver={(e) => (e.currentTarget.style.color = "var(--ac)")}
-                      onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")}
+                      className="tome-top-link"
                     >
                       {link.label}
                       {linkProps.target && <ExtLinkIcon />}
@@ -1020,8 +1045,7 @@ export function Shell({
                       display: "flex", alignItems: "center", justifyContent: "center",
                       color: "var(--tx2)", cursor: "pointer", transition: "color .15s",
                     }}
-                    onMouseOver={(e) => (e.currentTarget.style.color = "var(--tx)")}
-                    onMouseOut={(e) => (e.currentTarget.style.color = "var(--tx2)")}
+                    className="tome-social-link"
                   >
                     <SocialIcon platform={link.platform} customIcon={link.icon} />
                   </a>
@@ -1220,12 +1244,12 @@ export function Shell({
                     {(apiManifest || asyncApiManifest) && (ApiReferenceComponent || AsyncApiReferenceComponent) ? (
                       <>
                         {apiManifest && ApiReferenceComponent && (
-                          <ApiReferenceComponent manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
+                          <ApiReferenceComponent embedded manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
                         )}
                         {asyncApiManifest && AsyncApiReferenceComponent && (
                           <>
                             {apiManifest && <div style={{ borderTop: "1px solid var(--bd)", margin: "40px 0" }} />}
-                            <AsyncApiReferenceComponent manifest={asyncApiManifest} />
+                            <AsyncApiReferenceComponent embedded manifest={asyncApiManifest} />
                           </>
                         )}
                       </>
@@ -1271,8 +1295,6 @@ export function Shell({
                           color: "var(--txM)", textDecoration: "none", fontSize: 13,
                           fontFamily: "var(--font-body)", transition: "color .15s",
                         }}
-                        onMouseOver={(e) => (e.currentTarget.style.color = "var(--ac)")}
-                        onMouseOut={(e) => (e.currentTarget.style.color = "var(--txM)")}
                       >
                         <PencilIcon /> Edit this page on GitHub
                       </a>
@@ -1320,7 +1342,7 @@ export function Shell({
                           background: "none", border: "1px solid var(--bd)", borderRadius: 2,
                           padding: "6px 14px", cursor: "pointer", fontSize: 13, color: "var(--txM)",
                         }}
-                      >Submit</button>
+                      >Send feedback</button>
                       <button
                         type="button"
                         onClick={() => feedback.send()}
@@ -1333,10 +1355,10 @@ export function Shell({
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Was this helpful?</span>
-                    <button data-testid="feedback-up" onClick={() => feedback.rate("up")} style={{
+                    <button type="button" aria-label="Yes, helpful" data-testid="feedback-up" onClick={() => feedback.rate("up")} style={{
                       background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👍</button>
-                    <button data-testid="feedback-down" onClick={() => feedback.rate("down")} style={{
+                    <button type="button" aria-label="No, not helpful" data-testid="feedback-down" onClick={() => feedback.rate("down")} style={{
                       background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
                     }}>👎</button>
                   </div>
@@ -1354,8 +1376,6 @@ export function Shell({
                     fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
                   }}
-                  onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--ac)"; e.currentTarget.style.boxShadow = "0 4px 16px rgba(0,0,0,0.1)"; }}
-                  onMouseOut={(e) => { e.currentTarget.style.borderColor = "var(--bd)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.06)"; }}
                   >
                     <span style={{ fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", display: "flex", alignItems: "center", gap: 4 }}>
                       {isRtl ? <ArrowRight /> : <ArrowLeft />} Previous
@@ -1371,8 +1391,6 @@ export function Shell({
                     fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
                   }}
-                  onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--ac)"; e.currentTarget.style.boxShadow = "0 4px 16px rgba(0,0,0,0.1)"; }}
-                  onMouseOut={(e) => { e.currentTarget.style.borderColor = "var(--bd)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.06)"; }}
                   >
                     <span style={{ fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", display: "flex", alignItems: "center", gap: 4 }}>
                       Next {isRtl ? <ArrowLeft /> : <ArrowRight />}
@@ -1473,14 +1491,14 @@ export function Shell({
         />
       ) : null}
 
-      {/* Image zoom overlay */}
-      {zoomSrc && (
-        <div onClick={() => setZoomSrc(null)} style={{
-          position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center",
-          background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)", cursor: "zoom-out",
-        }}>
-          <img src={zoomSrc} alt="" style={{ maxWidth: "90vw", maxHeight: "90vh", objectFit: "contain", borderRadius: 4, boxShadow: "0 16px 64px rgba(0,0,0,0.4)" }} />
-        </div>
+      {zoom && (
+        <dialog ref={zoomDialog} className="tome-zoom" aria-label="Zoomed image"
+          onCancel={() => setZoom(null)} onClick={() => setZoom(null)}>
+          <button type="button" aria-label="Close image">×</button>
+          <div tabIndex={0}>
+            <img src={zoom.currentSrc || zoom.src} alt={zoom.alt} />
+          </div>
+        </dialog>
       )}
     </div>
   );
@@ -1630,7 +1648,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
         width: "100%", maxWidth: "none", height: "100dvh", maxHeight: "none", color: "var(--tx)",
         background: "transparent", display: "flex",
         alignItems: mobile ? "stretch" : "flex-start",
-        justifyContent: "center", paddingTop: mobile ? 0 : "12vh",
+        justifyContent: "center", paddingTop: mobile ? "env(safe-area-inset-top)" : "12vh",
       }}>
       <style>{`
         .tome-search::backdrop { background: rgba(0,0,0,.55); backdrop-filter: blur(6px); }
@@ -1677,7 +1695,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
                 border: "none", borderRadius: 2, padding: "10px 14px", cursor: "pointer", color: "var(--tx)",
                 fontFamily: "var(--font-body)",
               }}
-              onMouseEnter={() => setSelection(i)}
+              onPointerMove={e => { if (e.pointerType === "mouse") setSelection(i); }}
               >
                 <div style={{ fontWeight: 500, fontSize: 14, marginBottom: 2 }}>{r.title}</div>
                 {r.excerpt && <div style={{
@@ -1693,7 +1711,7 @@ function SearchModal({ allPages, basePath, onSelect, onClose, mobile, initialQue
           )}
           {ask && (
             <button role="option" tabIndex={-1} id={listId + "-" + results.length} aria-selected={selected === results.length}
-              onMouseEnter={() => setSelection("ask")} onClick={ask}
+              onPointerMove={e => { if (e.pointerType === "mouse") setSelection("ask"); }} onClick={ask}
               style={{ textAlign: "start", padding: "12px 18px", flexShrink: 0, minHeight: 44, cursor: "pointer",
                 background: selected === results.length ? "var(--acD)" : "transparent", color: "var(--tx)",
                 font: "inherit", fontSize: 14, border: "none", borderTop: "1px solid var(--bd)",

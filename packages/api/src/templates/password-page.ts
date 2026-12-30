@@ -21,7 +21,7 @@ export function passwordPageHtml(slug: string, error?: string): string {
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       display: flex; align-items: center; justify-content: center;
-      min-height: 100vh; background: #0f0f0f; color: #e0e0e0;
+      min-height: 100vh; min-height: 100dvh; background: #0f0f0f; color: #e0e0e0;
     }
     .card {
       background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 8px;
@@ -31,7 +31,7 @@ export function passwordPageHtml(slug: string, error?: string): string {
     p { font-size: 14px; color: #888; margin-bottom: 24px; }
     .error { color: #ef4444; font-size: 13px; margin-bottom: 16px; }
     input {
-      width: 100%; padding: 10px 14px; font-size: 14px;
+      width: 100%; padding: 10px 14px; font-size: 16px;
       background: #0f0f0f; border: 1px solid #333; border-radius: 4px;
       color: #e0e0e0; outline: none; margin-bottom: 16px;
     }
@@ -41,7 +41,9 @@ export function passwordPageHtml(slug: string, error?: string): string {
       background: #e8a845; border: none; border-radius: 4px;
       color: #000; cursor: pointer;
     }
-    button:hover { background: #d4952f; }
+    @media (hover: hover) and (pointer: fine) {
+      button:hover { background: #d4952f; }
+    }
   </style>
 </head>
 <body>

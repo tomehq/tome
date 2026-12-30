@@ -124,7 +124,7 @@ export async function emitPages({ config, pages, siteUrl, head, entrySrc, styles
     const html = [
       "<!DOCTYPE html><html><head>",
       '<meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
       `<title>${escapeHtml(title)} | ${escapeHtml(config.name)}</title>`,
       description ? `<meta name="description" content="${escapeHtml(description)}">` : "",
       indexable ? `<link rel="canonical" href="${escapeHtml(siteUrl + route.urlPath)}">` : '<meta name="robots" content="noindex">',

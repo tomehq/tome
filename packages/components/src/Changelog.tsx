@@ -1,3 +1,4 @@
+import { useComponentStyles } from "./interactions.js";
 import { useStaticContent } from "./StaticContent.js";
 import { useState } from "react";
 
@@ -39,6 +40,7 @@ export interface ChangelogTimelineProps {
 }
 
 export function ChangelogTimeline({ entries, initialLimit }: ChangelogTimelineProps) {
+  useComponentStyles();
   const [showAll, setShowAll] = useState(!initialLimit);
   const initial = useStaticContent();
   const visible = showAll || initial ? entries : entries.slice(0, initialLimit || entries.length);
@@ -133,6 +135,7 @@ export function ChangelogTimeline({ entries, initialLimit }: ChangelogTimelinePr
       {!showAll && entries.length > (initialLimit || 0) && (
         <div style={{ textAlign: "center", marginTop: 24 }}>
           <button
+            type="button" className="tome-control"
             data-testid="changelog-show-more"
             onClick={() => setShowAll(true)}
             style={{

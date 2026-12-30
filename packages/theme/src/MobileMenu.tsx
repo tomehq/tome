@@ -70,7 +70,7 @@ export function Sidebar({ mobile, rtl, open, onClose, trigger, children }: {
 export const mobileMenuStyles = `
 .tome-mobile-menu { position: fixed; margin: 0; inset: 0; inset-inline-end: auto; width: min(320px, 90vw); max-width: none; height: 100dvh; max-height: none; border: 0; padding: 0; background: var(--sbBg); color: var(--tx); overscroll-behavior: contain; }
 .tome-mobile-menu::backdrop { background: rgba(0,0,0,.4); }
-.tome-mobile-menu > div { min-height: 100%; padding-bottom: env(safe-area-inset-bottom); overflow-wrap: anywhere; }
+.tome-mobile-menu > div { position: relative; min-height: 100%; padding-bottom: env(safe-area-inset-bottom); overflow-wrap: anywhere; }
 .tome-mobile-menu > div > button { position: absolute; inset-inline-end: 8px; top: 8px; display: grid; place-items: center; background: none; border: 0; color: inherit; }
 .tome-mobile-menu :is(button, a, select), .tome-header-mobile button { min-width: 44px; min-height: 44px; touch-action: manipulation; align-items: center; }
 .tome-header-mobile button { justify-content: center; }

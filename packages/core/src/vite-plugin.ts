@@ -602,6 +602,10 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
     // Sandbox CSP: inject Content-Security-Policy meta tag when sandbox is enabled
     transformIndexHtml(html) {
+      html = html.replace(
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
+      );
       // Older starters link a second, render-blocking stylesheet in index.html.
       let result = html.replace(/<link\b[^>]*href=["']https:\/\/fonts\.googleapis\.com\/css2?\?[^>]*>/gi, tag =>
         /\brel=["']stylesheet["']/i.test(tag) && !/\b(media|onload)=/i.test(tag)

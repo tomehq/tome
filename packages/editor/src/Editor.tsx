@@ -49,6 +49,7 @@ export function TomeEditor({
 
   const editor = useEditor({
     ...options,
+    editorProps: { attributes: { "aria-label": "Page content", "aria-multiline": "true" } },
     immediatelyRender: false,
     editable: !readOnly,
     onUpdate: ({ editor, transaction }) => {

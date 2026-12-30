@@ -11,6 +11,42 @@ export const readerStyles = `
 :where(.tome-grain) :where(button) { padding: 0; }
 html.dark .tome-grain { ${darkColors} }
 html.tome-dismissed .tome-banner { display: none !important; }
+.tome-grain {
+  --tome-safe-edge: max(env(safe-area-inset-left), env(safe-area-inset-right));
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.tome-mobile-menu, .tome-search {
+  padding-left: env(safe-area-inset-left) !important;
+  padding-right: env(safe-area-inset-right) !important;
+}
+.tome-mobile-menu { padding-top: env(safe-area-inset-top); }
+.tome-search { padding-bottom: env(safe-area-inset-bottom) !important; }
+.tome-zoom {
+  position: fixed; inset: 0; margin: 0; padding: env(safe-area-inset-top) var(--tome-safe-edge) env(safe-area-inset-bottom);
+  width: 100%; height: 100dvh; max-width: none; max-height: none;
+  border: 0; background: transparent; cursor: zoom-out;
+}
+.tome-zoom::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(8px); }
+.tome-zoom button {
+  display: block; margin-inline-start: auto; width: 44px; height: 44px; font-size: 24px;
+  color: white; background: transparent; border: 0; cursor: pointer;
+}
+.tome-zoom > div { display: flex; height: calc(100% - 44px); overflow: auto; overscroll-behavior: contain; }
+.tome-zoom img { flex: none; margin: auto; max-width: 90vw; max-height: 100%; object-fit: contain; border-radius: 4px; }
+@media (pointer: coarse) {
+  .tome-zoom img { max-width: 200vw; max-height: none; }
+  .tome-header button { align-items: center; justify-content: center; }
+  .tome-banner button, .tome-header button, [data-testid="feedback-widget"] button, [data-testid="edit-page-link"] a {
+    min-width: 44px; min-height: 44px; flex-shrink: 0;
+  }
+  [data-testid="feedback-widget"] form { flex-wrap: wrap; }
+  [data-testid="feedback-widget"] input { flex-basis: 160px !important; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tome-grain *, .tome-grain *::before, .tome-grain *::after {
+    transition: none !important; animation: none !important; scroll-behavior: auto !important;
+  }
+}
 .tome-nav-item {
   display: flex; align-items: center; gap: 10px; padding: 7px 14px;
   color: var(--tx2); font-size: 13px; text-decoration: none;
@@ -18,10 +54,13 @@ html.tome-dismissed .tome-banner { display: none !important; }
 }
 .tome-nav-item[aria-current] { color: var(--ac); font-weight: 500; border-color: currentColor; }
 @media (hover: hover) and (pointer: fine) {
+  .tome-top-link:hover, [data-testid="edit-page-link"] a:hover { color: var(--ac) !important; }
+  .tome-social-link:hover { color: var(--tx) !important; }
+  .tome-pagination a:hover { border-color: var(--ac) !important; box-shadow: 0 4px 16px rgba(0,0,0,.1) !important; }
   .tome-nav-item:hover { background: var(--sfH); }
 }
 .tome-layout main { overflow-wrap: anywhere; }
-.tome-layout :is(pre,code,table) { overflow-wrap: normal; }
+.tome-layout :is(pre,table) { overflow-wrap: normal; }
 .tome-nav-jump, .tome-static { display: none; }
 @media (min-width: ${MOBILE_BREAKPOINT}px) {
   .tome-mobile-title, .tome-mobile-theme { display: none !important; }
