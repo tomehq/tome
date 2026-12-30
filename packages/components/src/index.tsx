@@ -305,13 +305,15 @@ function translateCommand(command: string, pm: typeof managers[number]): string 
     case "install": {
       if (pm === "npm") return npm;
       if (!rest) return `${pm} install`;
-      const args = rest.split(/\s+/).map(arg => sharedFlags.get(arg) ?? arg);
-      const flags = args.filter(arg => arg.startsWith("-"));
-      const hasPackage = flags.length < args.length;
+      // Keep the spacing, which can include line continuations.
+      const args = rest.replace(/\S+/g, arg => sharedFlags.get(arg) ?? arg);
+      const words = args.split(/\s+/);
+      const flags = words.filter(word => word.startsWith("-"));
+      const hasPackage = flags.length < words.length;
       // Modern Yarn has no global install command.
       if (pm === "yarn" && hasPackage && flags.includes("-g")) return npm;
       if (complete && (!hasPackage || flags.some(flag => !sharedFlags.has(flag)))) return command;
-      return `${pm} ${hasPackage ? "add" : "install"} ${args.join(" ")}`;
+      return `${pm} ${hasPackage ? "add" : "install"} ${args}`;
     }
     case "ci":
       if (rest || pm === "npm") return untranslated;

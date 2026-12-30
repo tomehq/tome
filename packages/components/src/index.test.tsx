@@ -170,6 +170,7 @@ it.each([
   ["install foo && cd site", "npm install foo && cd site", "pnpm add foo && cd site"],
   ["install -E react", "npm install -E react", "pnpm add -E react"],
   ["install --prod", "npm install --prod", "pnpm install --prod"],
+  ["install --save-dev eslint \\\n  @eslint/js", "npm install --save-dev eslint \\\n  @eslint/js", "pnpm add -D eslint \\\n  @eslint/js"],
   ["ci --omit=dev", "npm ci --omit=dev", "pnpm ci --omit=dev"],
   ['run say "two  spaces"', 'npm run say "two  spaces"', 'pnpm run say "two  spaces"'],
 ])("puts the package manager in front of %s", (command, npm, pnpm) => {
