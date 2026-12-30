@@ -1,6 +1,6 @@
 ---
 title: Introduction
-description: Tome is an open-source documentation platform for Markdown and MDX. Beautiful docs without the $250/month price tag.
+description: Tome is an open-source documentation platform for Markdown and MDX. Beautiful docs without the $450/month price tag.
 ---
 
 # Tome
@@ -9,7 +9,7 @@ Welcome to Tome — beautiful documentation, zero vendor lock-in.
 
 ---
 
-Tome is an open-source documentation platform built for developers who believe great docs shouldn't cost $250/month. Write in Markdown or MDX, deploy anywhere, and own your content forever.
+Tome is an open-source documentation platform built for developers who believe great docs shouldn't cost $450/month. Write in Markdown or MDX, deploy anywhere, and own your content forever.
 
 ## What is Tome?
 
@@ -21,7 +21,7 @@ Tome transforms your Markdown and MDX files into stunning, fully-searchable docu
 
 ## Why Tome?
 
-Documentation platforms have become unreasonably expensive. Most charge hundreds per month for features that should be table stakes. Want custom domains? Pay more. Need versioning? Upgrade your plan. Multiple projects? That'll be $250/month — per project.
+Documentation platforms have become unreasonably expensive. Most charge hundreds per month for features that should be table stakes. Want custom domains? Pay more. Need versioning? Upgrade your plan. Multiple projects? That'll be $450/month — per project.
 
 We built Tome because we thought that was absurd. Every developer and team deserves polished, professional documentation without paying a premium for basic functionality. Tome gives you everything you need for free when self-hosted, or at a fraction of the cost on our cloud.
 
