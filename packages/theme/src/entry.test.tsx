@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, act } from "@testing-library/react";
+import { render, act, waitFor } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 
 // ── Capture Shell props ──────────────────────────────────
 let capturedShellProps: any = null;
@@ -587,6 +588,46 @@ describe("entry.tsx — copy button injection", () => {
     expect(copyBtns.length).toBeGreaterThanOrEqual(0); // May or may not find pre in .tome-content
   });
 
+  it("keeps one copy button when hydrated MDX code changes", async () => {
+    await renderApp();
+    const Pre = capturedShellProps.mdxComponents.pre;
+    const block = (html: string) => <Pre><code dangerouslySetInnerHTML={{ __html: html }} /></Pre>;
+    const initial = block('<span style="color:#005CC5">one</span>');
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(initial);
+    const serverCode = container.querySelector("code");
+    const { rerender, getByRole } = render(initial, { container, hydrate: true });
+    expect(container.querySelector("code")).toBe(serverCode);
+    const button = getByRole("button", { name: "Copy" });
+    rerender(block("<span>two</span>"));
+    expect(serverCode?.textContent).toBe("two");
+    expect(getByRole("button", { name: "Copy" })).toBe(button);
+  });
+
+  it("copies the active MDX tab without hidden type hints", async () => {
+    await renderApp();
+    const { CodeGroup, pre: Pre } = capturedShellProps.mdxComponents;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const { getByRole, container } = render(
+        <CodeGroup>
+          <Pre data-code-label="one.ts"><code>one</code></Pre>
+          {"\n"}
+          <Pre data-code-label="two.ts">
+            <code><span className="twoslash-popup-container">type</span>two</code>
+          </Pre>
+        </CodeGroup>
+      );
+      await act(async () => getByRole("button", { name: "two.ts" }).click());
+      expect(container.querySelectorAll(".tome-copy-btn")).toHaveLength(1);
+      await act(async () => getByRole("button", { name: "Copy" }).click());
+      expect(writeText).toHaveBeenCalledWith("two");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("copy button shows 'Copy' text", async () => {
     // Create a .tome-content pre block manually for the effect to find
     const content = document.createElement("div");
@@ -617,6 +658,29 @@ describe("entry.tsx — copy button injection", () => {
 // ── Mermaid rendering effect ────────────────────────────
 
 describe("entry.tsx — mermaid rendering", () => {
+  it("hydrates empty MDX placeholders before drawing diagrams and math", async () => {
+    await renderApp();
+    const Div = capturedShellProps.mdxComponents.div;
+    const diagram = "graph TD; A[Café]-->B";
+    const blocks = <>
+      <Div className="tome-mermaid" data-mermaid={Buffer.from(diagram).toString("base64")} />
+      <Div className="tome-math tome-math-block" data-math={btoa("x^2")} />
+    </>;
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(blocks);
+    const [chart, math] = Array.from(container.children);
+    expect(chart).toBeEmptyDOMElement();
+    expect(math).toBeEmptyDOMElement();
+    render(blocks, { container, hydrate: true });
+    // The CDN is unavailable in jsdom. Both sources should appear in the original nodes.
+    await waitFor(() => {
+      expect(chart.textContent).toBe(diagram);
+      expect(math.textContent).toBe("x^2");
+    });
+    expect(container.firstChild).toBe(chart);
+    expect(container.lastChild).toBe(math);
+  });
+
   it("does not crash when no .tome-mermaid elements exist", async () => {
     await renderApp();
     // No mermaid elements in the default page — should not error
@@ -632,13 +696,7 @@ describe("entry.tsx — mermaid rendering", () => {
 
     await renderApp();
 
-    // Wait for the async mermaid load attempt (which will fail in jsdom)
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 200));
-    });
-
-    // In jsdom, the CDN import will fail — element should show fallback
-    // (either the original data-mermaid or an error message)
+    await waitFor(() => expect(el.textContent).toBe("graph TD; A-->B"));
     expect(el.getAttribute("data-mermaid")).toBeDefined();
 
     document.body.removeChild(el);

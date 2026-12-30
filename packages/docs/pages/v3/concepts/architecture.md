@@ -73,17 +73,16 @@ flowchart TD
 
 1. Frontmatter extracted via `gray-matter`
 2. Markdown processed through remark (GFM, math) and rehype (slugs, autolink headings)
-3. Code blocks highlighted with Shiki (mermaid blocks converted to client-side placeholders)
+3. Shiki highlights code. Tome leaves placeholders for Mermaid diagrams and fenced math.
 4. HTML sanitized with DOMPurify, headings extracted for table of contents
 5. HTML + headings + frontmatter served as virtual module
 
 ### MDX (`.mdx`)
 
 1. Frontmatter and headings extracted from raw source
-2. Custom remark plugins transform `mermaid` and `math` code blocks into JSX placeholder elements
-3. File passed to `@mdx-js/rollup` for JSX compilation
-4. Virtual module re-exports the compiled React component + metadata
-5. Client-side: mermaid and KaTeX render the placeholders (same as `.md` files)
+2. `@mdx-js/rollup` compiles the file to JSX. It uses the same rehype plugin as Markdown to highlight code and add placeholders for diagrams and math.
+3. The virtual module exports the React component and page metadata.
+4. The browser draws each diagram and formula when it appears, including when a reader opens a tab or accordion.
 
 ## Build output
 

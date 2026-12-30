@@ -124,6 +124,16 @@ export function Tabs({ items, children }: TabsProps) {
   );
 }
 
+export function CodeGroup({ children }: { children: React.ReactNode }) {
+  const panels = nonBlankChildren(children);
+  const items = panels.map(panel =>
+    React.isValidElement<{ "data-code-label"?: string }>(panel)
+      ? panel.props["data-code-label"] ?? "Code"
+      : "Code"
+  );
+  return <Tabs items={items}>{panels}</Tabs>;
+}
+
 // ── CARD ─────────────────────────────────────────────────
 export interface CardProps {
   title: string;

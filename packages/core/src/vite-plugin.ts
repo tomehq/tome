@@ -13,7 +13,7 @@ import { visit } from "unist-util-visit";
 import remarkRehype from "remark-rehype";
 import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
-import { createRemarkParser, processMarkdown, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
+import { createRemarkParser, processMarkdown, rehypeCodeBlocks, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
 import { parseAsyncApiSpec, type AsyncApiManifest } from "./asyncapi.js";
 import { recmaSandbox } from "./recma-sandbox.js";
@@ -1311,61 +1311,8 @@ export default { ${exportNames.join(", ")} };
     };
     const recmaPlugins: any[] = [[lazySandbox]];
 
-    // Remark plugin: transform ```mermaid code blocks into JSX placeholder divs
-    // so the client-side mermaid renderer in entry.tsx can pick them up.
-    // Uses mdxJsxFlowElement (native MDX AST node) — no rehype-raw needed.
-    const walkTree = (node: any, fn: (n: any, i: number, parent: any) => void, parent?: any, index?: number) => {
-      fn(node, index ?? 0, parent);
-      if (node.children) {
-        for (let i = 0; i < node.children.length; i++) {
-          walkTree(node.children[i], fn, node, i);
-        }
-      }
-    };
-    const remarkMermaid = () => (tree: any) => {
-      walkTree(tree, (node: any, index: number, parent: any) => {
-        if (node.type === "code" && node.lang === "mermaid" && parent && typeof index === "number") {
-          const encoded = Buffer.from((node.value || "").trim()).toString("base64");
-          parent.children[index] = {
-            type: "mdxJsxFlowElement",
-            name: "div",
-            attributes: [
-              { type: "mdxJsxAttribute", name: "className", value: "tome-mermaid" },
-              { type: "mdxJsxAttribute", name: "data-mermaid", value: encoded },
-            ],
-            children: [],
-            data: { _mdxExplicitJsx: true },
-          };
-        }
-      });
-    };
-
-    // Remark plugin: transform math blocks into JSX for client-side KaTeX rendering.
-    // remark-math + rehype-katex are ESM-only so we can't _require() them.
-    // Instead, emit placeholder elements that entry.tsx renders with KaTeX CDN.
-    const remarkMathToJsx = () => (tree: any) => {
-      walkTree(tree, (node: any, index: number, parent: any) => {
-        if (!parent || typeof index !== "number") return;
-        // Block math: ```math or $$ fenced
-        if (node.type === "code" && node.lang === "math") {
-          const encoded = Buffer.from((node.value || "").trim()).toString("base64");
-          parent.children[index] = {
-            type: "mdxJsxFlowElement",
-            name: "div",
-            attributes: [
-              { type: "mdxJsxAttribute", name: "className", value: "tome-math tome-math-block" },
-              { type: "mdxJsxAttribute", name: "data-math", value: encoded },
-            ],
-            children: [],
-            data: { _mdxExplicitJsx: true },
-          };
-        }
-      });
-    };
-
-    // Build remark/rehype plugin arrays
-    const remarkPlugins: any[] = [remarkGfm, [remarkFrontmatter, ["yaml"]], remarkMermaid, remarkMathToJsx];
-    const rehypePlugins: any[] = [rehypeSlug];
+    const remarkPlugins: any[] = [remarkGfm, [remarkFrontmatter, ["yaml"]]];
+    const rehypePlugins: any[] = [rehypeSlug, [rehypeCodeBlocks, "mdx"]];
     if (linkCheck) {
       rehypePlugins.push(() => (tree: Root, file: { path: string }) => {
         linkCheck.pages.set(file.path, collectPageLinks(tree));
