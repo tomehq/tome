@@ -94,6 +94,18 @@ describe("Shell rendering", () => {
     expect(document.querySelectorAll("#café")).toHaveLength(1);
   });
 
+  it("uses a single page title and retains the MDX fragment", () => {
+    const { container } = renderShell({
+      pageTitle: "Guide",
+      pageComponent: ({ components }) => {
+        const Heading: React.ElementType = components?.h1 ?? "h1";
+        return <Heading id="guide">Guide</Heading>;
+      },
+    });
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("#guide")).toBeTruthy();
+  });
+
   it("renders pageHtml content", () => {
     renderShell({ pageHtml: "<p>Test content</p>" });
     expect(screen.getByText("Test content")).toBeInTheDocument();
@@ -1181,9 +1193,22 @@ describe("Shell breadcrumbs", () => {
 // ── Image zoom ───────────────────────────────────────────
 
 describe("Shell image zoom", () => {
+  it("skips linked images, opens by keyboard and restores focus on cancel", () => {
+    renderShell({ pageHtml: '<a href="#more"><img src="a" alt="Link"></a><img src="b" alt="Map">' });
+    expect(screen.getByAltText("Link")).not.toHaveAttribute("tabindex");
+    const image = screen.getByRole("button", { name: "Zoom image: Map" });
+    image.focus();
+    fireEvent.keyDown(image, { key: "Enter" });
+    const dialog = screen.getByRole("dialog", { name: "Zoomed image" });
+    expect(within(dialog).getByAltText("Map")).toHaveAttribute("src", expect.stringMatching(/b$/));
+    fireEvent(dialog, new Event("cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(image).toHaveFocus();
+  });
+
   it("does not show zoom overlay initially", () => {
     const { container } = renderShell();
-    const zoomOverlay = container.querySelector('[style*="cursor: zoom-out"]');
+    const zoomOverlay = container.querySelector('dialog.tome-zoom');
     expect(zoomOverlay).toBeNull();
   });
 });

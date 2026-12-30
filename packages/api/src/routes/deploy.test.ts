@@ -465,6 +465,14 @@ describe("deployment isolation with local D1 and R2", () => {
     ).run();
   }
 
+  it("tells the owner whether a site is public, password protected or behind SSO", async () => {
+    const project = async () => (await (await request("projects", {})).json() as unknown[])[0];
+    await publish("page");
+    expect(await project()).toMatchObject({ passwordRequired: false, ssoEnabled: false });
+    await enableSso("oidc");
+    expect(await project()).toMatchObject({ passwordRequired: false, ssoEnabled: true });
+  });
+
   it("keeps SAML sites private even with a signed session", async () => {
     await publish("private");
     await enableSso("saml");

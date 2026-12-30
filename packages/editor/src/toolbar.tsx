@@ -21,6 +21,8 @@ interface ToolbarButtonProps {
 function ToolbarButton({ onClick, active, disabled, title, children }: ToolbarButtonProps) {
   return (
     <button
+      type="button"
+      aria-pressed={active}
       onClick={onClick}
       disabled={disabled}
       title={title}
@@ -57,7 +59,7 @@ export function EditorToolbar({ editor }: ToolbarProps) {
   if (!editor) return null;
 
   return (
-    <div
+    <div className="tome-editor-toolbar"
       style={{
         display: "flex",
         alignItems: "center",
@@ -172,7 +174,9 @@ export function EditorToolbar({ editor }: ToolbarProps) {
         const src = window.prompt("Image address");
         if (!src) return;
         if (!/^https?:\/\/[^\s()<>]+$/i.test(src)) return window.alert("Enter an HTTP or HTTPS address.");
-        editor.chain().focus().setImage({ src }).createParagraphNear().run();
+        const alt = window.prompt("Image description (leave blank for decorative images)");
+        if (alt === null) return;
+        editor.chain().focus().setImage({ src, alt }).createParagraphNear().run();
       }}>Image</ToolbarButton>
       <ToolbarButton title="Insert table" onClick={() => editor.chain().focus()
         .insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>Table</ToolbarButton>

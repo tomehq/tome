@@ -611,6 +611,30 @@ describe("entry.tsx — copy button injection", () => {
     expect(getByRole("button", { name: "Copy" })).toBe(button);
   });
 
+  it("lets readers focus a type hint, dismiss it and hear copy failures", async () => {
+    await renderApp();
+    const Pre = capturedShellProps.mdxComponents.pre;
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) } });
+    try {
+      const { container, getByRole, unmount } = render(
+        <Pre><code><span className="twoslash-hover">item<span className="twoslash-popup-container">string</span></span></code></Pre>
+      );
+      const token = container.querySelector<HTMLElement>(".twoslash-hover")!;
+      expect(token.tabIndex).toBe(0);
+      token.click();
+      expect(document.activeElement).toBe(token);
+      token.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(document.activeElement).not.toBe(token);
+      const copy = getByRole("button", { name: "Copy" });
+      await act(async () => copy.click());
+      expect(copy.textContent).toBe("Failed");
+      expect(copy.getAttribute("aria-live")).toBe("polite");
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("copies the active MDX tab without hidden type hints", async () => {
     await renderApp();
     const { CodeGroup, pre: Pre } = capturedShellProps.mdxComponents;
@@ -626,7 +650,7 @@ describe("entry.tsx — copy button injection", () => {
           </Pre>
         </CodeGroup>
       );
-      await act(async () => getByRole("button", { name: "two.ts" }).click());
+      await act(async () => getByRole("tab", { name: "two.ts" }).click());
       expect(container.querySelectorAll(".tome-copy-btn")).toHaveLength(1);
       await act(async () => getByRole("button", { name: "Copy" }).click());
       expect(writeText).toHaveBeenCalledWith("two");
@@ -656,6 +680,7 @@ describe("entry.tsx — copy button injection", () => {
     const btn = pre.querySelector(".tome-copy-btn");
     expect(btn).not.toBeNull();
     expect(btn?.textContent).toBe("Copy");
+    expect(btn?.getAttribute("aria-live")).toBe("polite");
 
     // Cleanup
     document.body.removeChild(content);

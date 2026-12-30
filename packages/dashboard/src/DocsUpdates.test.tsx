@@ -8,6 +8,16 @@ const status = {
   runs: [{ id: 2, repository: "org/site", pr: 7, state: "failed", can_retry: 1, charged: 0, reason: "Check the app permissions." }],
 };
 
+it("associates a rejected check with its pull request number", async () => {
+  const api = vi.fn().mockResolvedValueOnce({ ...status, enabled: true }).mockRejectedValue(new Error("PR not merged"));
+  render(<DocsUpdates api={api} token="alice" slug="site" />);
+  const number = await screen.findByLabelText("Merged pull request number");
+  await userEvent.type(number, "45{Enter}");
+  await screen.findByRole("alert");
+  expect(number).toBeInvalid();
+  expect(number).toHaveAccessibleDescription("PR not merged");
+});
+
 it("explains the data transfer and reloads after each owner action", async () => {
   const api = vi.fn().mockResolvedValueOnce(status).mockResolvedValue({ ...status, enabled: true });
   const user = userEvent.setup();

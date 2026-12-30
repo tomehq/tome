@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { Shell } from "./Shell.js";
 import { ensureMathStyles, renderBlock } from "./render-block.js";
@@ -52,11 +52,18 @@ import {
 } from "@tomehq/components";
 
 function addCopyButton(pre: Element) {
-  if (pre.closest(".tome-code-samples") || pre.querySelector(".tome-copy-btn")) return;
+  if (!pre.querySelector("code") || pre.closest(".tome-code-samples, .twoslash-popup-container") || pre.querySelector(".tome-copy-btn")) return;
+  pre.querySelectorAll<HTMLElement>(".twoslash-hover").forEach(token => {
+    token.tabIndex = 0;
+    token.onkeydown = event => { if (event.key === "Escape") token.blur(); };
+    token.onclick = () => token.focus();
+  });
   const button = document.createElement("button");
+  button.setAttribute("aria-live", "polite");
   button.type = "button";
   button.className = "tome-copy-btn";
   button.textContent = "Copy";
+  let reset: ReturnType<typeof setTimeout>;
   button.addEventListener("click", async () => {
     const code = pre.querySelector("code")?.cloneNode(true) as HTMLElement | undefined;
     if (!code) return;
@@ -67,16 +74,17 @@ function addCopyButton(pre: Element) {
     } catch {
       button.textContent = "Failed";
     }
-    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+    clearTimeout(reset);
+    reset = setTimeout(() => { button.textContent = "Copy"; }, 2000);
   });
-  pre.appendChild(button);
-  return () => button.remove();
+  pre.prepend(button);
+  return () => { clearTimeout(reset); button.remove(); };
 }
 
 // Tabs and accordions can mount new blocks after the page effect has run.
 function MdxPre(props: React.ComponentPropsWithoutRef<"pre">) {
   const ref = useRef<HTMLPreElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (ref.current) return addCopyButton(ref.current);
   }, []);
   return <pre {...props} ref={ref} />;
@@ -246,8 +254,10 @@ function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadIniti
   }, [pageData]);
 
   // Add copy buttons to all pre blocks (expressive code blocks)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const cleanups = Array.from(document.querySelectorAll(".tome-content pre"), addCopyButton);
+    // Prerendered pages hold room for the buttons until now.
+    document.documentElement.classList.add("tome-ready");
     return () => cleanups.forEach(remove => remove?.());
   }, [pageData]);
 

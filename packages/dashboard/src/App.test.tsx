@@ -21,6 +21,7 @@ const mockProjects = [
     name: "my-docs",
     deployStatus: "live",
     passwordRequired: false,
+    ssoEnabled: false,
     lastDeployAt: new Date().toISOString(),
     fileCount: 12,
     totalSize: 51200,
@@ -735,6 +736,102 @@ function openDashboard(
   return requests;
 }
 
+it.each([
+  ["/login", "Sign in to your account"],
+  ["/", "Your Projects"],
+  ["/billing", "Billing & Subscription"],
+  ["/settings", "Account Settings"],
+])("identifies the page at %s", async (route, title) => {
+  openDashboard(route);
+  expect(await screen.findAllByRole("heading", { level: 1 })).toHaveLength(1);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(title);
+});
+
+it("names the sidebar links and moves the current page on navigation", async () => {
+  openDashboard("/");
+  const sidebar = within(await screen.findByRole("complementary"));
+  for (const name of ["Tome", "Docs", "Home", mockUser.name]) {
+    expect(sidebar.getByRole("link", { name })).toBeInTheDocument();
+  }
+  expect(sidebar.getByRole("link", { current: "page" })).toHaveAccessibleName("Projects");
+  await userEvent.click(sidebar.getByRole("link", { name: "Billing" }));
+  expect(sidebar.getByRole("link", { current: "page" })).toHaveAccessibleName("Billing");
+});
+
+it("only embeds a live project explicitly marked public", async () => {
+  const live = mockProjects[0];
+  openDashboard("/", {}, { projects: [
+    live,
+    { ...live, id: "2", slug: "private", passwordRequired: true },
+    { ...live, id: "3", slug: "unknown", passwordRequired: undefined },
+    { ...live, id: "7", slug: "single-sign-on", ssoEnabled: true },
+    { ...live, id: "8", slug: "older-server", ssoEnabled: undefined },
+    { ...live, id: "4", slug: "failed", deployStatus: "failed" },
+    { ...live, id: "5", slug: "dashboard", url: window.location.origin },
+    { ...live, id: "6", slug: "invalid", url: "about:blank" },
+  ] });
+  const preview = await screen.findByTitle("my-docs preview");
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  expect(preview).toHaveAttribute("aria-hidden", "true");
+  expect(preview).toHaveAttribute("tabindex", "-1");
+  expect(preview).toHaveAttribute("loading", "lazy");
+});
+
+it("keeps Delete and its failure outside the project link", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  openDashboard("/", { "DELETE /api/deploy/projects/my-docs": unavailable });
+  const remove = await screen.findByRole("button", { name: "Delete" });
+  expect(remove.closest("a")).toBeNull();
+  await userEvent.click(remove);
+  expect((await screen.findByRole("alert")).closest("a")).toBeNull();
+  await userEvent.click(screen.getByRole("link", { name: /my-docs/ }));
+  expect(window.location.pathname).toBe("/dashboard" + projectRoute);
+});
+
+it("labels project fields and describes a rejected domain on the input", async () => {
+  openDashboard(projectRoute, { "POST /api/domains": () => Response.json({ error: "Already in use" }, { status: 409 }) });
+  const field = await screen.findByLabelText<HTMLInputElement>("Custom domain");
+  for (const name of ["Custom domain", "GitHub repository", "Branch name", "Member email", "Member role"]) {
+    expect(screen.getByLabelText<HTMLInputElement>(name).labels).toHaveLength(1);
+  }
+  await userEvent.type(field, "docs.example.test{Enter}");
+  await screen.findByRole("alert");
+  expect(field).toBeInvalid();
+  expect(field).toHaveAccessibleDescription("Already in use");
+});
+
+it("submits the labelled OIDC form with Enter", async () => {
+  const save = vi.fn(() => Response.json({}));
+  openDashboard(projectRoute, { "POST /api/sso/config": save }, { user: { ...mockUser, plan: "team" } });
+  const issuer = await screen.findByLabelText<HTMLInputElement>("OIDC issuer URL");
+  await userEvent.type(issuer, "https://id.example.test");
+  await userEvent.type(screen.getByLabelText("Client ID"), "example");
+  await userEvent.type(screen.getByLabelText("Client secret"), "dummy{Enter}");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(issuer.labels).toHaveLength(1);
+  expect(screen.getByLabelText("Client secret")).toHaveValue("");
+});
+
+it("announces the selected analytics view and exposes table headers and cells", async () => {
+  openDashboard(projectRoute, {}, { roles: [{ email: "sam@example.test", role: "editor" }] });
+  const overview = await screen.findByRole("button", { name: /overview/i, pressed: true });
+  await userEvent.click(screen.getByRole("button", { name: /^search$/i }));
+  expect(overview).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: /^search$/i, pressed: true })).toBeVisible();
+  for (const [name, header, value] of [["Deployments", "Files", "12"], ["Team Members", "Email", "sam@example.test"]]) {
+    const table = within(screen.getByRole("table", { name }));
+    expect(table.getByRole("columnheader", { name: header })).toBeVisible();
+    expect(table.getByRole("cell", { name: value })).toBeVisible();
+  }
+});
+
+it("moves the current step when choosing an onboarding instruction", async () => {
+  openDashboard("/", {}, { projects: [] });
+  expect(await screen.findByRole("button", { current: "step" })).toHaveTextContent("Install Tome CLI");
+  await userEvent.click(screen.getByRole("button", { name: /Start developing/ }));
+  expect(screen.getByRole("button", { current: "step" })).toHaveTextContent("Start developing");
+});
+
 function pendingResponse() {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>(done => { resolve = done; });
@@ -942,7 +1039,7 @@ it.each([
   await userEvent.click(button);
   expect(remove).toHaveBeenCalledTimes(1);
   pending.resolve(Response.json({ error: "Change refused" }, { status: 409 }));
-  const section = button.closest(".dash-danger-card")?.parentElement ?? button.closest(".card, a")!;
+  const section = button.closest(".dash-danger-card")?.parentElement ?? button.closest(".card, .project-card")!;
   expect(await within(section).findByRole("alert")).toHaveTextContent("Change refused");
   expect(button).toBeEnabled();
 });

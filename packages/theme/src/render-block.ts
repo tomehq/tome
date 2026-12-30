@@ -58,7 +58,12 @@ export function renderBlock(el: HTMLElement) {
         const { default: mermaid } = await mermaidModule;
         if (revision !== current) return;
         const { svg } = await drawDiagram(mermaid, source);
-        if (revision === current) el.innerHTML = svg;
+        if (revision !== current) return;
+        el.innerHTML = svg;
+        const diagram = el.querySelector("svg");
+        const width = diagram?.viewBox?.baseVal.width;
+        // Below about 60% the labels are too small to read. Scroll instead.
+        if (diagram && width) diagram.style.minWidth = `${width * 0.6}px`;
       } else {
         ensureMathStyles();
         katexModule ??= import(/* @vite-ignore */ KATEX_CDN);

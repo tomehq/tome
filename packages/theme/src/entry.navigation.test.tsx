@@ -97,7 +97,8 @@ it("keeps the current Markdown and enhancements until the next page is ready", a
   finish();
   await screen.findByText("Arrived");
   expect(locationPath()).toBe("/docs/guide");
-  expect(document.title).toBe("Next | Docs");
+  // React runs these effects shortly after it shows the page.
+  await waitFor(() => expect(document.title).toBe("Next | Docs"));
   expect(cleanup).toHaveBeenCalledOnce();
 });
 

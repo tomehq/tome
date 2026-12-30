@@ -30,6 +30,7 @@ export default function DocsUpdates({ slug, token, api }: Props) {
   const [data, setData] = useState<Status>();
   const [error, setError] = useState("");
   const [number, setNumber] = useState("");
+  const [numberError, setNumberError] = useState("");
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
@@ -43,13 +44,18 @@ export default function DocsUpdates({ slug, token, api }: Props) {
   async function submit(action: string, body: object) {
     if (pending) return;
     setError("");
+    setNumberError("");
     setPending(true);
+    let submitted = false;
     try {
       await api(base + "/" + action, { token, method: "POST", body });
+      submitted = true;
       if (action === "start") setNumber("");
       setData(await api<Status>(base + "/status", { token }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Reload and try again.");
+      const message = err instanceof Error ? err.message : "Reload and try again.";
+      if (action === "start" && !submitted) setNumberError(message);
+      else setError(message);
     } finally {
       setPending(false);
     }
@@ -86,8 +92,10 @@ export default function DocsUpdates({ slug, token, api }: Props) {
         }}>
           <label htmlFor="docs-pr">Merged pull request number</label>
           <input id="docs-pr" className="input-field" inputMode="numeric" pattern="[1-9][0-9]*"
-            required value={number} onChange={e => setNumber(e.target.value)} disabled={pending || exhausted} />
+            aria-invalid={!!numberError} aria-describedby={numberError ? "docs-pr-error" : undefined}
+            required value={number} onChange={e => { setNumber(e.target.value); setNumberError(""); }} disabled={pending || exhausted} />
           <button className="btn-primary" type="submit" disabled={pending || exhausted}>Start check</button>
+          {numberError && <p id="docs-pr-error" role="alert">{numberError}</p>}
         </form>}
         <div aria-live="polite">
           {data.runs.length > 0 && <h4>Recent checks</h4>}

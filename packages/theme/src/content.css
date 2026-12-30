@@ -35,13 +35,15 @@
 .tome-nav-badge[data-variant="warning"] { background: rgba(234,179,8,.15); color: rgb(202,138,4); }
 .tome-nav-badge[data-variant="danger"] { background: rgba(239,68,68,.15); color: rgb(239,68,68); }
 
-.tome-content h1 { display: none; }
 .tome-content h2 { font-family: var(--font-body); font-size: 1.35em; font-weight: 600; margin-top: 2em; margin-bottom: 0.5em; letter-spacing: 0.01em; }
 .tome-content h3 { font-family: var(--font-body); font-size: 1.15em; font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; }
 .tome-content h4 { font-family: var(--font-body); font-size: 1.05em; font-weight: 600; margin-top: 1.2em; margin-bottom: 0.5em; }
 .tome-content p { color: var(--tx2); line-height: 1.8; margin-bottom: 1em; font-size: 14.5px; }
 .tome-content a { color: var(--ac); text-decoration: none; }
-.tome-content a:hover { text-decoration: underline; }
+/* Links with a class (cards, anchors, a site's own buttons) bring their own look. */
+.tome-content a[href]:not([class], [role="button"], nav a, [role="navigation"] a) {
+  text-decoration: underline; text-underline-offset: .16em;
+}
 .tome-content .heading-anchor { display: none; }
 .tome-content ul, .tome-content ol { color: var(--tx2); padding-inline-start: 1.5em; margin-bottom: 1em; }
 .tome-content li { margin-bottom: 0.3em; line-height: 1.7; }
@@ -53,7 +55,8 @@
 .tome-content table { width: 100%; border-collapse: collapse; margin-bottom: 1em; }
 .tome-content th, .tome-content td { padding: 0.5em 0.8em; border: 1px solid var(--bd); text-align: start; font-size: 0.9em; }
 .tome-content th { background: var(--sf); font-weight: 600; }
-.tome-content img { max-width: 100%; border-radius: 2px; cursor: zoom-in; }
+.tome-content img { max-width: 100%; border-radius: 2px; }
+.tome-content img[aria-haspopup="dialog"] { cursor: zoom-in; }
 .tome-content hr { border: none; border-top: 1px solid var(--bd); margin: 2em 0; }
 .tome-mermaid { margin: 1.2em 0; text-align: center; overflow-x: auto; }
 .tome-mermaid svg { max-width: 100%; height: auto; overflow: visible; }
@@ -161,9 +164,24 @@ html.dark .tome-word-highlight {
   opacity: 0; transition: opacity 0.15s;
   z-index: 2; line-height: 1.4;
 }
-.tome-content pre:hover .tome-copy-btn,
 .tome-copy-btn:focus { opacity: 1; }
-.tome-copy-btn:hover { background: var(--sfH); }
+@media (hover: hover) and (pointer: fine) {
+  .tome-content pre:hover .tome-copy-btn { opacity: 1; }
+  .tome-copy-btn:hover { background: var(--sfH); }
+}
+@media (pointer: coarse), (hover: none) {
+  .tome-content pre:has(> .tome-copy-btn) > code { overflow-x: auto; }
+  .tome-copy-btn {
+    opacity: 1; position: static;
+    display: block; margin-inline-start: auto; min-width: 44px; min-height: 44px;
+  }
+  /* Hold the buttons' row until the page's script has run, so the text doesn't jump. */
+  @media (scripting: enabled) {
+    html:not(.tome-ready) .tome-content pre:has(> code):not(.tome-code-samples pre, .twoslash-popup-container pre)::before {
+      content: ""; display: block; height: 44px;
+    }
+  }
+}
 
 /* Shiki dual-theme support */
 .shiki { background: var(--cdBg) !important; }
@@ -213,9 +231,16 @@ html:not(.dark) .shiki span[style*="color:#005CC5"] { color: #0349b4 !important;
   box-shadow: 0 4px 12px rgba(0,0,0,0.15);
   pointer-events: none;
 }
-.twoslash-hover:hover .twoslash-popup-container {
+@media (hover: hover) and (pointer: fine) {
+  .twoslash-hover:hover .twoslash-popup-container { opacity: 1; display: block; }
+}
+.twoslash-hover:focus .twoslash-popup-container {
   opacity: 1;
   display: block;
+  position: static;
+  width: fit-content;
+  max-width: min(70vw, 500px);
+  overflow-wrap: anywhere;
 }
 /* Twoslash error/warning underlines */
 .twoslash-error {
@@ -230,6 +255,7 @@ html:not(.dark) .shiki span[style*="color:#005CC5"] { color: #0349b4 !important;
   padding: 1px 2px;
 }
 /* Twoslash type annotation line (^?) */
+.tome-content pre code.twoslash-popup-code { padding: 0; }
 .twoslash-popup-code .shiki { background: transparent !important; padding: 0; margin: 0; }
 .twoslash-popup-code .shiki code { padding: 0; font-size: 12px; }
 html.dark .twoslash-popup-container {

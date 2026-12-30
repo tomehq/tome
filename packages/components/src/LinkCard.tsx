@@ -1,4 +1,10 @@
 import React from "react";
+import { useComponentStyles } from "./interactions.js";
+
+// Keep the requested columns where there is room. Below about 620px, cards need 200px each.
+export function cardColumns(cols: number) {
+  return `repeat(auto-fill, minmax(min(100%, max(min(200px, 820px - 100%), (100% - ${12 * (cols - 1)}px) / ${cols})), 1fr))`;
+}
 
 export interface LinkCardProps {
   href: string;
@@ -9,10 +15,12 @@ export interface LinkCardProps {
 }
 
 export function LinkCard({ href, title, description, icon, external }: LinkCardProps) {
+  useComponentStyles();
   const isExternal = external ?? href.startsWith("http");
 
   return (
     <a
+      className="tome-link-card"
       href={href}
       target={isExternal ? "_blank" : undefined}
       rel={isExternal ? "noopener noreferrer" : undefined}
@@ -26,14 +34,6 @@ export function LinkCard({ href, title, description, icon, external }: LinkCardP
         background: "var(--sf)",
         transition: "border-color 0.15s, background 0.15s",
         cursor: "pointer",
-      }}
-      onMouseEnter={e => {
-        (e.currentTarget as HTMLElement).style.borderColor = "var(--ac)";
-        (e.currentTarget as HTMLElement).style.background = "var(--sfH)";
-      }}
-      onMouseLeave={e => {
-        (e.currentTarget as HTMLElement).style.borderColor = "var(--bd)";
-        (e.currentTarget as HTMLElement).style.background = "var(--sf)";
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -54,14 +54,15 @@ export function LinkCard({ href, title, description, icon, external }: LinkCardP
 
 export interface CardGridProps {
   columns?: 2 | 3;
+  cols?: 2 | 3;
   children: React.ReactNode;
 }
 
-export function CardGrid({ columns = 2, children }: CardGridProps) {
+export function CardGrid({ columns, cols = 2, children }: CardGridProps) {
   return (
     <div style={{
       display: "grid",
-      gridTemplateColumns: `repeat(${columns}, 1fr)`,
+      gridTemplateColumns: cardColumns(columns ?? cols),
       gap: 12,
       marginTop: 16,
       marginBottom: 16,

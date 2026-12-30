@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { Callout, Tabs, Tab, Card, CardGroup, Steps, Step, Accordion, PackageManager, TypeTable, FileTree, LinkCard, CardGrid } from "./index.js";
 
@@ -71,9 +71,27 @@ describe("Tabs", () => {
     );
     expect(screen.getByText("npm install")).toBeVisible();
     expect(screen.queryByText("yarn add")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "yarn" }));
+    fireEvent.click(screen.getByRole("tab", { name: "yarn" }));
     expect(screen.getByText("yarn add")).toBeVisible();
     expect(screen.queryByText("npm install")).not.toBeInTheDocument();
+  });
+
+  it("moves focus, selection and the visible panel together with wrapping arrows", () => {
+    renderTabs();
+    const tabs = screen.getAllByRole("tab");
+    fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+    const last = tabs.at(-1)!;
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveAttribute("tabindex", "-1");
+    const panel = screen.getByRole("tabpanel");
+    expect(last).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", last.id);
+    fireEvent.keyDown(last, { key: "ArrowRight" });
+    expect(tabs[0]).toHaveFocus();
+    // Alt+ArrowLeft is Back in many browsers.
+    expect(fireEvent.keyDown(tabs[0], { key: "ArrowLeft", altKey: true })).toBe(true);
+    expect(tabs[0]).toHaveFocus();
   });
 
   it("renders all tab labels", () => {
@@ -224,6 +242,18 @@ describe("Steps", () => {
 // ── Accordion ─────────────────────────────────────────────
 
 describe("Accordion", () => {
+  it("links both disclosures to a stable panel and reports expansion", () => {
+    render(<><Accordion title="Details">Body</Accordion><FileTree.Folder name="Folder">File</FileTree.Folder></>);
+    for (const button of screen.getAllByRole("button")) {
+      const panel = document.getElementById(button.getAttribute("aria-controls")!);
+      expect(panel).toBeEmptyDOMElement();
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(panel).toHaveTextContent(/Body|File/);
+    }
+  });
+
   it("renders the title", () => {
     render(<Accordion title="FAQ Item">Answer here</Accordion>);
     expect(screen.getByText("FAQ Item")).toBeInTheDocument();
@@ -253,6 +283,20 @@ describe("Accordion", () => {
 // ── PackageManager ──────────────────────────────────────
 
 describe("PackageManager", () => {
+  it("announces a denied copy and clears the message when switching tabs", async () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) } });
+    try {
+      render(<PackageManager command="npm install foo" />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(await screen.findByText("Copy failed")).toHaveAttribute("aria-live", "polite");
+      fireEvent.keyDown(screen.getByRole("tab", { name: "npm" }), { key: "ArrowRight" });
+      expect(screen.getByRole("tabpanel")).toHaveAccessibleName("yarn");
+      expect(screen.getByText("Copy")).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders all 4 package manager tabs", () => {
     render(<PackageManager command="install lodash" />);
     expect(screen.getByText("npm")).toBeInTheDocument();

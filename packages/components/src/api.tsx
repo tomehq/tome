@@ -1,4 +1,6 @@
 import { Fragment, useState } from "react";
+import { useComponentStyles } from "./interactions.js";
+import { apiNavStyles, useApiNav } from "./api-nav.js";
 import { StaticContent } from "./StaticContent.js";
 import type { CodeSample } from "./CodeSamples.js";
 import { EndpointRequest } from "./ApiPlayground.js";
@@ -369,6 +371,7 @@ export interface EndpointCardProps {
 }
 
 export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = false, showPlayground, playgroundAuth }: EndpointCardProps) {
+  useComponentStyles();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const Details = expanded ? Fragment : StaticContent;
   const body = endpoint.requestBody;
@@ -540,23 +543,15 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
 
 export interface ApiReferenceProps {
   manifest: ApiManifest;
+  embedded?: boolean;
   baseUrl?: string;
   showPlayground?: boolean;
   playgroundAuth?: ApiPlaygroundProps["auth"];
 }
 
-export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth }: ApiReferenceProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  function visitSection(event: React.MouseEvent<HTMLAnchorElement>, id: string) {
-    event.preventDefault();
-    setMenuOpen(false);
-    // Wait for the collapsed menu to leave the document flow.
-    requestAnimationFrame(() => {
-      const target = document.getElementById(id);
-      target?.querySelector<HTMLElement>("button, h2")?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: "start" });
-    });
-  }
+export function ApiReference({ manifest, embedded, baseUrl, showPlayground, playgroundAuth }: ApiReferenceProps) {
+  const Title = embedded ? "h2" : "h1";
+  const { menuOpen, setMenuOpen, visitSection } = useApiNav();
   const effectiveBaseUrl =
     baseUrl || (manifest.servers.length > 0 ? manifest.servers[0].url : "/");
 
@@ -592,45 +587,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
         containerType: "inline-size",
       }}
     >
-      <style dangerouslySetInnerHTML={{ __html: `
-        .tome-api-nav {
-          width: 184px;
-          position: sticky;
-          top: 16px;
-          align-self: flex-start;
-          max-height: calc(100dvh - 100px);
-          overflow-y: auto;
-        }
-        .tome-api-nav > button { display: none }
-        .tome-api-nav::before {
-          content: "Endpoints";
-          display: block;
-          margin-bottom: 12px;
-          font-size: 11px;
-          font-weight: 700;
-          text-transform: uppercase;
-          color: var(--txM);
-        }
-        @container (max-width: 667px) {
-          .tome-api-nav { width: 100%; position: static; max-height: none }
-          .tome-api-nav::before { display: none }
-          .tome-api-nav > button {
-            display: block;
-            width: 100%;
-            min-height: 44px;
-            background: var(--sf);
-            border: 1px solid var(--bd);
-            border-radius: 4px;
-            font: inherit;
-            color: inherit;
-          }
-          .tome-api-nav > button::after { content: " ▾" }
-          .tome-api-nav > button[aria-expanded=true]::after { content: " ▴" }
-          .tome-api-nav > button[aria-expanded=false] + div { display: none }
-          .tome-api-nav > div { max-height: 50dvh; overflow-y: auto }
-          .tome-api-nav a { min-height: 44px }
-        }
-      ` }} />
+      <style dangerouslySetInnerHTML={{ __html: apiNavStyles }} />
       <nav aria-label="Endpoints" className="tome-api-nav" data-testid="api-toc">
         <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           Endpoints
@@ -699,7 +656,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
       <div style={{ flex: "1 1 460px", minWidth: 0 }}>
         {/* Header */}
         <div style={{ marginBottom: 32 }}>
-          <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>{manifest.title}</h1>
+          <Title style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>{manifest.title}</Title>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span
               style={{

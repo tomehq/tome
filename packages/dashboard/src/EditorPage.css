@@ -16,8 +16,14 @@
 .page-editor .file-diff { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .page-editor [role=alert] { color: var(--red); margin-bottom: 12px; }
 .page-editor .tome-editor { height: auto !important; min-height: 45vh; }
+.page-editor .tome-editor-toolbar { top: env(safe-area-inset-top) !important; }
+.page-editor .source-commands {
+  position: sticky; top: env(safe-area-inset-top); z-index: 1; background: var(--sf);
+  flex-wrap: nowrap; overflow-x: auto; padding: 4px;
+}
+.page-editor .source-commands button { flex: none; }
 @media (max-width: 760px) {
-  .page-editor .editor-layout { grid-template-columns: minmax(0,1fr); }
+  .page-editor .editor-layout, .page-editor .file-diff { grid-template-columns: minmax(0,1fr); }
   .page-editor aside { max-height: 24vh; }
 }
 @media (pointer: coarse), (max-width: 760px) {
@@ -64,9 +70,6 @@
   margin-top: 0;
 }
 .comments { scroll-padding-top: 64px; }
-@media (hover: none) {
-  .page-editor button:hover { transform: none; }
-}
 .comments article { padding: 16px 0; border-top: 1px solid var(--bd); }
 .comments small { color: var(--txM); font-variant-numeric: tabular-nums; }
 .comments .reply { padding-left: 16px; border-left: 2px solid var(--bd); }

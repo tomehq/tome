@@ -130,7 +130,7 @@ export const pageMenuStyles = `
 .tome-page-menu [aria-disabled] { color: var(--txM); cursor: default; }
 .tome-page-menu small { display: block; border-top: 1px solid var(--bd); padding: 10px 12px; color: var(--tx2); font-size: 12px; line-height: 1.5; }
 .tome-page-menu :focus-visible { outline: 2px solid var(--tx); outline-offset: -2px; }
-@media (hover:hover) { .tome-page-menu :is(button,a[href]):hover { background: var(--sfH); } }
+@media (hover:hover) and (pointer:fine) { .tome-page-menu :is(button,a[href]):hover { background: var(--sfH); } }
 @media ${MOBILE_MEDIA}, (pointer: coarse) {
   .tome-page-menu :is(a, button) { min-height: 44px; }
   .tome-page-menu button + button { min-width: 44px; }
