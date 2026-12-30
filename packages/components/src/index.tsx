@@ -428,10 +428,25 @@ export function TypeTable({ name, fields, style, ...props }: DivProps & { name: 
 }
 
 // ── FILE TREE ───────────────────────────────────────────
+const treeIcons = {
+  file: "M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h4",
+  folder: "M2 5h8l2 3h10v12H2Z",
+  open: "M2 20V5h8l2 3h8v3M2 20l4-9h17l-4 9Z",
+};
+
+function TreeIcon({ name }: { name: keyof typeof treeIcons }) {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" style={{ flexShrink: 0 }}
+      fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d={treeIcons[name]} />
+    </svg>
+  );
+}
+
 function FileTreeFile({ name }: { name: string }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 0", fontFamily: "var(--font-code)", fontSize: 13, color: "var(--tx2)" }}>
-      <span style={{ opacity: 0.6 }}>📄</span> {name}
+      <TreeIcon name="file" /> {name}
     </div>
   );
 }
@@ -447,7 +462,7 @@ function FileTreeFolder({ name, defaultOpen, children }: { name: string; default
         background: "none", border: "none", cursor: "pointer",
         fontFamily: "var(--font-code)", fontSize: 13, color: "var(--tx)", fontWeight: 500,
       }}>
-        <span>{open ? "📂" : "📁"}</span> {name}
+        <TreeIcon name={open ? "open" : "folder"} /> {name}
       </button>
       <div id={panel}>
         {!open && <StaticContent>{children}</StaticContent>}

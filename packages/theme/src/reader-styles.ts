@@ -21,6 +21,13 @@ html.dark { color-scheme: dark; ${darkStatus} }
 :where(.tome-grain) :where(h1,h2,h3,h4,p,ul,ol,blockquote,pre) { margin: 0; }
 :where(.tome-grain) :where(button) { padding: 0; }
 html.dark .tome-grain { ${darkColors} }
+.tome-logo { max-width: 100%; height: 28px; object-fit: contain; }
+.tome-logo-dark, html.dark .tome-logo-light { display: none; }
+html.dark .tome-logo-dark { display: block; }
+.tome-vote {
+  display: grid; place-items: center; padding: 4px 10px; cursor: pointer;
+  background: none; border: 1px solid var(--bd); border-radius: var(--radius, 2px); color: var(--txM);
+}
 html.tome-dismissed .tome-banner { display: none !important; }
 .tome-grain {
   --tome-safe-edge: max(env(safe-area-inset-left), env(safe-area-inset-right));
@@ -88,6 +95,8 @@ html.tome-dismissed .tome-banner { display: none !important; }
   .tome-pagination { grid-template-columns: 1fr !important; }
 }
 @media (scripting: none) and (prefers-color-scheme: dark) {
+  .tome-logo-light { display: none; }
+  .tome-logo-dark { display: block; }
   html:has(.tome-grain[data-mode="auto"]) { color-scheme: dark; ${darkStatus} }
   .tome-grain[data-mode="auto"] { ${darkColors} }
   .tome-grain[data-mode="auto"] .shiki span { color: var(--shiki-dark) !important; }

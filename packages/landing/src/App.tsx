@@ -9,12 +9,6 @@ const GitHubIcon = () => (
   </svg>
 );
 
-const SparkleIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-    <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
-  </svg>
-);
-
 const CheckIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.5">
     <circle cx="12" cy="12" r="10" fill="var(--accentFaint)" stroke="none" />
@@ -136,7 +130,7 @@ const THEMES = {
 
 // ── Section transition controller ───────────────────────
 
-const DOMAINS = ["ch4p.tome.center", "docs.acme.dev", "api.kinetic.sh", "wiki.lumina.io"];
+const DOMAINS = ["ch4p.tome.center", "docs.yourcompany.com", "api.yourcompany.com", "help.yourcompany.com"];
 const SECTIONS = ["Overview", "Features", "Configuration", "Get started"];
 const FINE_POINTER = "(hover: hover) and (pointer: fine)";
 // Below 940px the mock's guide descriptions wrap. Allow room for a scrollbar.
@@ -389,7 +383,7 @@ section > div { width:100%; max-width:1088px }
   padding:10px; background:rgba(255,255,255,.12); border-radius:8px;
   font:var(--caption)/1.5 var(--mono); overflow-wrap:anywhere; display:grid;
 }
-.domain::before { content:"https://${DOMAINS[0]}|"; visibility:hidden; grid-area:1/1 }
+.domain::before { content:"https://${DOMAINS[1]}|"; visibility:hidden; grid-area:1/1 }
 .domain > span { grid-area:1/1; min-width:0 }
 pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:20px clamp(12px,3vw,24px); font:var(--caption)/1.6 var(--mono); color:var(--tx2) }
 .copy { font:var(--small)/1.5 var(--mono); letter-spacing:.03em; color:var(--txM); min-width:7ch }
@@ -500,9 +494,9 @@ function HeroContent() {
     <div className="landing-hero-grid">
       <div>
         <div
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--small)", fontWeight: 500, color: "var(--accent)", letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 24 }}
+          style={{ fontSize: "var(--small)", fontWeight: 500, color: "var(--accent)", letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 24 }}
         >
-          <SparkleIcon /> Open-source docs platform
+          Open-source docs platform
         </div>
         <h1 style={{ marginBottom: 18 }}>
           Beautiful docs,<br />

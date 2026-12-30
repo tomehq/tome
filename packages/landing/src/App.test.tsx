@@ -267,7 +267,7 @@ describe("Landing page preferences and feedback", () => {
     vi.useFakeTimers();
     mockDisplay({ reducedMotion: true });
     render(<App />);
-    const domain = screen.getByRole("img", { name: /docs.acme.dev/ });
+    const domain = screen.getByRole("img", { name: /docs\.yourcompany\.com/ });
     expect(domain).toHaveTextContent("https://ch4p.tome.center");
     act(() => vi.advanceTimersByTime(2300));
     expect(domain).toHaveTextContent("https://ch4p.tome.center");
@@ -281,7 +281,7 @@ describe("Landing page preferences and feedback", () => {
     expect(document.querySelector(".domain-cursor")).toBeNull();
     fireEvent.keyDown(window, { key: "ArrowDown" });
     act(() => vi.advanceTimersByTime(2300));
-    expect(screen.getByRole("img", { name: /docs.acme.dev/ })).not.toHaveTextContent("ch4p.tome.center");
+    expect(screen.getByRole("img", { name: /docs\.yourcompany\.com/ })).not.toHaveTextContent("ch4p.tome.center");
     fireEvent.keyDown(window, { key: "ArrowDown" });
     expect(document.querySelector(".domain-cursor")).toBeNull();
   });

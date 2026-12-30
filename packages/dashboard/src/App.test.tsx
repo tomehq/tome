@@ -386,20 +386,22 @@ describe("Projects", () => {
     });
     // Status badge shows uppercase
     expect(screen.getByText("live")).toBeInTheDocument();
-    // Stats show as separate label + value
-    expect(screen.getByText("12")).toBeInTheDocument();
+    expect(screen.getByText("12 files · 50 KB")).toBeVisible();
   });
 
-  it("shows empty state when no projects", async () => {
-    localStorage.setItem("tome_token", "tome_test123");
-    vi.stubGlobal("fetch", mockFetch({ projects: [] }));
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("No projects yet")).toBeInTheDocument();
-    });
+  it("uses the singular for a one-file project", async () => {
+    openDashboard("/", {}, { projects: [{ ...site, fileCount: 1 }] });
+    expect(await screen.findByText("1 file · 50 KB")).toBeVisible();
   });
 
-  it("renders Your Projects heading with description", async () => {
+  it("shows only the onboarding steps when there are no projects", async () => {
+    openDashboard("/", {}, { projects: [] });
+    expect(await screen.findByRole("heading", { name: "Get started with Tome" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Install Tome CLI/ })).toBeVisible();
+    expect(screen.queryByText("No projects yet")).toBeNull();
+  });
+
+  it("renders Your Projects heading", async () => {
     localStorage.setItem("tome_token", "tome_test123");
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
@@ -464,14 +466,19 @@ describe("Project Detail", () => {
     expect(screen.getByText("Deployments")).toBeInTheDocument();
   });
 
-  it("renders stat cards", async () => {
-    vi.stubGlobal("fetch", mockFetch());
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Current Status")).toBeInTheDocument();
-    });
-    expect(screen.getByText("Total Assets")).toBeInTheDocument();
-    expect(screen.getByText("Total Size")).toBeInTheDocument();
+  it.each([
+    [1, "1 file"],
+    [1240, `${(1240).toLocaleString()} files`],
+  ] as const)("shows the live deployment's size and file count for %i files", async (fileCount, label) => {
+    const live = { ...mockDeployments[0], fileCount, totalSize: 46 * 1024 * 1024 };
+    openDashboard(projectRoute, {}, { deployments: [live] });
+    expect(await screen.findByText(`Live · ${label} · 46 MB`)).toBeVisible();
+  });
+
+  it("shows only Offline when the deployment failed", async () => {
+    openDashboard(projectRoute, {}, { deployments: [{ ...mockDeployments[0], status: "failed" }] });
+    expect(await screen.findByText("Offline")).toBeVisible();
+    expect(screen.queryByText(/files ·/)).toBeNull();
   });
 
   it("renders breadcrumb navigation", async () => {
@@ -686,14 +693,19 @@ describe("Settings", () => {
     window.history.replaceState(null, "", "/dashboard/settings");
   });
 
-  it("shows user email and account info", async () => {
-    vi.stubGlobal("fetch", mockFetch());
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Account Settings")).toBeInTheDocument();
-    });
-    expect(screen.getByText("Email Address")).toBeInTheDocument();
-    expect(screen.getByText("Member Since")).toBeInTheDocument();
+  it.each([mockUser.name, ""])("shows email and plan once and opens billing for name %j", async name => {
+    openDashboard("/settings", {}, { user: { ...mockUser, name, plan: "cloud" } });
+    expect(await screen.findByText("Account Settings")).toBeVisible();
+    const settings = within(screen.getByRole("main"));
+    expect(settings.getByText(mockUser.email)).toBeVisible();
+    if (name) expect(settings.getByText(name)).toBeVisible();
+    expect(settings.getByText(/Cloud/)).toHaveTextContent("Cloud · $19.99/mo");
+    expect(settings.getByText("Member Since")).toBeVisible();
+    const manage = settings.getByRole("link", { name: /Manage plan/ });
+    expect(manage).toHaveAttribute("href", "/dashboard/billing");
+    await userEvent.click(manage);
+    expect(window.location.pathname).toBe("/dashboard/billing");
+    expect(await screen.findByText("Billing & Subscription")).toBeVisible();
   });
 
   it("shows API credentials section", async () => {
@@ -718,11 +730,7 @@ describe("Settings", () => {
   it("signs out and clears token", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Sign Out")).toBeInTheDocument();
-    });
-    const user = userEvent.setup();
-    await user.click(screen.getByText("Sign Out"));
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(localStorage.getItem("tome_token")).toBeNull();
   });
 });
@@ -946,9 +954,9 @@ it("keeps onboarding hidden until an empty project list loads successfully", asy
   const projects = vi.fn().mockImplementationOnce(unavailable).mockResolvedValueOnce(Response.json([]));
   openDashboard("/", { "GET /api/deploy/projects": projects });
   expect(await screen.findByRole("alert")).toHaveTextContent("projects");
-  expect(screen.queryByText("No projects yet")).toBeNull();
+  expect(screen.queryByText("Get started with Tome")).toBeNull();
   await userEvent.click(screen.getByText("Try again"));
-  expect(await screen.findByText("No projects yet")).toBeVisible();
+  expect(await screen.findByText("Get started with Tome")).toBeVisible();
 });
 
 it("keeps the remaining project visible if refreshing after deletion fails", async () => {
@@ -1222,9 +1230,9 @@ it.each([["Editor", "Editor"], ["AI chat", "Chat"]])("keeps the project display 
   expect(document.title).toBe(title + " — My Handbook — Tome");
 });
 
-it.each([[projectRoute, 1], ["/billing", 1], ["/settings", 2]] as const)("stacks the fixed grids on %s at the phone breakpoint", async (route, count) => {
+it.each(["/billing", "/settings"])("stacks the fixed grid on %s at the phone breakpoint", async route => {
   openDashboard(route);
-  await waitFor(() => expect(document.querySelectorAll(".dash-grid")).toHaveLength(count));
+  await waitFor(() => expect(document.querySelectorAll(".dash-grid")).toHaveLength(1));
   const css = document.querySelector("style")!.textContent!;
   expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.dash-grid\s*\{ grid-template-columns: minmax\(0, 1fr\)/);
   expect(css).toMatch(/body\s*\{\s*color:\s*var\(--tx\)/);

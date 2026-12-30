@@ -56,7 +56,7 @@ function buildAccentOverride(hex: string, isDark: boolean, surfaces: string[]) {
 
 // ── ICONS ────────────────────────────────────────────────
 const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <path d={d} />
   </svg>
@@ -326,7 +326,7 @@ function navigationForPage(navigation: NavGroup[], currentPageId: string, pageTi
 interface ShellProps {
   config: {
     name: string;
-    logo?: string | { light: string; dark: string };
+    logo?: string | { light?: string; dark?: string };
     pageMenu?: boolean;
     theme?: { preset?: string; mode?: string; accent?: string; radius?: string | number; fonts?: { heading?: string; body?: string; code?: string } };
     search?: { provider?: string; ai?: boolean; appId?: string; apiKey?: string; indexName?: string };
@@ -384,6 +384,24 @@ interface ShellProps {
   };
 }
 
+function SiteLogo({ name, logo, mode }: { name: string; logo: ShellProps["config"]["logo"]; mode: string }) {
+  const { light, dark } = typeof logo === "string" ? { light: logo } : logo ?? {};
+  if (mode === "auto" && light && dark && light !== dark) {
+    return <>
+      <img className="tome-logo tome-logo-light" src={light} alt={name} />
+      <img className="tome-logo tome-logo-dark" src={dark} alt={name} />
+    </>;
+  }
+  const src = mode === "dark" ? dark || light : light || dark;
+  if (src) return <img className="tome-logo" src={src} alt={name} />;
+  return <>
+    <span style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700, fontStyle: "italic" }}>
+      {name}
+    </span>
+    <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--ac)", display: "inline-block" }} />
+  </>;
+}
+
 export function Shell({
   config, navigation, routes, currentPageId, scrollTarget, pageHtml, pageComponent, mdxComponents,
   pageTitle, pageDescription, headings, tocEnabled = true, editUrl, lastUpdated, changelogEntries,
@@ -411,7 +429,6 @@ export function Shell({
   const route = routes?.find(r => r.id === currentPageId);
   const showPageMenu = config.pageMenu !== false && !route?.frontmatter?.hidden &&
     !route?.frontmatter?.draft && !isDraft && route?.filePath !== "__api-reference__" && !apiManifest && !asyncApiManifest;
-  const logo = typeof config.logo === "string" ? config.logo : config.logo?.[isDark ? "dark" : "light"];
   const [searchOpen, setSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const chat = useChat(config.ai?.enabled === true && config.ai.provider !== "custom", basePath, currentPageId);
@@ -916,14 +933,7 @@ export function Shell({
         <Sidebar trigger={sidebarToggle} mobile={mobile} rtl={isRtl} open={sbOpen} onClose={closeMobileMenu}>
         {customSidebar ?? <>
           <a href={basePath.replace(/\/$/, "") + "/"} style={{ padding: "18px 20px", paddingInlineEnd: mobile ? 56 : 20, display: "flex", alignItems: "baseline", gap: 6, borderBottom: "1px solid var(--bd)", textDecoration: "none", color: "inherit" }}>
-            {logo ? <img src={logo} alt={config.name} style={{ maxWidth: "100%", height: 28, objectFit: "contain" }} /> : (
-              <>
-                <span style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700, fontStyle: "italic" }}>
-                  {config.name}
-                </span>
-                <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--ac)", display: "inline-block" }} />
-              </>
-            )}
+            <SiteLogo name={config.name} logo={config.logo} mode={themeMode} />
           </a>
 
           <div className="tome-js" style={{ padding: "12px 14px" }}>
@@ -1394,12 +1404,12 @@ export function Shell({
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Was this helpful?</span>
-                    <button type="button" aria-label="Yes, helpful" data-testid="feedback-up" onClick={() => feedback.rate("up")} style={{
-                      background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
-                    }}>👍</button>
-                    <button type="button" aria-label="No, not helpful" data-testid="feedback-down" onClick={() => feedback.rate("down")} style={{
-                      background: "none", border: "1px solid var(--bd)", borderRadius: "var(--radius, 2px)", padding: "4px 10px", cursor: "pointer", fontSize: 13, color: "var(--txM)", transition: "border-color .15s",
-                    }}>👎</button>
+                    <button className="tome-vote" type="button" aria-label="Yes, helpful" data-testid="feedback-up" onClick={() => feedback.rate("up")}>
+                      <Icon d="M7 10H2v11h5zM7 10l4-8q4 0 2 7h7q3 0 2 3l-2 7q-.5 2-3 2H7" />
+                    </button>
+                    <button className="tome-vote" type="button" aria-label="No, not helpful" data-testid="feedback-down" onClick={() => feedback.rate("down")}>
+                      <Icon d="M17 14h5V3h-5zM17 14l-4 8q-4 0-2-7H4q-3 0-2-3l2-7q.5-2 3-2h10" />
+                    </button>
                   </div>
                 )}
               </div>
