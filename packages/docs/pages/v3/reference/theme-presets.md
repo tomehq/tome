@@ -4,7 +4,7 @@ description: Detailed reference for Tome's built-in theme presets — color toke
 icon: swatches
 ---
 
-Tome includes ten theme presets. Each preset defines colors for dark and light modes and fonts for headings, body text, and code.
+Tome includes ten theme presets. Each preset defines colors for dark and light modes and fonts for headings, body text, and code. Text and accent colors have a contrast of at least 4.5:1 on every background of their preset (WCAG 2.1 AA).
 
 ## Amber
 
@@ -91,7 +91,7 @@ A refined preset inspired by Swiss poster design. Deep navy dark mode with a cor
 | `--bd` | `#ddd9d0` | Border |
 | `--tx` | `#1a1716` | Primary text |
 | `--tx2` | `#4a443e` | Secondary text |
-| `--txM` | `#706960` | Muted text |
+| `--txM` | `#6f685f` | Muted text |
 | `--ac` | `#b83d22` | Accent (rust) |
 | `--acD` | `rgba(184,61,34,0.07)` | Accent dim |
 | `--acT` | `#9c3019` | Accent hover |
@@ -125,7 +125,7 @@ A cyberpunk aesthetic with acid yellow-green text and vibrant blue accents.
 | `--tx` | `#d4ff00` | Primary text (acid yellow-green) |
 | `--tx2` | `#8a90a0` | Secondary text |
 | `--txM` | `#7e8494` | Muted text |
-| `--ac` | `#6666ff` | Accent (vibrant blue) |
+| `--ac` | `#6b6bff` | Accent (vibrant blue) |
 | `--acD` | `rgba(102,102,255,0.10)` | Accent dim |
 | `--acT` | `#8080ff` | Accent hover |
 | `--cdBg` | `#08080e` | Code background |
@@ -176,7 +176,7 @@ A Mintlify-inspired preset with emerald green accents and clean Inter typography
 | `--bd` | `#21262d` | Border |
 | `--tx` | `#e6edf3` | Primary text |
 | `--tx2` | `#8b949e` | Secondary text |
-| `--txM` | `#7d858f` | Muted text |
+| `--txM` | `#818993` | Muted text |
 | `--ac` | `#0ea371` | Accent (emerald green) |
 | `--acD` | `rgba(14,163,113,0.10)` | Accent dim |
 | `--acT` | `#2dd4a0` | Accent hover |
@@ -195,7 +195,7 @@ A Mintlify-inspired preset with emerald green accents and clean Inter typography
 | `--bd` | `#d8dee4` | Border |
 | `--tx` | `#1f2328` | Primary text |
 | `--tx2` | `#59636e` | Secondary text |
-| `--txM` | `#6e7681` | Muted text |
+| `--txM` | `#666e78` | Muted text |
 | `--ac` | `#0a7b53` | Accent (darker emerald) |
 | `--acD` | `rgba(10,123,83,0.07)` | Accent dim |
 | `--acT` | `#087a50` | Accent hover |
@@ -280,7 +280,7 @@ Rose uses pink accents and Playfair Display headings.
 | `--bd` | `#2a1f2c` | Border |
 | `--tx` | `#f0e4f0` | Primary text |
 | `--tx2` | `#b09ab0` | Secondary text |
-| `--txM` | `#8a7890` | Muted text |
+| `--txM` | `#8e7c93` | Muted text |
 | `--ac` | `#f43f5e` | Accent |
 | `--acD` | `rgba(244,63,94,0.10)` | Accent dim |
 | `--acT` | `#fb7185` | Accent hover |
@@ -332,7 +332,7 @@ Forest combines green accents with Merriweather headings and Nunito Sans body te
 | `--bd` | `#1e2e1e` | Border |
 | `--tx` | `#e0f0e0` | Primary text |
 | `--tx2` | `#8aaa8a` | Secondary text |
-| `--txM` | `#6a8a6a` | Muted text |
+| `--txM` | `#6e8f6e` | Muted text |
 | `--ac` | `#22c55e` | Accent |
 | `--acD` | `rgba(34,197,94,0.10)` | Accent dim |
 | `--acT` | `#4ade80` | Accent hover |
@@ -351,8 +351,8 @@ Forest combines green accents with Merriweather headings and Nunito Sans body te
 | `--bd` | `#c8e0c8` | Border |
 | `--tx` | `#0a1a0a` | Primary text |
 | `--tx2` | `#3a5a3a` | Secondary text |
-| `--txM` | `#5a7a5a` | Muted text |
-| `--ac` | `#15803d` | Accent |
+| `--txM` | `#557355` | Muted text |
+| `--ac` | `#147c3b` | Accent |
 | `--acD` | `rgba(21,128,61,0.07)` | Accent dim |
 | `--acT` | `#116d34` | Accent hover |
 | `--cdBg` | `#e4f2e4` | Code background |
@@ -384,7 +384,7 @@ Slate uses blue-gray accents and Inter for headings and body text.
 | `--bd` | `#24272e` | Border |
 | `--tx` | `#e2e4e8` | Primary text |
 | `--tx2` | `#9498a0` | Secondary text |
-| `--txM` | `#808690` | Muted text |
+| `--txM` | `#818791` | Muted text |
 | `--ac` | `#94a3b8` | Accent |
 | `--acD` | `rgba(148,163,184,0.10)` | Accent dim |
 | `--acT` | `#b0bec8` | Accent hover |
@@ -403,7 +403,7 @@ Slate uses blue-gray accents and Inter for headings and body text.
 | `--bd` | `#d8dfe7` | Border |
 | `--tx` | `#0f172a` | Primary text |
 | `--tx2` | `#475569` | Secondary text |
-| `--txM` | `#64748b` | Muted text |
+| `--txM` | `#617087` | Muted text |
 | `--ac` | `#475569` | Accent |
 | `--acD` | `rgba(71,85,105,0.07)` | Accent dim |
 | `--acT` | `#3a4a5c` | Accent hover |
@@ -436,7 +436,7 @@ Sunset pairs orange accents with Sora headings and DM Sans body text.
 | `--bd` | `#2e2010` | Border |
 | `--tx` | `#f0e4d4` | Primary text |
 | `--tx2` | `#b0986a` | Secondary text |
-| `--txM` | `#907850` | Muted text |
+| `--txM` | `#987f54` | Muted text |
 | `--ac` | `#f97316` | Accent |
 | `--acD` | `rgba(249,115,22,0.10)` | Accent dim |
 | `--acT` | `#fb923c` | Accent hover |
@@ -455,7 +455,7 @@ Sunset pairs orange accents with Sora headings and DM Sans body text.
 | `--bd` | `#f0d8b8` | Border |
 | `--tx` | `#1a1008` | Primary text |
 | `--tx2` | `#6a5030` | Secondary text |
-| `--txM` | `#8a6840` | Muted text |
+| `--txM` | `#896740` | Muted text |
 | `--ac` | `#c2410c` | Accent |
 | `--acD` | `rgba(194,65,12,0.06)` | Accent dim |
 | `--acT` | `#a63a0a` | Accent hover |
@@ -488,7 +488,7 @@ Carbon uses a grayscale palette with Geist and Geist Mono.
 | `--bd` | `#1f1f1f` | Border |
 | `--tx` | `#d4d4d4` | Primary text |
 | `--tx2` | `#888888` | Secondary text |
-| `--txM` | `#787878` | Muted text |
+| `--txM` | `#818181` | Muted text |
 | `--ac` | `#e4e4e4` | Accent |
 | `--acD` | `rgba(228,228,228,0.08)` | Accent dim |
 | `--acT` | `#f0f0f0` | Accent hover |
@@ -507,7 +507,7 @@ Carbon uses a grayscale palette with Geist and Geist Mono.
 | `--bd` | `#d4d4d4` | Border |
 | `--tx` | `#171717` | Primary text |
 | `--tx2` | `#525252` | Secondary text |
-| `--txM` | `#6b6b6b` | Muted text |
+| `--txM` | `#696969` | Muted text |
 | `--ac` | `#262626` | Accent |
 | `--acD` | `rgba(38,38,38,0.06)` | Accent dim |
 | `--acT` | `#1a1a1a` | Accent hover |
