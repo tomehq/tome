@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.11.1
+
+### Patch Changes
+
+- eb8b965: Search now has a close button, keeps keyboard focus inside the window, and announces results to screen readers. On phones, results stay within reach when the keyboard opens.
+
+  You can keep reading the current page while the next one loads. If an article or chat fails to open, you can still navigate the site and try again.
+
+  Tome now labels Docusaurus danger warnings as DANGER, including on sites imported with earlier versions.
+
+- 7b6cd8f: Docs now show the right logo for the reader’s theme as soon as the page loads. Feedback buttons and file trees use line icons that match the text color.
+- eea744c: Make documentation and the editor easier to use on phones. Cards fit narrow screens, wide diagrams scroll, and controls stay clear of screen cutouts. Readers can use the keyboard to switch tabs and zoom images. The editor now asks for an image description. Links in running text are underlined. Extra `#` headings in a Markdown page, which used to be hidden, now show as sections.
+- a1edd99: Improve text contrast in light and dark modes and make selected text easier to see in the editor. Tome remembers the reader’s theme choice, loads the fonts used by the site, and applies the configured corner radius.
+
+  Custom sidebars now open on phones. Turning off Tome branding also hides the version. Links that open another window or download a file keep their browser behavior.
+
+  Docs components now accept HTML attributes and styles. Tabs can start on a chosen label and accordions can start open. Cards skip unknown icon names, and package manager tabs show the right commands for common npm examples.
+
+- Updated dependencies [77985ff]
+- Updated dependencies [eb8b965]
+- Updated dependencies [c9a863c]
+- Updated dependencies [7b6cd8f]
+- Updated dependencies [eea744c]
+- Updated dependencies [a1edd99]
+  - @tomehq/core@0.11.1
+  - @tomehq/components@0.11.1
+
 ## 0.11.0
 
 ### Minor Changes
