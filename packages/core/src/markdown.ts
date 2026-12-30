@@ -178,27 +178,6 @@ function extractHeadings(html: string): Array<{ depth: number; text: string; id:
   return headings;
 }
 
-// ── HEADING EXTRACTION FROM RAW MARKDOWN ─────────────────
-export function extractHeadingsFromSource(
-  source: string
-): Array<{ depth: number; text: string; id: string }> {
-  const headings: Array<{ depth: number; text: string; id: string }> = [];
-  const regex = /^(#{1,6})\s+(.+)$/gm;
-  let match;
-  while ((match = regex.exec(source)) !== null) {
-    const depth = match[1].length;
-    if (depth < 2 || depth > 4) continue;
-    const text = match[2].trim();
-    const id = text
-      .toLowerCase()
-      .replace(/[^a-z0-9\s-]/g, "")
-      .trim()
-      .replace(/\s+/g, "-");
-    headings.push({ depth, text, id });
-  }
-  return headings;
-}
-
 // ── CODE META PARSING ─────────────────────────────────────
 export interface CodeMeta {
   lang: string;

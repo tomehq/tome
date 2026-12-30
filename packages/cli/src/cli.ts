@@ -99,30 +99,8 @@ export default {
 `
     );
 
-    // Write package.json
-    writeFileSync(
-      join(targetDir, "package.json"),
-      JSON.stringify(
-        {
-          name: projectName,
-          private: true,
-          type: "module",
-          scripts: {
-            dev: "tome dev",
-            build: "tome build",
-            deploy: "tome deploy",
-          },
-          devDependencies: {
-            "@tomehq/cli": `^${VERSION}`,
-            "@tomehq/theme": `^${VERSION}`,
-            "react": "^19.0.0",
-            "react-dom": "^19.0.0",
-          },
-        },
-        null,
-        2
-      ) + "\n"
-    );
+    const { writeProjectFiles } = await import("@tomehq/core");
+    writeProjectFiles(targetDir, projectName, VERSION);
 
     // ── Overview ──────────────────────────────────────────
     writeFileSync(
@@ -822,40 +800,6 @@ pages/
 
 This gives your readers a clear mental model of where to find what they need.
 `
-    );
-
-    // Write index.html (Vite entry point)
-    mkdirSync(join(targetDir, ".tome"), { recursive: true });
-    writeFileSync(
-      join(targetDir, "index.html"),
-      `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${projectName}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-      body { -webkit-font-smoothing: antialiased; }
-      ::-webkit-scrollbar { width: 6px; height: 6px; }
-      ::-webkit-scrollbar-track { background: transparent; }
-      ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
-    </style>
-  </head>
-  <body>
-    <div id="tome-root"></div>
-    <script type="module" src="./.tome/entry.tsx"></script>
-  </body>
-</html>
-`
-    );
-
-    writeFileSync(
-      join(targetDir, ".tome", "entry.tsx"),
-      `// Bootstraps the Tome documentation shell.\n// Configure your site in tome.config.js instead.\nimport "@tomehq/theme/entry";\n`
     );
 
     // Write GitHub Actions deploy workflow
@@ -1676,43 +1620,90 @@ program
   });
 
 // ── MIGRATE ─────────────────────────────────────────────
+function groupedWarnings(warnings: string[]) {
+  const groups = new Map<string, { count: number; details: Map<string, number>; pages: Set<string> }>();
+  for (const warning of warnings) {
+    const [path, message, ...rest] = warning.split(": ");
+    const kind = message ?? path;
+    const group = groups.get(kind) ?? { count: 0, details: new Map<string, number>(), pages: new Set<string>() };
+    group.count++;
+    if (message) group.pages.add(path.split(" → ", 1)[0]);
+    const detail = rest.join(": ").replace(/\s+/g, " ").trim();
+    if (detail) group.details.set(detail, (group.details.get(detail) ?? 0) + 1);
+    groups.set(kind, group);
+  }
+
+  const lines: string[] = [];
+  for (const [kind, { count, details, pages }] of groups) {
+    lines.push(`    - (${count}) ${kind}`);
+    const limit = details.size === count ? 3 : 10;
+    const ranked = [...details].sort((a, b) => b[1] - a[1]);
+    for (const [detail, occurrences] of ranked.slice(0, limit)) {
+      const example = detail.length > 80 ? detail.slice(0, 79) + "…" : detail;
+      lines.push(`        (${occurrences}) ${example}`);
+    }
+    if (details.size > limit) lines.push(`        and ${details.size - limit} more`);
+    if (pages.size) {
+      const examples = [...pages].slice(0, 3);
+      const more = pages.size > 3 ? `and ${pages.size - 3} more` : "";
+      const files = [examples.join(", "), more].filter(Boolean).join(" ");
+      if (files.length <= 90) lines.push("        " + files);
+      else {
+        for (const page of examples) lines.push("        " + page);
+        if (more) lines.push("        " + more);
+      }
+    }
+  }
+  return lines;
+}
+
+function reportMigration(result: { pages: number; redirects: number; warnings: string[] }, opts: { dryRun?: boolean; verbose?: boolean }) {
+  const { dryRun, verbose } = opts;
+  const warnings = result.warnings.filter(warning => !warning.startsWith("Access warning: "));
+  for (const warning of result.warnings) {
+    if (warning.startsWith("Access warning: ")) console.log(pc.yellow("  ⚠ " + warning.replace(/[\r\n]+/g, " ")));
+  }
+  if (dryRun) console.log(pc.yellow("  Dry run — no files written.\n"));
+  const verb = dryRun ? "Would import" : "Migrated";
+  console.log(pc.green("  ✓ ") + `${verb} ${pc.bold(String(result.pages))} pages`);
+  if (result.redirects > 0) {
+    console.log(pc.green("  ✓ ") + `${result.redirects} redirects in the generated config`);
+  }
+  if (warnings.length > 0) {
+    console.log(pc.yellow(`\n  ⚠ ${warnings.length} warning(s):`));
+    const lines = verbose ? warnings.map(warning => "    - " + warning) : groupedWarnings(warnings);
+    for (const line of lines) {
+      console.log(line.replace(/[\r\n]+/g, " "));
+    }
+    if (!verbose) console.log(pc.dim("  Use --verbose to see every warning."));
+  }
+  console.log();
+}
+
 const migrate = program
   .command("migrate")
   .description("Migrate from another documentation platform");
 
 migrate
-  .command("gitbook <source-dir>")
+  .command("gitbook <source-dir> [output]")
   .description("Migrate a GitBook project to Tome")
   .option("--out <dir>", "Output directory", ".")
   .option("--dry-run", "Preview migration without writing files")
-  .action(async (sourceDir: string, opts: { out: string; dryRun?: boolean }) => {
+  .option("--verbose", "Show every migration warning")
+  .action(async (sourceDir: string, output: string | undefined, opts: { out: string; dryRun?: boolean; verbose?: boolean }) => {
     console.log(logo);
     console.log(pc.dim("  Migrating from GitBook...\n"));
 
     try {
       const { migrateFromGitbook } = await import("@tomehq/core/migrate-gitbook");
       const resolvedSource = resolve(process.cwd(), sourceDir);
-      const resolvedOut = resolve(process.cwd(), opts.out);
+      const resolvedOut = resolve(process.cwd(), output ?? opts.out);
 
       const result = await migrateFromGitbook(resolvedSource, resolvedOut, {
         dryRun: opts.dryRun,
       });
 
-      if (opts.dryRun) {
-        console.log(pc.yellow("  Dry run — no files written.\n"));
-      }
-
-      console.log(pc.green("  ✓ ") + `Migrated ${pc.bold(String(result.pages))} pages`);
-      if (result.redirects > 0) {
-        console.log(pc.green("  ✓ ") + `${result.redirects} redirects preserved`);
-      }
-      if (result.warnings.length > 0) {
-        console.log(pc.yellow(`\n  ⚠ ${result.warnings.length} warning(s):`));
-        for (const w of result.warnings) {
-          console.log(pc.dim(`    - ${w}`));
-        }
-      }
-      console.log();
+      reportMigration(result, opts);
     } catch (err) {
       console.error(pc.red("\n  Migration failed:\n"));
       console.error(`  ${err instanceof Error ? err.message : String(err)}\n`);
@@ -1721,38 +1712,26 @@ migrate
   });
 
 migrate
-  .command("mintlify <source-dir>")
+  .command("mintlify <source-dir> [output]")
   .description("Migrate a Mintlify project to Tome")
   .option("--out <dir>", "Output directory", ".")
   .option("--dry-run", "Preview migration without writing files")
-  .action(async (sourceDir: string, opts: { out: string; dryRun?: boolean }) => {
+  .option("--verbose", "Show every migration warning")
+  .action(async (sourceDir: string, output: string | undefined, opts: { out: string; dryRun?: boolean; verbose?: boolean }) => {
     console.log(logo);
     console.log(pc.dim("  Migrating from Mintlify...\n"));
 
     try {
       const { migrateFromMintlify } = await import("@tomehq/core/migrate-mintlify");
       const resolvedSource = resolve(process.cwd(), sourceDir);
-      const resolvedOut = resolve(process.cwd(), opts.out);
+      const resolvedOut = resolve(process.cwd(), output ?? opts.out);
 
+      console.log(pc.yellow("  ⚠ Tome cannot read Mintlify dashboard settings. If your site requires sign-in, keep the output private until you review every page and asset."));
       const result = await migrateFromMintlify(resolvedSource, resolvedOut, {
         dryRun: opts.dryRun,
       });
 
-      if (opts.dryRun) {
-        console.log(pc.yellow("  Dry run — no files written.\n"));
-      }
-
-      console.log(pc.green("  ✓ ") + `Migrated ${pc.bold(String(result.pages))} pages`);
-      if (result.redirects > 0) {
-        console.log(pc.green("  ✓ ") + `${result.redirects} redirects preserved`);
-      }
-      if (result.warnings.length > 0) {
-        console.log(pc.yellow(`\n  ⚠ ${result.warnings.length} warning(s):`));
-        for (const w of result.warnings) {
-          console.log(pc.dim(`    - ${w}`));
-        }
-      }
-      console.log();
+      reportMigration(result, opts);
     } catch (err) {
       console.error(pc.red("\n  Migration failed:\n"));
       console.error(`  ${err instanceof Error ? err.message : String(err)}\n`);
@@ -1761,38 +1740,25 @@ migrate
   });
 
 migrate
-  .command("docusaurus <source-dir>")
+  .command("docusaurus <source-dir> [output]")
   .description("Migrate a Docusaurus project to Tome")
   .option("--out <dir>", "Output directory", ".")
   .option("--dry-run", "Preview migration without writing files")
-  .action(async (sourceDir: string, opts: { out: string; dryRun?: boolean }) => {
+  .option("--verbose", "Show every migration warning")
+  .action(async (sourceDir: string, output: string | undefined, opts: { out: string; dryRun?: boolean; verbose?: boolean }) => {
     console.log(logo);
     console.log(pc.dim("  Migrating from Docusaurus...\n"));
 
     try {
       const { migrateFromDocusaurus } = await import("@tomehq/core/migrate-docusaurus");
       const resolvedSource = resolve(process.cwd(), sourceDir);
-      const resolvedOut = resolve(process.cwd(), opts.out);
+      const resolvedOut = resolve(process.cwd(), output ?? opts.out);
 
       const result = await migrateFromDocusaurus(resolvedSource, resolvedOut, {
         dryRun: opts.dryRun,
       });
 
-      if (opts.dryRun) {
-        console.log(pc.yellow("  Dry run — no files written.\n"));
-      }
-
-      console.log(pc.green("  ✓ ") + `Migrated ${pc.bold(String(result.pages))} pages`);
-      if (result.redirects > 0) {
-        console.log(pc.green("  ✓ ") + `${result.redirects} redirects preserved`);
-      }
-      if (result.warnings.length > 0) {
-        console.log(pc.yellow(`\n  ⚠ ${result.warnings.length} warning(s):`));
-        for (const w of result.warnings) {
-          console.log(pc.dim(`    - ${w}`));
-        }
-      }
-      console.log();
+      reportMigration(result, opts);
     } catch (err) {
       console.error(pc.red("\n  Migration failed:\n"));
       console.error(`  ${err instanceof Error ? err.message : String(err)}\n`);
@@ -1801,38 +1767,25 @@ migrate
   });
 
 migrate
-  .command("vitepress <source-dir>")
+  .command("vitepress <source-dir> [output]")
   .description("Migrate a VitePress project to Tome")
   .option("--out <dir>", "Output directory", ".")
   .option("--dry-run", "Preview migration without writing files")
-  .action(async (sourceDir: string, opts: { out: string; dryRun?: boolean }) => {
+  .option("--verbose", "Show every migration warning")
+  .action(async (sourceDir: string, output: string | undefined, opts: { out: string; dryRun?: boolean; verbose?: boolean }) => {
     console.log(logo);
     console.log(pc.dim("  Migrating from VitePress...\n"));
 
     try {
       const { migrateFromVitepress } = await import("@tomehq/core/migrate-vitepress");
       const resolvedSource = resolve(process.cwd(), sourceDir);
-      const resolvedOut = resolve(process.cwd(), opts.out);
+      const resolvedOut = resolve(process.cwd(), output ?? opts.out);
 
       const result = await migrateFromVitepress(resolvedSource, resolvedOut, {
         dryRun: opts.dryRun,
       });
 
-      if (opts.dryRun) {
-        console.log(pc.yellow("  Dry run — no files written.\n"));
-      }
-
-      console.log(pc.green("  ✓ ") + `Migrated ${pc.bold(String(result.pages))} pages`);
-      if (result.redirects > 0) {
-        console.log(pc.green("  ✓ ") + `${result.redirects} redirects preserved`);
-      }
-      if (result.warnings.length > 0) {
-        console.log(pc.yellow(`\n  ⚠ ${result.warnings.length} warning(s):`));
-        for (const w of result.warnings) {
-          console.log(pc.dim(`    - ${w}`));
-        }
-      }
-      console.log();
+      reportMigration(result, opts);
     } catch (err) {
       console.error(pc.red("\n  Migration failed:\n"));
       console.error(`  ${err instanceof Error ? err.message : String(err)}\n`);

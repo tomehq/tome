@@ -13,7 +13,7 @@ import { visit } from "unist-util-visit";
 import remarkRehype from "remark-rehype";
 import rehypeSlug from "rehype-slug";
 import { fetchRemoteContent, type ContentSource } from "./content-source.js";
-import { createRemarkParser, processMarkdown, rehypeCodeBlocks, extractHeadingsFromSource, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
+import { createRemarkParser, processMarkdown, rehypeCodeBlocks, type ProcessedPage, type MarkdownPluginOptions, type MarkdownMathOptions } from "./markdown.js";
 import { parseOpenApiSpec, type ApiManifest } from "./openapi.js";
 import { parseAsyncApiSpec, type AsyncApiManifest } from "./asyncapi.js";
 import { recmaSandbox } from "./recma-sandbox.js";
@@ -23,7 +23,7 @@ import { parseChangelog } from "./changelog.js";
 import matter from "gray-matter";
 import { buildChatIndex, collectPassages, pageScope } from "./chat-index.js";
 import { serveChat } from "./chat-dev.js";
-import { extractMdxText } from "./mdx-text.js";
+import { extractMdxText, mdxHeadings } from "./mdx-text.js";
 
 // Offsets refer to the published Markdown, which can differ from the MDX source.
 // Keep only boundaries and anchors, so the manifest stores the text just once.
@@ -512,7 +512,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         type: data.type as string | undefined,
         draft: (data.draft as boolean | undefined) ?? false,
       },
-      headings: extractHeadingsFromSource(content),
+      headings: mdxHeadings(content),
     };
   }
 

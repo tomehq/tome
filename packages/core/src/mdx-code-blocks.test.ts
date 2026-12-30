@@ -5,6 +5,7 @@ import { assert, expect, it, vi } from "vitest";
 import { extractCodeFenceMetas, parseCodeMeta, processMarkdown, sanitizeHtml } from "./markdown.js";
 import { extractMdxText } from "./mdx-text.js";
 import tomePlugin from "./vite-plugin.js";
+import { convertMintlifyContent } from "./mint-content.js";
 
 const docs = createRequire(new URL("../../docs/package.json", import.meta.url));
 const runtime = pathToFileURL(docs.resolve("react/jsx-runtime")).href;
@@ -171,6 +172,34 @@ it("renders identical code in Markdown and compiled MDX", async () => {
   expect(html).not.toContain("[!code");
   expect(html).toContain('tome-word-highlight">$$</span>');
 }, 30000);
+
+it("renders each imported code label once in steps, lists and mixed groups", async () => {
+  const source = [
+    "<Steps>", '<Step title="Install">', "<CodeGroup>", fence("sh npm", "echo hello"),
+    fence("bash", "echo bye"), "</CodeGroup>", "</Step>", "</Steps>", "",
+    "1. Example", "",
+    ["<CodeGroup>", fence("mermaid Diagram", "graph TD; A-->B"), fence("ts app.ts", "a()"), "</CodeGroup>"]
+      .join("\n").replace(/^/gm, "   "), "",
+    "<CodeGroup>", fence("js Demo {1}", "b()"), '<Tab title="Notes">Text</Tab>', "</CodeGroup>",
+  ].join("\n");
+  const { converted } = convertMintlifyContent(source);
+  expect(converted.match(/<CodeGroup>/g)).toHaveLength(2);
+  expect(converted).toContain('<Tabs items={["Demo","Notes"]}>');
+  const html = await renderMdx(converted);
+  for (const label of ["npm", "bash", "Diagram", "app.ts", "Demo", "Notes"]) {
+    expect(html.split(">" + label + "</button>")).toHaveLength(2);
+  }
+  expect(html).not.toContain("tome-code-title");
+  expect(html).toContain('data-mermaid="' + Buffer.from("graph TD; A-->B").toString("base64") + '"');
+  expect(html).toContain("tome-line-highlight");
+});
+
+it("renders the whole imported fence title with inner quotes", async () => {
+  const { converted } = convertMintlifyContent(fence('js [say "hi"]', "a()"));
+  expect(converted).toContain(`title="say 'hi'"`);
+  const html = await renderMdx(converted);
+  expect(html.replaceAll("&#x27;", "'")).toContain(">say 'hi'</div>");
+});
 
 it("keeps titles in CodeGroup tabs and plain code in search and downloads", async () => {
   const first = fence('js title="demo.js" {1}', "const x = 1;");

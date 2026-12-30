@@ -6,16 +6,15 @@
  * a `pages/` directory, and converted MDX where necessary.
  */
 
+import { escapeMdxProse } from "./mint-content.js";
+import { MigrationOutput } from "./scaffold.js";
 import {
   readFileSync,
   existsSync,
-  writeFileSync,
-  mkdirSync,
-  copyFileSync,
   readdirSync,
-  statSync,
+  lstatSync,
 } from "fs";
-import { resolve, join, relative, dirname, basename, extname } from "path";
+import { posix, resolve, join, relative, dirname, basename, extname } from "path";
 import yaml from "yaml";
 import matter from "gray-matter";
 
@@ -36,6 +35,7 @@ export type MigrationResult = {
 };
 
 type GitbookConfig = {
+  title?: string;
   root?: string;
   summaryPath?: string;
   redirects: Array<{ from: string; to: string }>;
@@ -344,7 +344,7 @@ export function parseGitbookConfig(yamlContent: string): GitbookConfig {
     }
   }
 
-  return { root, summaryPath, redirects };
+  return { root, summaryPath, redirects, title: doc.title && String(doc.title) };
 }
 
 // ---------------------------------------------------------------------------
@@ -352,38 +352,25 @@ export function parseGitbookConfig(yamlContent: string): GitbookConfig {
 // ---------------------------------------------------------------------------
 
 /** Recursively collect all files under `dir` matching the given extensions. */
-function walkFiles(dir: string, extensions: string[]): string[] {
+function walkFiles(dir: string, extensions: string[], warnings: string[]): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
 
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    const stat = statSync(full);
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) {
+      warnings.push(full + ": skipped symbolic link");
+      continue;
+    }
     if (stat.isDirectory()) {
-      results.push(...walkFiles(full, extensions));
+      results.push(...walkFiles(full, extensions, warnings));
     } else if (extensions.includes(extname(full).toLowerCase())) {
       results.push(full);
     }
   }
 
   return results;
-}
-
-/** Copy a directory tree from `src` to `dest`, creating directories as needed. */
-function copyDirRecursive(src: string, dest: string): void {
-  if (!existsSync(src)) return;
-  mkdirSync(dest, { recursive: true });
-
-  for (const entry of readdirSync(src)) {
-    const srcPath = join(src, entry);
-    const destPath = join(dest, entry);
-    const stat = statSync(srcPath);
-    if (stat.isDirectory()) {
-      copyDirRecursive(srcPath, destPath);
-    } else {
-      copyFileSync(srcPath, destPath);
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +395,7 @@ function buildTitleMap(summaryContent: string): Map<string, string> {
 // ---------------------------------------------------------------------------
 
 function generateTomeConfig(
+  title: string,
   navigation: NavigationGroup[],
   redirects: Array<{ from: string; to: string }>,
 ): string {
@@ -416,7 +404,7 @@ function generateTomeConfig(
   const redirectsBlock =
     redirects.length > 0
       ? `\n  redirects: ${JSON.stringify(
-          Object.fromEntries(redirects.map((r) => [r.from, r.to])),
+          redirects,
           null,
           2,
         )},`
@@ -424,7 +412,7 @@ function generateTomeConfig(
 
   return `/** @type {import('@tomehq/core').TomeConfig} */
 export default {
-  title: "Documentation",
+  name: ${JSON.stringify(title)},
   navigation: ${navJson},${redirectsBlock}
 };
 `;
@@ -446,6 +434,7 @@ export async function migrateFromGitbook(
   outDir: string,
   options: { dryRun?: boolean } = {},
 ): Promise<MigrationResult> {
+  const output = new MigrationOutput(sourceDir, outDir);
   const warnings: string[] = [];
   const convertedFiles: string[] = [];
 
@@ -481,7 +470,7 @@ export async function migrateFromGitbook(
   const titleMap = buildTitleMap(summaryContent);
 
   // 3. Walk all .md files in the content root.
-  const mdFiles = walkFiles(contentRoot, [".md"]);
+  const mdFiles = walkFiles(contentRoot, [".md"], warnings);
   const pagesDir = resolve(outDir, "pages");
 
   for (const mdFile of mdFiles) {
@@ -502,7 +491,7 @@ export async function migrateFromGitbook(
     }
 
     // Rebuild file content with preserved/updated frontmatter.
-    const newContent = matter.stringify(converted, frontmatter);
+    const newContent = matter.stringify(hasJsx ? escapeMdxProse(converted, relPath, warnings) : converted, frontmatter);
 
     // Determine output extension.
     const outExt = hasJsx ? ".mdx" : ".md";
@@ -510,37 +499,30 @@ export async function migrateFromGitbook(
       basename(relPath, extname(relPath)) + outExt;
     const outPath = join(pagesDir, dirname(relPath), outFileName);
 
-    if (!options.dryRun) {
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, newContent, "utf-8");
-    }
-
+    output.add(relative(outDir, outPath), newContent);
     convertedFiles.push(relative(outDir, outPath));
   }
 
-  // 4. Copy image assets.
-  if (!options.dryRun) {
-    const publicDir = resolve(outDir, "public");
+  output.copyDirectory(join(sourceDir, ".gitbook", "assets"), "public/assets", warnings);
+  output.copyDirectory(join(contentRoot, "images"), "public/images", warnings);
 
-    // GitBook stores images in `.gitbook/assets/`.
-    const gitbookAssets = resolve(sourceDir, ".gitbook", "assets");
-    if (existsSync(gitbookAssets)) {
-      copyDirRecursive(gitbookAssets, join(publicDir, "assets"));
-    }
-
-    // Some projects use a top-level `images/` directory.
-    const imagesDir = resolve(contentRoot, "images");
-    if (existsSync(imagesDir)) {
-      copyDirRecursive(imagesDir, join(publicDir, "images"));
-    }
+  const title = config.title ?? "Documentation";
+  function route(path: string) {
+    if (/^https?:\/\//i.test(path)) return path;
+    const [file] = path.split(/[?#]/);
+    const target = posix.resolve("/", file).replace(/\.mdx?$/i, "").replace(/\/index$/, "");
+    return (target || "/") + path.slice(file.length);
   }
-
-  // 5. Generate tome.config.js.
-  if (!options.dryRun) {
-    mkdirSync(outDir, { recursive: true });
-    const configContent = generateTomeConfig(navigation, config.redirects);
-    writeFileSync(resolve(outDir, "tome.config.js"), configContent, "utf-8");
-  }
+  config.redirects = config.redirects.flatMap(({ from, to }) => {
+    if (/[*:]/.test(from)) {
+      warnings.push(".gitbook.yaml: Skipped wildcard redirect: " + from);
+      return [];
+    }
+    return [{ from: route(from), to: route(to) }];
+  });
+  output.add("tome.config.js", generateTomeConfig(title, navigation, config.redirects));
+  const pages = convertedFiles.map(file => relative(pagesDir, resolve(outDir, file)));
+  output.finish(options.dryRun, title, pages, navigation);
 
   return {
     pages: convertedFiles.length,

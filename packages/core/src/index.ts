@@ -148,3 +148,5 @@ export type {
   GitHubSourceOptions,
   NotionSourceOptions,
 } from "./content-source.js";
+
+export { writeProjectFiles } from "./scaffold.js";

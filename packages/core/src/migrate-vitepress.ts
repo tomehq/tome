@@ -6,14 +6,13 @@
  * a `pages/` directory, and converted MDX where necessary.
  */
 
+import { escapeMdxProse } from "./mint-content.js";
+import { MigrationOutput } from "./scaffold.js";
 import {
   readFileSync,
   existsSync,
-  writeFileSync,
-  mkdirSync,
-  copyFileSync,
   readdirSync,
-  statSync,
+  lstatSync,
 } from "fs";
 import { resolve, join, relative, dirname, basename, extname } from "path";
 import matter from "gray-matter";
@@ -557,7 +556,7 @@ export function convertFrontmatter(
 // ---------------------------------------------------------------------------
 
 /** Recursively collect all files under `dir` matching the given extensions. */
-function walkFiles(dir: string, extensions: string[]): string[] {
+function walkFiles(dir: string, extensions: string[], warnings: string[]): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
 
@@ -568,32 +567,19 @@ function walkFiles(dir: string, extensions: string[]): string[] {
     if (entry === "node_modules") continue;
 
     const full = join(dir, entry);
-    const stat = statSync(full);
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) {
+      warnings.push(full + ": skipped symbolic link");
+      continue;
+    }
     if (stat.isDirectory()) {
-      results.push(...walkFiles(full, extensions));
+      results.push(...walkFiles(full, extensions, warnings));
     } else if (extensions.includes(extname(full).toLowerCase())) {
       results.push(full);
     }
   }
 
   return results;
-}
-
-/** Copy a directory tree from `src` to `dest`, creating directories as needed. */
-function copyDirRecursive(src: string, dest: string): void {
-  if (!existsSync(src)) return;
-  mkdirSync(dest, { recursive: true });
-
-  for (const entry of readdirSync(src)) {
-    const srcPath = join(src, entry);
-    const destPath = join(dest, entry);
-    const stat = statSync(srcPath);
-    if (stat.isDirectory()) {
-      copyDirRecursive(srcPath, destPath);
-    } else {
-      copyFileSync(srcPath, destPath);
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -613,6 +599,7 @@ function generateTomeConfig(
 
   return `/** @type {import('@tomehq/core').TomeConfig} */
 export default {
+  name: ${JSON.stringify(title)},
   title: ${JSON.stringify(title)},${descLine}
   navigation: ${navJson},
 };
@@ -635,6 +622,7 @@ export async function migrateFromVitepress(
   outDir: string,
   options: { dryRun?: boolean } = {},
 ): Promise<MigrationResult> {
+  const output = new MigrationOutput(sourceDir, outDir);
   const warnings: string[] = [];
   const convertedFiles: string[] = [];
 
@@ -659,7 +647,7 @@ export async function migrateFromVitepress(
   const navigation = convertSidebarToNavigation(vpConfig.sidebar);
 
   // 3. Walk all .md files in the source directory (excluding .vitepress/).
-  const mdFiles = walkFiles(sourceDir, [".md"]);
+  const mdFiles = walkFiles(sourceDir, [".md"], warnings);
   const pagesDir = resolve(outDir, "pages");
 
   for (const mdFile of mdFiles) {
@@ -674,46 +662,22 @@ export async function migrateFromVitepress(
     const tomeFm = convertFrontmatter(frontmatter);
 
     // Rebuild file content with preserved/updated frontmatter.
-    const newContent = matter.stringify(converted, tomeFm);
+    const newContent = matter.stringify(hasJsx ? escapeMdxProse(converted, relPath, warnings) : converted, tomeFm);
 
     // Determine output extension.
     const outExt = hasJsx ? ".mdx" : ".md";
     const outFileName = basename(relPath, extname(relPath)) + outExt;
     const outPath = join(pagesDir, dirname(relPath), outFileName);
 
-    if (!options.dryRun) {
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, newContent, "utf-8");
-    }
-
+    output.add(relative(outDir, outPath), newContent);
     convertedFiles.push(relative(outDir, outPath));
   }
 
-  // 4. Copy assets from .vitepress/public/ → public/.
-  if (!options.dryRun) {
-    const publicDir = resolve(outDir, "public");
-    const vpPublic = resolve(sourceDir, ".vitepress", "public");
-    if (existsSync(vpPublic)) {
-      copyDirRecursive(vpPublic, publicDir);
-    }
-
-    // Some VitePress projects use a top-level `public/` directory.
-    const topPublic = resolve(sourceDir, "public");
-    if (existsSync(topPublic)) {
-      copyDirRecursive(topPublic, publicDir);
-    }
-  }
-
-  // 5. Generate tome.config.js.
-  if (!options.dryRun) {
-    mkdirSync(outDir, { recursive: true });
-    const configContent = generateTomeConfig(
-      title,
-      vpConfig.description,
-      navigation,
-    );
-    writeFileSync(resolve(outDir, "tome.config.js"), configContent, "utf-8");
-  }
+  output.copyDirectory(join(sourceDir, ".vitepress", "public"), "public", warnings);
+  output.copyDirectory(join(sourceDir, "public"), "public", warnings);
+  output.add("tome.config.js", generateTomeConfig(title, vpConfig.description, navigation));
+  const pages = convertedFiles.map(file => relative(pagesDir, resolve(outDir, file)));
+  output.finish(options.dryRun, title, pages, navigation);
 
   return {
     pages: convertedFiles.length,

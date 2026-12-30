@@ -574,6 +574,8 @@ describe("migrateFromDocusaurus", () => {
     expect(existsSync(join(out, "tome.config.js"))).toBe(true);
 
     // Check the generated config
+    expect(readFileSync(join(out, "pages/index.mdx"), "utf8")).toBe(readFileSync(join(out, "pages/intro.mdx"), "utf8"));
+    expect(JSON.parse(readFileSync(join(out, "package.json"), "utf8")).scripts.build).toBe("tome build");
     const configContent = readFileSync(join(out, "tome.config.js"), "utf-8");
     expect(configContent).toContain('"name": "Test Site"');
     expect(configContent).toContain('"logo": "img/logo.svg"');

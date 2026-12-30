@@ -504,6 +504,9 @@ Make sure you have Node.js installed.
 
     expect(result.pages).toBe(3);
 
+    expect(readFileSync(join(outDir, "index.html"), "utf8")).toContain("tome-root");
+    expect(JSON.parse(readFileSync(join(outDir, "package.json"), "utf8")).scripts.build).toBe("tome build");
+
     // tome.config.js should exist with navigation and title
     const configPath = join(outDir, "tome.config.js");
     expect(existsSync(configPath)).toBe(true);

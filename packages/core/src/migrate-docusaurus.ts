@@ -6,16 +6,15 @@
  * the result to an output directory.
  */
 
+import { escapeMdxProse, isMdx } from "./mint-content.js";
+import { MigrationOutput } from "./scaffold.js";
 import {
   readFileSync,
   existsSync,
-  writeFileSync,
-  mkdirSync,
-  copyFileSync,
   readdirSync,
-  statSync,
+  lstatSync,
 } from 'fs';
-import { join, relative, dirname, extname } from 'path';
+import { join, relative, extname } from 'path';
 import matter from 'gray-matter';
 
 // ---------------------------------------------------------------------------
@@ -525,7 +524,7 @@ export function convertDocusaurusContent(content: string): {
 // ---------------------------------------------------------------------------
 
 /** Recursively walk a directory, returning all file paths. */
-function walkDir(dir: string, fileList: string[] = []): string[] {
+function walkDir(dir: string, warnings: string[], fileList: string[] = []): string[] {
   if (!existsSync(dir)) return fileList;
 
   for (const entry of readdirSync(dir)) {
@@ -542,8 +541,13 @@ function walkDir(dir: string, fileList: string[] = []): string[] {
       continue;
     }
 
-    if (statSync(full).isDirectory()) {
-      walkDir(full, fileList);
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) {
+      warnings.push(full + ": skipped symbolic link");
+      continue;
+    }
+    if (stat.isDirectory()) {
+      walkDir(full, warnings, fileList);
     } else {
       fileList.push(full);
     }
@@ -561,7 +565,9 @@ function scanDocsDir(dir: string): string[] {
   for (const entry of readdirSync(dir).sort()) {
     const full = join(dir, entry);
 
-    if (statSync(full).isDirectory()) {
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) continue;
+    if (stat.isDirectory()) {
       files.push(...scanDocsDir(full));
     } else {
       const ext = extname(entry).toLowerCase();
@@ -572,24 +578,6 @@ function scanDocsDir(dir: string): string[] {
   }
 
   return files;
-}
-
-/** Copy a directory tree from src to dest, creating directories as needed. */
-function copyDirRecursive(src: string, dest: string): void {
-  if (!existsSync(src)) return;
-
-  mkdirSync(dest, { recursive: true });
-
-  for (const entry of readdirSync(src)) {
-    const srcPath = join(src, entry);
-    const destPath = join(dest, entry);
-
-    if (statSync(srcPath).isDirectory()) {
-      copyDirRecursive(srcPath, destPath);
-    } else {
-      copyFileSync(srcPath, destPath);
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -608,9 +596,9 @@ export async function migrateFromDocusaurus(
   outDir: string,
   options?: { dryRun?: boolean },
 ): Promise<MigrationResult> {
+  const output = new MigrationOutput(sourceDir, outDir);
   const warnings: string[] = [];
   const convertedFiles: string[] = [];
-  const dryRun = options?.dryRun ?? false;
 
   // 1. Read and parse docusaurus.config.js or docusaurus.config.ts --------
   const configJsPath = join(sourceDir, 'docusaurus.config.js');
@@ -655,13 +643,11 @@ export async function migrateFromDocusaurus(
 
   // 4. Collect and convert content files (.mdx / .md) ---------------------
   const contentDir = existsSync(docsDir) ? docsDir : sourceDir;
-  const allFiles = walkDir(contentDir);
+  const allFiles = walkDir(contentDir, warnings);
   const contentFiles = allFiles.filter((f) => {
     const ext = extname(f).toLowerCase();
     return ext === '.mdx' || ext === '.md';
   });
-
-  const pagesDir = join(outDir, 'pages');
 
   for (const filePath of contentFiles) {
     const raw = readFileSync(filePath, 'utf-8');
@@ -695,47 +681,26 @@ export async function migrateFromDocusaurus(
     }
 
     // Reconstruct file with frontmatter
-    const outContent = matter.stringify(converted, frontmatter);
+    // Docusaurus reads both .md and .mdx files as MDX, so valid expressions and components must stay.
+    const needsRepair = (hasJsx || rel.endsWith('.mdx')) && !isMdx(converted);
+    const outContent = matter.stringify(needsRepair ? escapeMdxProse(converted, rel, warnings) : converted, frontmatter);
 
     // Determine output extension
     const outFileName = hasJsx
       ? rel.replace(/\.md$/, '.mdx')
       : rel;
-    const outPath = join(pagesDir, outFileName);
-
-    if (!dryRun) {
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, outContent, 'utf-8');
-    }
-
+    output.add(join('pages', outFileName), outContent);
     convertedFiles.push(outFileName);
   }
 
-  // 5. Copy static assets -------------------------------------------------
-  if (!dryRun) {
-    const publicDir = join(outDir, 'public');
+  output.copyDirectory(join(sourceDir, 'static'), 'public/static', warnings);
+  output.add('tome.config.js', [
+    '/** @type {import("@tomehq/core").TomeConfig} */',
+    `export default ${JSON.stringify(tomeConfig, null, 2)};`,
+    '',
+  ].join('\n'));
+  output.finish(options?.dryRun, tomeConfig.name ?? 'Documentation', convertedFiles, tomeConfig.navigation);
 
-    // Docusaurus static assets live in static/
-    const staticDir = join(sourceDir, 'static');
-    if (existsSync(staticDir)) {
-      copyDirRecursive(staticDir, join(publicDir, 'static'));
-    }
-  }
-
-  // 6. Generate tome.config.js --------------------------------------------
-  if (!dryRun) {
-    mkdirSync(outDir, { recursive: true });
-
-    const configContent = [
-      '/** @type {import("@tomehq/core").TomeConfig} */',
-      `export default ${JSON.stringify(tomeConfig, null, 2)};`,
-      '',
-    ].join('\n');
-
-    writeFileSync(join(outDir, 'tome.config.js'), configContent, 'utf-8');
-  }
-
-  // 7. Build result -------------------------------------------------------
   return {
     pages: convertedFiles.length,
     redirects: 0,

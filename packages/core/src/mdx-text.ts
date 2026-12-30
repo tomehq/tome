@@ -128,7 +128,8 @@ export function extractMdxText(source: string, onTree?: (tree: Root) => void) {
 
   // On continuation lines list markers become spaces and quote markers repeat.
   function marginOf(node: Nodes) {
-    const { column, offset } = node.position!.start;
+    if (!node.position) return "";
+    const { column, offset } = node.position.start;
     return source.slice(offset! - column + 1, offset).replace(/[^> \t]/g, " ");
   }
 
@@ -178,7 +179,12 @@ export function extractMdxText(source: string, onTree?: (tree: Root) => void) {
 
     // Preserve Markdown punctuation between children (list markers, table
     // delimiters, links, etc.) while replacing any nested MDX with its text.
-    let cursor = node.position!.start.offset!;
+    // GFM generates positionless text and links for bracketed bare URLs.
+    if (!node.position) {
+      if (node.type === "text") return plain(node.value);
+      return "children" in node ? join(node.children.map(read), "") : empty;
+    }
+    let cursor = node.position.start.offset!;
     const end = node.position!.end.offset!;
     if (!("children" in node)) {
       let text = "";
@@ -190,7 +196,8 @@ export function extractMdxText(source: string, onTree?: (tree: Root) => void) {
     let markdown = "";
     const parts = node.children.map(child => {
       const result = read(child);
-      markdown += source.slice(cursor, child.position!.start.offset);
+      if (!child.position) return result.text;
+      markdown += source.slice(cursor, child.position.start.offset);
       // Restore the enclosing list or quote around the expanded component.
       if (child.type === "mdxJsxFlowElement") {
         const margin = marginOf(child);
@@ -216,4 +223,25 @@ export function extractMdxText(source: string, onTree?: (tree: Root) => void) {
   const { markdown, text } = read(tree);
   if (onTree) onTree(mdxParser.runSync(tree));
   return { markdown: markdown.trim(), text: text.trim(), headings, title };
+}
+
+/** Use the same heading IDs as the MDX renderer, including punctuation and duplicate suffixes. */
+export function mdxHeadings(source: string) {
+  const tree = mdxParser.runSync(mdxParser.parse(source));
+  const headings: { depth: number; id: string; text: string }[] = [];
+
+  function text(node: RootContent): string {
+    if (node.type === "text") return node.value;
+    return "children" in node ? node.children.map(text).join("") : "";
+  }
+
+  function walk(node: RootContent) {
+    // Headings in a closed tab or accordion aren't scroll targets.
+    if (node.type === "mdxJsxFlowElement" && ["Tab", "Accordion"].includes(node.name ?? "")) return;
+    if (node.type === "element" && /^h[234]$/.test(node.tagName) && typeof node.properties.id === "string") {
+      headings.push({ depth: Number(node.tagName[1]), id: node.properties.id, text: text(node) });
+    } else if ("children" in node) node.children.forEach(walk);
+  }
+  tree.children.forEach(walk);
+  return headings;
 }
