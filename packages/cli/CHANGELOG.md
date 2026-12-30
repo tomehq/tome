@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.1
+
+### Patch Changes
+
+- Updated dependencies [77985ff]
+- Updated dependencies [eb8b965]
+- Updated dependencies [c9a863c]
+- Updated dependencies [eea744c]
+- Updated dependencies [a1edd99]
+  - @tomehq/core@0.11.1
+
 ## 0.11.0
 
 ### Minor Changes
