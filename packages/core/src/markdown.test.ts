@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import DOMPurify from "isomorphic-dompurify";
 import { createRemarkParser, processMarkdown, parseCodeMeta, enhanceCodeBlock } from "./markdown.js";
 import { extractMdxText } from "./mdx-text.js";
 
@@ -175,6 +176,15 @@ describe("extractMdxText", () => {
 
 
 describe("processMarkdown", () => {
+  it("keeps heading links whose names match browser properties", async () => {
+    const { html } = await processMarkdown("## Title\n\n## Name\n\n### Plugins\n\n<div id=\"cookie\">x</div>\n\n<h2 id=\"images\" onclick=\"x()\">Images</h2>");
+    for (const id of ["title", "name", "plugins", "images"]) expect(html).toContain(`id="${id}"`);
+    expect(html).not.toContain('id="cookie"');
+    // Other users of the shared sanitizer keep its defaults.
+    expect(DOMPurify.sanitize('<h2 id="title">Title</h2>')).toBe("<h2>Title</h2>");
+    expect(html).not.toContain("onclick");
+  });
+
   it("returns html, frontmatter, headings, and raw for simple markdown", async () => {
     const source = "# Hello\n\nSome content here.";
     const result = await processMarkdown(source);
