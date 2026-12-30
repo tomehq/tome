@@ -23,7 +23,7 @@ Tome transforms your Markdown and MDX files into stunning, fully-searchable docu
 
 Good docs tools are often priced for large companies. We built Tome because every project deserves good docs.
 
-The software is free, with search, themes, components, versions and API reference pages. You can host your site anywhere, or let Tome Cloud host it. Your first site there is free too. Paid plans add your own domain, more storage, analytics and AI chat. See [plans and limits](https://www.tome.center/docs/guides/plans).
+The software is free, with search, themes, components, versions and API reference pages. You can host your site anywhere, or let Tome Cloud host it. Tome Cloud’s free Community plan includes 10 deploys a month and 100 MB of storage across your projects. Paid plans add your own domain, more storage, analytics and AI chat. See [plans and limits](https://www.tome.center/docs/guides/plans).
 
 ```bash
 # Get started in 30 seconds
