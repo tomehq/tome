@@ -140,7 +140,7 @@ export default function ChatPage({ slug, token, api }: Props) {
 
   const showRows = (status !== "loading" && status !== "error") || !!query.before;
   const hasQuestions = !!log?.questions.length || empty !== "none";
-  return <div className="chat-page rv" style={{ font: "14px/1.55 Inter, sans-serif", color: "var(--tx)", overflowWrap: "anywhere" }}>
+  return <div className="chat-page" style={{ font: "14px/1.55 Inter, sans-serif", color: "var(--tx)", overflowWrap: "anywhere" }}>
     <a href={`/dashboard/project/${slug}`}>Back to {slug}</a>
     <h1 ref={heading} tabIndex={-1} style={{ font: '500 42px/1.2 "Cormorant Garamond", serif', letterSpacing: "-0.02em" }}>AI chat</h1>
     {log?.limit === 0 && <div className="card" style={{ marginBlock: 24 }}>

@@ -200,34 +200,26 @@ const ExternalLinkIcon = () => (
 
 const THEMES = {
   light: {
-    "--bg": "#f5f2ed", "--sf": "#ffffff", "--sfH": "#eeece6",
-    "--bd": "#ddd9d0", "--bdA": "#c8c3b8", "--bdLight": "#e8e4dc",
+    "--bg": "#f5f2ed", "--sf": "#ffffff",
+    "--bd": "#ddd9d0", "--bdLight": "#e8e4dc",
     "--tx": "#1a1716", "--tx2": "#4a443e", "--txM": "#696360",
-    "--accent": "#8b3a2f", "--accentLight": "#a34838",
-    "--accentFaint": "rgba(139,58,47,0.08)", "--accentGlow": "rgba(139,58,47,0.25)",
     "--coralBtn": "#8b3a2f", "--coral": "#8b3a2f",
-    "--coralD": "rgba(139,58,47,0.08)", "--coralT": "#a34838",
+    "--coralD": "rgba(139,58,47,0.08)",
     "--green": "#166534", "--yellow": "#854d0e", "--red": "#b01919",
     "--cdBg": "#edeae4", "--cdTx": "#3a3530", "--cdBd": "#ddd9d0",
-    "--shadowColor": "rgba(0,0,0,0.18)", "--shadowHeavy": "rgba(0,0,0,0.3)",
     "--shadowFloat": "0 8px 32px rgba(0,0,0,0.14), 0 3px 12px rgba(0,0,0,0.1), 0 0 1px rgba(0,0,0,0.12)",
     "--shadowFloatHover": "0 20px 60px rgba(0,0,0,0.22), 0 8px 28px rgba(0,0,0,0.14), 0 0 1px rgba(0,0,0,0.12)",
-    "--btnGlow": "rgba(0,0,0,0.2)",
   },
   dark: {
-    "--bg": "#080c1f", "--sf": "#0e1333", "--sfH": "#141940",
-    "--bd": "#1a2050", "--bdA": "#252d66", "--bdLight": "#252d66",
+    "--bg": "#080c1f", "--sf": "#0e1333",
+    "--bd": "#1a2050", "--bdLight": "#252d66",
     "--tx": "#e8e6f0", "--tx2": "#b5b1c8", "--txM": "#9490ae",
-    "--accent": "#ff6b4a", "--accentLight": "#ff8a70",
-    "--accentFaint": "rgba(255,107,74,0.1)", "--accentGlow": "rgba(255,107,74,0.3)",
     "--coralBtn": "#ac351b", "--coral": "#ff6b4a",
-    "--coralD": "rgba(255,107,74,0.1)", "--coralT": "#ff8a70",
+    "--coralD": "rgba(255,107,74,0.1)",
     "--green": "#22c55e", "--yellow": "#eab308", "--red": "#f87171",
     "--cdBg": "#0a0e27", "--cdTx": "#b8b4cc", "--cdBd": "#1a2050",
-    "--shadowColor": "rgba(0,0,0,0.4)", "--shadowHeavy": "rgba(0,0,0,0.6)",
     "--shadowFloat": "0 8px 32px rgba(0,0,0,0.5), 0 3px 12px rgba(0,0,0,0.35), 0 0 1px rgba(0,0,0,0.4)",
     "--shadowFloatHover": "0 20px 60px rgba(0,0,0,0.6), 0 8px 28px rgba(0,0,0,0.4), 0 0 1px rgba(0,0,0,0.5)",
-    "--btnGlow": "rgba(0,0,0,0.4)",
   },
 } as const;
 
@@ -256,23 +248,31 @@ body{color:var(--tx)}
   width:calc(220px + env(safe-area-inset-left));
   padding:max(24px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
 }
-.dash-logo,.back-link,.action-link-white,.deploy-status a,.login-logo{display:inline-flex;align-items:center}
+.dash-logo,.back-link,.deploy-status a,.login-logo{display:inline-flex;align-items:center}
 .back-link{color:var(--txM);text-decoration:none;transition:color .2s;flex-shrink:0}
-.ring-glow,.ring-spin{opacity:0}
+.liquid-ring{position:relative;padding:2px;overflow:hidden;background:var(--sf)}
+.ring-spin,.ring-glow{position:absolute;opacity:0;transition:opacity .4s ease;pointer-events:none}
+.ring-spin{
+  top:50%;left:50%;width:150%;height:150%;
+  background:conic-gradient(transparent 35%,#1a1a1a 42%,#777 50%,#1a1a1a 58%,transparent 65%);
+  animation:liquidSpin 6s linear infinite;
+}
+.ring-glow{inset:-2px;background:#1a1a1a;filter:blur(8px)}
+.ring-content{position:relative;height:100%;overflow:hidden;background:var(--sf)}
+.project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:20px}
+.project-grid .liquid-ring{box-shadow:var(--shadowFloat);transition:box-shadow .2s ease}
+a.project-card{display:block;color:var(--tx);text-decoration:none}
+.project-stats{font:14px/1.5 Inter,sans-serif;color:var(--tx2)}
+.project-card .project-stats{margin-bottom:16px}
 .project-card{position:relative;height:100%;padding:24px}
 .project-link{position:absolute;inset:0;z-index:1;border-radius:12px}
 .project-card button{position:relative;z-index:2}
-.liquid-ring :is(.btn-oauth,.project-link):focus-visible{outline-offset:-4px}
+.liquid-ring a:focus-visible{outline-offset:-4px}
 .card-accent :focus-visible{outline-color:currentColor}
 .field-label{display:block;font:11px Inter,sans-serif;color:var(--txM);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
 .table-number{text-align:right;font-variant-numeric:tabular-nums;padding-right:12px}
 [role=alert]{color:var(--red)}
 
-@keyframes revealUp{
-  from{opacity:0;transform:translateY(16px)}
-  to{opacity:1;transform:translateY(0)}
-}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
 @keyframes liquidSpin{
   0%{transform:translate(-50%,-50%) rotate(0deg)}
   100%{transform:translate(-50%,-50%) rotate(360deg)}
@@ -293,8 +293,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
   *,*::before,*::after{animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}
 }
 
-.rv{animation:revealUp .5s cubic-bezier(.22,1,.36,1) both}
-
 .input-field{
   width:100%;padding:10px 14px;background:var(--sf);color:var(--tx);
   border:1px solid var(--bd);border-radius:6px;font-family:Inter,sans-serif;
@@ -304,43 +302,20 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 .input-field::placeholder{color:var(--txM)}
 
 .btn-primary,.btn-ghost,.btn-oauth{
-  transition-duration:.4s;transition-timing-function:cubic-bezier(.34,1.56,.64,1);
-}
-.btn-primary{
   display:inline-flex;align-items:center;justify-content:center;gap:8px;
-  padding:12px 24px;background:var(--coralBtn);color:#fff;border:none;border-radius:6px;
-  font-family:Inter,sans-serif;font-size:14px;font-weight:600;
-  cursor:pointer;text-decoration:none;
-  box-shadow:var(--shadowFloat);
-  transition-property:box-shadow,transform;
+  padding:12px 24px;border-radius:6px;cursor:pointer;text-decoration:none;
+  font:500 14px Inter,sans-serif;
+  transition:background-color .15s,border-color .15s,color .15s;
 }
-.btn-primary:active{transform:translateY(0);box-shadow:0 2px 8px var(--shadowColor);transition:box-shadow .12s ease,transform .12s ease}
-.btn-primary:disabled{background:var(--bd);color:var(--tx2);cursor:not-allowed;transform:none;box-shadow:none}
-
-.btn-ghost{
-  display:inline-flex;align-items:center;justify-content:center;gap:8px;
-  padding:12px 24px;background:transparent;color:var(--tx);
-  border:1px solid var(--bd);border-radius:6px;font-family:Inter,sans-serif;
-  font-size:14px;font-weight:500;cursor:pointer;text-decoration:none;
-  box-shadow:var(--shadowFloat);
-  transition-property:border-color,box-shadow,transform,color;
-}
-.btn-danger{color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent)}
-
-.card-accent{transition:filter .4s ease}
-.btn-ghost:active{box-shadow:0 2px 8px var(--shadowColor)}
-
+.btn-primary{background:var(--coralBtn);color:white;border:none;font-weight:600}
+.btn-ghost,.btn-oauth{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+.btn-oauth{display:flex;width:100%;padding:12px 16px;gap:10px}
+.btn-danger{color:var(--red);border-color:color-mix(in srgb,var(--red) 30%,transparent)}
 .btn-sm{padding:6px 14px;font-size:12px}
-
-.btn-oauth{
-  display:flex;align-items:center;justify-content:center;gap:10px;
-  width:100%;padding:12px 16px;background:var(--sf);color:var(--tx);
-  border:1px solid var(--bd);border-radius:6px;font-family:Inter,sans-serif;
-  font-size:14px;font-weight:500;cursor:pointer;text-decoration:none;
-  box-shadow:var(--shadowFloat);
-  transition-property:border-color,box-shadow;
-}
-.btn-oauth:active{box-shadow:0 2px 8px var(--shadowColor)}
+.btn-primary:active:not(:disabled){background:color-mix(in srgb,var(--coralBtn) 75%,black)}
+:is(.btn-ghost,.btn-oauth):active:not(:disabled){border-color:currentColor;background:color-mix(in srgb,currentColor 8%,transparent)}
+:is(.btn-primary,.btn-ghost,.btn-oauth):disabled{background:var(--bd);color:var(--tx2);cursor:not-allowed}
+.btn-on-accent{width:100%;color:white;border-color:rgba(255,255,255,.5)}
 
 .nav-link{
   color:var(--txM);text-decoration:none;font-size:14px;
@@ -351,14 +326,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 .action-link{
   color:var(--coral);text-decoration:none;font-family:Inter,sans-serif;
   font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:4px;
-  transition:transform .3s cubic-bezier(.34,1.56,.64,1),letter-spacing .3s ease;
-  transform-origin:left center;
-}
-.action-link-white{
-  color:#fff;text-decoration:none;font-family:Inter,sans-serif;font-size:13px;font-weight:500;
-  margin-top:16px;
-  transition:transform .3s cubic-bezier(.34,1.56,.64,1),letter-spacing .3s ease;
-  transform-origin:left center;
 }
 
 .deploy-status{
@@ -372,14 +339,8 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 
 .card{
   background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:24px;
-  box-shadow:var(--shadowFloat);
-  transition:box-shadow .4s cubic-bezier(.34,1.56,.64,1);
 }
-
-.stat-card{
-  background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:20px;
-  text-align:center;box-shadow:var(--shadowFloat);
-}
+.card-accent{background:var(--coralBtn);color:white}
 
 .token-box{
   background:var(--cdBg);border:1px solid var(--cdBd);border-radius:6px;padding:12px 16px;
@@ -412,21 +373,15 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 
 @media (hover: hover) and (pointer: fine) {
   .chat-filter:hover,.back-link:hover{color:var(--coral)}
-  .dash-bottom button:hover{border-color:var(--coral)!important;color:var(--coral)!important;transform:scale(1.03)}
+  .dash-bottom button:hover{border-color:var(--coral)!important;color:var(--coral)!important}
   .liquid-ring:hover .ring-spin{opacity:1}
   .liquid-ring:hover .ring-glow{opacity:.15}
-  .liquid-ring:hover .ring-glow-accent{opacity:.25}
-  .btn-primary:hover:not(:active,:disabled){box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
-  .btn-ghost:hover:not(:active,:disabled){border-color:var(--coral);box-shadow:var(--shadowFloatHover);transform:translateY(-2px)}
-  .btn-danger:hover{border-color:var(--red) !important;color:var(--red) !important}
-  .card-accent:hover{filter:brightness(1.05)}
-  .btn-on-accent:hover{border-color:#fff !important;box-shadow:0 8px 30px rgba(0,0,0,0.25) !important}
-  .btn-oauth:hover:not(:active,:disabled){border-color:var(--coral);box-shadow:var(--shadowFloatHover)}
+  .btn-primary:hover:not(:active,:disabled){background:color-mix(in srgb,var(--coralBtn) 88%,black)}
+  :is(.btn-ghost,.btn-oauth):hover:not(:disabled){border-color:var(--coral)}
+  :is(.btn-danger,.btn-on-accent):hover:not(:disabled){border-color:currentColor}
   .nav-link:hover{color:var(--coral)}
-  .action-link:hover,.project-card:hover .action-link{transform:scale(1.04);letter-spacing:0.2px}
-  .action-link-white:hover{transform:scale(1.04);letter-spacing:0.2px}
-  .card:hover{box-shadow:var(--shadowFloatHover)}
-  .table-row:hover{background:var(--coralD);border-radius:6px}
+  .action-link:hover,.project-card:hover .action-link{text-decoration:underline;text-underline-offset:3px}
+  .project-grid .liquid-ring:hover{box-shadow:var(--shadowFloatHover)}
 }
 
 @media (pointer: coarse) {
@@ -515,7 +470,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--coral);outline-offs
 @media (max-width: 480px) {
   .step-buttons button { flex: 1 1 100% !important; }
   .card { padding: 16px !important; }
-  .stat-card { padding: 14px !important; }
 }
 `;
 
@@ -539,6 +493,10 @@ function formatBytes(bytes: number): string {
   const sizes = ["B", "KB", "MB", "GB"];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+function formatProjectStats({ fileCount, totalSize }: Pick<Project, "fileCount" | "totalSize">): string {
+  return `${fileCount.toLocaleString()} ${fileCount === 1 ? "file" : "files"} · ${formatBytes(totalSize)}`;
 }
 
 // ── Router ─────────────────────────────────────────────────
@@ -645,11 +603,11 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
   if (oauthLoading) {
     return (
       <div style={{ minHeight: "var(--viewport-height)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
-        <div className="rv" style={{ textAlign: "center" }}>
+        <div style={{ textAlign: "center" }}>
           <span style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 36, color: "var(--tx)", fontWeight: 300 }}>
             Tome<span style={{ color: "var(--coral)" }}>.</span>
           </span>
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", marginTop: 24, animation: "pulse 2s infinite" }}>
+          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", marginTop: 24 }}>
             Completing sign in…
           </p>
         </div>
@@ -659,7 +617,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
 
   return (
     <div style={{ minHeight: "var(--viewport-height)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", padding: 24 }}>
-      <div className="rv" style={{ width: "100%", maxWidth: 400 }}>
+      <div style={{ width: "100%", maxWidth: 400 }}>
         <div style={{ textAlign: "center", marginBottom: 40 }}>
           <a className="login-logo" href="/" style={{ textDecoration: "none" }}>
             <span style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 36, color: "var(--tx)", fontWeight: 300 }}>
@@ -667,7 +625,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
             </span>
           </a>
         </div>
-        <div style={{ border: "1px solid var(--bd)", background: "var(--sf)", padding: 32, borderRadius: 12, boxShadow: "0 4px 16px var(--shadowColor)" }}>
+        <div className="card">
           <h1 style={{ fontWeight: 400, fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", marginBottom: 20 }}>
             Sign in to your account
           </h1>
@@ -678,18 +636,17 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user: User) => void }
 
           {/* OAuth Providers */}
           {options.error ? options.notice : !providers ? (
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", textAlign: "center", padding: "16px 0", animation: "pulse 2s infinite" }}>
+            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", textAlign: "center", padding: "16px 0" }}>
               Loading…
             </p>
           ) : providers.length > 0 ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {providers.map((p) => (
-                <LiquidRing key={p.id} block radius={6} bg="var(--sf)">
+                <LiquidRing key={p.id} radius={6}>
                   <a
                     href={p.authorizeUrl}
                     onClick={(event) => startSignIn(event, p)}
                     className="btn-oauth"
-                    style={{ borderRadius: 6, width: "100%" }}
                   >
                     {p.id === "github" && <GitHubIcon />}
                     {p.id === "google" && <GoogleIcon />}
@@ -752,78 +709,15 @@ const HomeIcon = () => (
 
 // ── LiquidRing ────────────────────────────────────────────
 
-function LiquidRing({ children, bg, radius = 6, block, style, onAccent }: {
-  children: React.ReactNode;
-  bg?: string;
-  radius?: number;
-  block?: boolean;
-  style?: React.CSSProperties;
-  onAccent?: boolean;
-}) {
-  const Tag = block ? "div" : "span";
-  const InnerTag = block ? "div" : "span";
-
-  const gradient = onAccent
-    ? `conic-gradient(
-      from 0deg,
-      transparent 0%,
-      transparent 35%,
-      #000000 42%,
-      #ffffff 50%,
-      #000000 58%,
-      transparent 65%,
-      transparent 100%
-    )`
-    : `conic-gradient(
-      from 0deg,
-      transparent 0%,
-      transparent 35%,
-      #1a1a1a 42%,
-      #777777 50%,
-      #1a1a1a 58%,
-      transparent 65%,
-      transparent 100%
-    )`;
-
+function LiquidRing({ children, radius = 12 }: { children: React.ReactNode; radius?: number }) {
   return (
-    <Tag
-      className="liquid-ring"
-      style={{
-        display: block ? "block" : "inline-flex",
-        position: "relative",
-        borderRadius: radius + 2,
-        padding: 2,
-        overflow: "hidden",
-        background: bg ?? "transparent",
-        boxShadow: "var(--shadowFloat)",
-        transition: "box-shadow .4s ease",
-        ...style,
-      }}
-    >
-      <InnerTag className="ring-spin" style={{
-        position: "absolute",
-        top: "50%", left: "50%",
-        width: "150%",
-        height: block ? "150%" : "400%",
-        background: gradient,
-        transition: "opacity 0.4s ease",
-        animation: "liquidSpin 6s linear infinite",
-        pointerEvents: "none",
-        zIndex: 0,
-      }} />
-      <InnerTag className={onAccent ? "ring-glow ring-glow-accent" : "ring-glow"} style={{
-        position: "absolute",
-        inset: -2,
-        borderRadius: radius + 4,
-        background: onAccent ? "#ffffff" : "#1a1a1a",
-        filter: "blur(8px)",
-        transition: "opacity 0.4s ease",
-        pointerEvents: "none",
-      }} />
-      <InnerTag style={{ position: "relative", zIndex: 2, display: block ? "block" : "inline-flex", borderRadius: radius, overflow: "hidden", background: bg ?? "transparent", ...(block ? { height: "100%" } : {}) }}>
+    <div className="liquid-ring" style={{ borderRadius: radius + 2 }}>
+      <div className="ring-spin" />
+      <div className="ring-glow" style={{ borderRadius: radius + 4 }} />
+      <div className="ring-content" style={{ borderRadius: radius }}>
         {children}
-      </InnerTag>
-    </Tag>
+      </div>
+    </div>
   );
 }
 
@@ -909,10 +803,8 @@ function Shell({
                 {(user.name || user.email).charAt(0).toUpperCase()}
               </div>
             )}
-            <span className="dash-user-name" style={{ overflow: "hidden" }}>
-              <span style={{ fontFamily: "Inter, sans-serif", fontSize: 13, fontWeight: 500, color: "var(--tx)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
-                {user.name || user.email}
-              </span>
+            <span className="dash-user-name" style={{ fontFamily: "Inter, sans-serif", fontSize: 13, fontWeight: 500, color: "var(--tx)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {user.name || user.email}
             </span>
           </a>
           <button
@@ -921,7 +813,7 @@ function Shell({
               display: "flex", alignItems: "center", gap: 8, padding: "8px 16px",
               background: "none", border: "1px solid var(--bd)", borderRadius: 8,
               cursor: "pointer", color: "var(--txM)", fontFamily: "Inter, sans-serif",
-              fontSize: 12, transition: "border-color .3s, color .3s, transform .3s cubic-bezier(.34,1.56,.64,1)", width: "100%",
+              fontSize: 12, transition: "border-color .3s, color .3s", width: "100%",
             }}
             aria-label="Toggle theme"
           >
@@ -968,14 +860,10 @@ function GettingStartedCard() {
   ];
 
   return (
-    <div className="card rv" style={{ marginBottom: 32, padding: 32 }}>
+    <div className="card">
       <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 22, color: "var(--tx)", marginBottom: 4 }}>
         Get started with Tome
       </h3>
-      <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 24 }}>
-        Deploy your first documentation site in under 5 minutes.
-      </p>
-
       {/* Step indicators */}
       <div className="step-buttons" style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         {steps.map((s, i) => (
@@ -1068,50 +956,38 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
   };
 
   return (
-    <div className="rv">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 32 }}>
-        <div>
-          <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
-            Your Projects
-          </h1>
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", maxWidth: 460 }}>
-            Manage your documentation sites. Each project is deployed to a global CDN with instant updates.
-          </p>
-          {user.needsEmailCheck && <p role="status">
-            To see shared projects, sign out and sign in with an account that verifies {user.email}.
-            Your saved deploy token still works for your own projects.
-          </p>}
-        </div>
+    <div>
+      <div style={{ marginBottom: 32 }}>
+        <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
+          Your Projects
+        </h1>
+        {user.needsEmailCheck && <p role="status">
+          To see shared projects, sign out and sign in with an account that verifies {user.email}.
+          Your saved deploy token still works for your own projects.
+        </p>}
       </div>
 
       {list.notice}
       {!projects ? null : projects.length === 0 ? (
-        <>
-          <GettingStartedCard />
-          <div className="card" style={{ textAlign: "center", padding: 48 }}>
-            <p style={{ fontFamily: '"Cormorant Garamond", serif', fontStyle: "italic", fontSize: 20, color: "var(--tx)", marginBottom: 12 }}>No projects yet</p>
-            <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>
-              Deploy your first docs site with <code style={{ fontFamily: '"Fira Code", monospace', background: "var(--cdBg)", padding: "2px 6px", borderRadius: 4, fontSize: 12 }}>tome deploy</code>
-            </p>
-          </div>
-        </>
+        <GettingStartedCard />
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%), 1fr))", gap: 20 }}>
+        <div className="project-grid">
           {projects.map((p) => p.shared ? (
-            <a className="card" key={p.slug} href={`${BASE}/project/${p.slug}/editor`}
-              style={{ padding: 24, color: "var(--tx)", overflowWrap: "anywhere", textDecoration: "none" }}>
-              <small style={{ color: "var(--txM)" }}>Shared</small>
-              <h3>{p.name}</h3>
-              <span style={{ color: "var(--coral)" }}>Open editor →</span>
-            </a>
+            <LiquidRing key={p.slug}>
+              <a className="project-card" href={`${BASE}/project/${p.slug}/editor`}>
+                <small style={{ color: "var(--txM)" }}>Shared</small>
+                <h3>{p.name}</h3>
+                <span className="action-link">Open editor →</span>
+              </a>
+            </LiquidRing>
           ) : (
-            <LiquidRing key={p.id} block radius={12} bg="var(--sf)">
+            <LiquidRing key={p.id}>
               <div className="project-card">
                 {/* Deployment Preview */}
                 <div style={{
                   width: "100%", height: 160, borderRadius: 8, overflow: "hidden",
                   border: "1px solid var(--bd)", marginBottom: 16, position: "relative",
-                  background: "var(--bgAlt, var(--cdBg))",
+                  background: "var(--cdBg)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                 }}>
                   {/* Branded placeholder */}
@@ -1134,8 +1010,8 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                     <a className="project-link" aria-label={`View details for ${p.slug}`} href={`${BASE}/project/${p.slug}`}
                       onClick={e => { e.preventDefault(); navigate(`/project/${p.slug}`); }} />
                     <button
-                      className="btn-ghost btn-sm"
-                      style={{ color: "var(--red)", fontSize: 11, padding: "3px 10px", borderRadius: 4 }}
+                      className="btn-ghost btn-sm btn-danger"
+                      style={{ fontSize: 11, padding: "3px 10px", borderRadius: 4 }}
                       onClick={() => deleteProject(p.slug)}
                       disabled={!!deleting || list.loading}
                       title="Delete project"
@@ -1145,20 +1021,10 @@ function ProjectsPage({ token, user }: { token: string; user: User }) {
                   </div>
                 </div>
                 {deleteError?.slug === p.slug && <p role="alert">{deleteError.message}</p>}
-                {/* Stats row */}
-                <div style={{ display: "flex", gap: 24, marginBottom: 16 }}>
-                  <div>
-                    <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Files</div>
-                    <div style={{ fontFamily: "Inter, sans-serif", fontSize: 18, fontWeight: 600, color: "var(--tx)" }}>{p.fileCount.toLocaleString()}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Size</div>
-                    <div style={{ fontFamily: "Inter, sans-serif", fontSize: 18, fontWeight: 600, color: "var(--tx)" }}>{formatBytes(p.totalSize)}</div>
-                  </div>
-                </div>
+                <p className="project-stats">{formatProjectStats(p)}</p>
 
                 {/* Footer */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 16, borderTop: "1px solid var(--bd)" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "space-between", alignItems: "center", paddingTop: 16, borderTop: "1px solid var(--bd)" }}>
                   <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--txM)", display: "flex", alignItems: "center", gap: 6 }}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
                     Last update: {timeAgo(p.lastDeployAt)}
@@ -1475,7 +1341,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   const activeDeployment = deployments?.find((d) => d.status === "live");
 
   return (
-    <div className="rv dash-project">
+    <div className="dash-project">
       {/* Breadcrumb */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24, fontFamily: "Inter, sans-serif", fontSize: 13 }}>
         <a href={`${BASE}/`} onClick={(e) => { e.preventDefault(); navigate("/"); }} className="back-link">
@@ -1491,6 +1357,12 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: 42, color: "var(--tx)", marginBottom: 8, letterSpacing: "-0.02em" }}>
             {slug}
           </h1>
+          {deployments && !shared && (
+            <p className="project-stats">
+              {activeDeployment && <span aria-hidden="true" style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--green)", marginRight: 8 }} />}
+              {activeDeployment ? `Live · ${formatProjectStats(activeDeployment)}` : "Offline"}
+            </p>
+          )}
         </div>
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <button className="btn-ghost" style={{ minHeight: 44, padding: "10px 20px", fontSize: 13 }}
@@ -1518,37 +1390,6 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           )}
         </div>
       </div>
-
-      {/* Stat Cards */}
-      {deployments && !shared && <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 40 }}>
-        <LiquidRing block radius={12} bg="var(--sf)">
-          <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Current Status</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: activeDeployment ? "var(--green)" : "var(--txM)" }} />
-              <span style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 24, fontWeight: 400, color: "var(--tx)" }}>
-                {activeDeployment ? "Live" : "Offline"}
-              </span>
-            </div>
-          </div>
-        </LiquidRing>
-        <LiquidRing block radius={12} bg="var(--sf)">
-          <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Total Assets</div>
-            <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 24, fontWeight: 400, color: "var(--tx)" }}>
-              {(activeDeployment?.fileCount ?? 0).toLocaleString()} <span style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>Files</span>
-            </div>
-          </div>
-        </LiquidRing>
-        <LiquidRing block radius={12} bg="var(--sf)">
-          <div style={{ textAlign: "left", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Total Size</div>
-            <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 24, fontWeight: 400, color: "var(--tx)" }}>
-              {formatBytes(activeDeployment?.totalSize ?? 0)}
-            </div>
-          </div>
-        </LiquidRing>
-      </div>}
 
       {/* Analytics Summary */}
       {summary.notice}
@@ -1579,13 +1420,13 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           {analyticsTab === "overview" && (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 16 }}>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
                     {analytics.totalPageViews.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Page Views</div>
                 </div>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
                     {analytics.uniqueVisitors.toLocaleString()}
                   </div>
@@ -1621,7 +1462,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           {analyticsTab === "search" && (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 16 }}>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
                     {analytics.totalSearches.toLocaleString()}
                   </div>
@@ -1661,19 +1502,19 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           {analyticsTab === "feedback" && (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 16 }}>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--green)" }}>
                     {analytics.thumbsUp.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Thumbs Up</div>
                 </div>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--red)" }}>
                     {analytics.thumbsDown.toLocaleString()}
                   </div>
                   <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 4 }}>Thumbs Down</div>
                 </div>
-                <div className="stat-card" style={{ textAlign: "left", padding: 24 }}>
+                <div className="card">
                   <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 32, fontWeight: 300, color: "var(--tx)" }}>
                     {(analytics.thumbsUp + analytics.thumbsDown).toLocaleString()}
                   </div>
@@ -1777,7 +1618,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {!shared && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Password Protection</h3>
         {project.notice}
-        {passwordEnabled !== undefined && <div className="card" style={{ padding: 24 }}>
+        {passwordEnabled !== undefined && <div className="card">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <div>
               <p style={{ fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: 14, color: "var(--tx)", marginBottom: 4 }}>Require password to access site</p>
@@ -1846,7 +1687,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {github.data !== null && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>GitHub Integration</h3>
         {github.notice}
-        {github.data && <div className="card" style={{ padding: 24 }}>
+        {github.data && <div className="card">
           {githubConnected ? (
             <div>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
@@ -1932,7 +1773,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {user.plan === "team" && owned && sso.data !== undefined && (
         <div style={{ marginBottom: 40 }}>
           <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Single Sign-On (SSO)</h3>
-          <form onSubmit={e => { e.preventDefault(); void saveSso(); }} className="card" style={{ padding: 24 }}>
+          <form onSubmit={e => { e.preventDefault(); void saveSso(); }} className="card">
             {ssoType === "saml" && (
               <p>SAML sign-in is disabled. The site remains private. Configure OIDC to restore sign-in.</p>
             )}
@@ -1980,7 +1821,7 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
 
       {roles !== null && <div style={{ marginBottom: 40 }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
-        <div className="card" style={{ padding: 24 }}>
+        <div className="card">
           <p>Viewers can read an SSO site. Editors, admins and owners can use the editor. Adding the first member limits SSO access to the project creator and listed members.</p>
           <div role="status">{roleStatus}</div>
           {roleError && <p role="alert" style={{ color: "var(--red)" }}>{roleError}</p>}
@@ -2005,8 +1846,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
                   </span>
                   <span role="cell">
                     <button
-                      className="btn-ghost btn-sm"
-                      style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 44, borderRadius: 4 }}
+                      className="btn-ghost btn-sm btn-danger"
+                      style={{ fontSize: 11, padding: "4px 12px", minHeight: 44, borderRadius: 4 }}
                       disabled={!project.data || changingRole || members.loading || !!members.error || sso.data === undefined || ssoSaving} onClick={() => changeRole(r.email)}
                     >
                       Remove
@@ -2056,14 +1897,14 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
       {/* Danger Zone */}
       {owned && <div style={{ paddingTop: 24, borderTop: "1px solid var(--bd)" }}>
         <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--red)", marginBottom: 16 }}>Danger Zone</h3>
-        <div className="card dash-danger-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderColor: "color-mix(in srgb, var(--red) 30%, transparent)", padding: 20 }}>
+        <div className="card dash-danger-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
             <p style={{ fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: 14, color: "var(--tx)", marginBottom: 4 }}>Delete this project</p>
             <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)" }}>Permanently removes all deployments, files, and custom domains.</p>
           </div>
           <button
-            className="btn-ghost btn-sm"
-            style={{ color: "var(--red)", borderColor: "color-mix(in srgb, var(--red) 30%, transparent)", whiteSpace: "nowrap", borderRadius: 4 }}
+            className="btn-ghost btn-sm btn-danger"
+            style={{ whiteSpace: "nowrap", borderRadius: 4 }}
             disabled={deleting}
             onClick={deleteProject}
           >
@@ -2141,16 +1982,10 @@ function BillingPage({ token, user }: { token: string; user: User }) {
   const nextPlan = nextPlanKey ? PLANS[nextPlanKey] : null;
 
   return (
-    <div className="rv">
-      {/* Header */}
-      <div style={{ marginBottom: 32 }}>
-        <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
-          Billing & Subscription
-        </h1>
-        <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>
-          Manage your subscription tier and billing from one central hub.
-        </p>
-      </div>
+    <div>
+      <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 32 }}>
+        Billing & Subscription
+      </h1>
 
       {/* Alerts */}
       {success && (
@@ -2167,21 +2002,10 @@ function BillingPage({ token, user }: { token: string; user: User }) {
       {/* Two-column layout */}
       <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 20, alignItems: "start" }}>
         {/* Left: Current Plan */}
-        <LiquidRing block radius={12} bg="var(--sf)">
-        <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
+        <div className="card">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-            <div>
-              <span style={{
-                fontFamily: "Inter, sans-serif", fontSize: 10, fontWeight: 600,
-                textTransform: "uppercase", letterSpacing: "0.5px",
-                padding: "4px 10px", borderRadius: 4,
-                background: "color-mix(in srgb, var(--green) 10%, transparent)", color: "var(--green)",
-              }}>
-                Active
-              </span>
-              <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 28, fontWeight: 500, color: "var(--tx)", marginTop: 12 }}>
-                {plan.name}
-              </div>
+            <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 28, fontWeight: 500, color: "var(--tx)" }}>
+              {plan.name}
             </div>
             <div style={{ textAlign: "right" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 2 }}>
@@ -2215,43 +2039,30 @@ function BillingPage({ token, user }: { token: string; user: User }) {
             </div>
           )}
         </div>
-        </LiquidRing>
 
         {/* Right column */}
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {/* Upgrade card (if not on highest tier) */}
           {nextPlan && (
-            <LiquidRing block radius={12} bg="var(--coralBtn)" onAccent>
-            <div className="card-accent" style={{ padding: 28, background: "var(--coralBtn)", color: "#fff", borderRadius: 12 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.5">
-                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                </svg>
-                <span style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 500 }}>
-                  {nextPlan.name}
-                </span>
+            <div className="card card-accent">
+              <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 500, marginBottom: 12 }}>
+                {nextPlan.name}
               </div>
-              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, opacity: 0.85, lineHeight: 1.5, marginBottom: 20 }}>
+              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, lineHeight: 1.5, marginBottom: 20 }}>
                 Unlock more with {nextPlan.name}: {nextPlan.features.slice(0, 2).join(", ")}, and more.
               </p>
               <button
                 onClick={() => handleCheckout(nextPlanKey!)}
                 disabled={loading}
                 className="btn-ghost btn-on-accent"
-                style={{
-                  width: "100%", padding: "12px 24px", color: "#fff",
-                  borderColor: "rgba(255,255,255,0.4)", borderRadius: 6, fontSize: 14,
-                }}
               >
                 {loading ? "Redirecting..." : `Upgrade to ${nextPlan.name} · ${nextPlan.price}`}
               </button>
             </div>
-            </LiquidRing>
           )}
 
           {/* All plans comparison */}
-          <LiquidRing block radius={12} bg="var(--sf)">
-          <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
+          <div className="card">
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--txM)", marginBottom: 16 }}>
               All Plans
             </div>
@@ -2274,27 +2085,8 @@ function BillingPage({ token, user }: { token: string; user: User }) {
               </div>
             ))}
           </div>
-          </LiquidRing>
 
-          {/* Billing support */}
-          <LiquidRing block radius={12} bg="var(--sf)">
-          <div style={{ padding: 20, display: "flex", alignItems: "center", gap: 14, background: "var(--sf)", borderRadius: 12 }}>
-            <div style={{
-              width: 36, height: 36, borderRadius: 8, background: "var(--coralD)",
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" strokeWidth="1.5">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-            </div>
-            <div>
-              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 14, fontWeight: 500, color: "var(--tx)" }}>Billing Support</div>
-              <a href="mailto:support@tome.center" className="action-link">
-                Contact support →
-              </a>
-            </div>
-          </div>
-          </LiquidRing>
+          <a href="mailto:support@tome.center" className="action-link">Contact support →</a>
         </div>
       </div>
     </div>
@@ -2327,22 +2119,15 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
   };
 
   return (
-    <div className="rv">
-      {/* Header */}
-      <div style={{ marginBottom: 32 }}>
-        <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 8 }}>
-          Account Settings
-        </h1>
-        <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>
-          Manage your profile and developer credentials.
-        </p>
-      </div>
+    <div>
+      <h1 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 32, color: "var(--tx)", marginBottom: 32 }}>
+        Account Settings
+      </h1>
 
       {/* Two-column: Profile + API Token */}
       <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 20, marginBottom: 20 }}>
         {/* Profile Card */}
-        <LiquidRing block radius={12} bg="var(--sf)">
-        <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
+        <div className="card">
           <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 24 }}>
             {user.avatarUrl ? (
               <img src={user.avatarUrl} alt="" style={{ width: 64, height: 64, borderRadius: 12, border: "2px solid var(--bd)" }} />
@@ -2357,18 +2142,9 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
               </div>
             )}
             <div style={{ flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <span style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 500, color: "var(--tx)" }}>
-                  {user.name || user.email}
-                </span>
-                <span style={{
-                  fontFamily: "Inter, sans-serif", fontSize: 10, fontWeight: 600, textTransform: "uppercase",
-                  letterSpacing: "0.5px", padding: "4px 10px", borderRadius: 4,
-                  background: "var(--coralD)", color: "var(--coral)", border: "1px solid var(--coral)",
-                }}>
-                  {plan.name}
-                </span>
-              </div>
+              <span style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 500, color: "var(--tx)" }}>
+                {user.name || user.email}
+              </span>
               {user.name && (
                 <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginTop: 4 }}>{user.email}</p>
               )}
@@ -2376,26 +2152,23 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
           </div>
 
           {/* Info grid */}
-          <div className="dash-settings-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 24 }}>
-            <div>
-              <div style={labelStyle}>Email Address</div>
-              <div style={valueStyle}>{user.email}</div>
-            </div>
-            <div>
-              <div style={labelStyle}>Plan</div>
-              <div style={valueStyle}>{plan.name} · {plan.price}</div>
-            </div>
+          <div className="dash-settings-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
             <div>
               <div style={labelStyle}>Member Since</div>
               <div style={valueStyle}>{new Date(user.createdAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</div>
             </div>
+            <div>
+              <div style={labelStyle}>Plan</div>
+              <div style={valueStyle}>{plan.name} · {plan.price}</div>
+              <a href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} className="action-link">
+                Manage plan →
+              </a>
+            </div>
           </div>
         </div>
-        </LiquidRing>
 
         {/* API Credentials Card */}
-        <LiquidRing block radius={12} bg="var(--sf)">
-        <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
+        <div className="card">
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
@@ -2428,42 +2201,15 @@ function SettingsPage({ user, token, onLogout }: { user: User; token: string; on
             For security, never share your tokens in client-side code.
           </p>
         </div>
-        </LiquidRing>
       </div>
 
-      {/* Bottom row: Plan + Danger Zone */}
-      <div className="dash-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-        {/* Active Plan */}
-        <LiquidRing block radius={12} bg="var(--coralBtn)" onAccent>
-        <div className="card-accent" style={{ padding: 28, background: "var(--coralBtn)", color: "#fff", borderRadius: 12 }}>
-          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.5px", color: "rgba(255,255,255,0.9)", marginBottom: 8 }}>Active Plan</div>
-          <div style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 28, fontWeight: 400, marginBottom: 4 }}>
-            {plan.name}
-          </div>
-          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 14, opacity: 0.8 }}>
-            {plan.price}
-          </div>
-          <a href={`${BASE}/billing`} onClick={(e) => { e.preventDefault(); navigate("/billing"); }} className="action-link-white">
-            Manage plan →
-          </a>
-        </div>
-        </LiquidRing>
-
-        {/* Danger Zone */}
-        <LiquidRing block radius={12} bg="var(--sf)">
-        <div style={{ padding: 28, background: "var(--sf)", borderRadius: 12 }}>
-          <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--red)", marginBottom: 12 }}>
-            Danger Zone
-          </div>
-          <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBottom: 16, lineHeight: 1.5 }}>
-            Sign out of your account. Your projects and data will remain intact.
-          </p>
-          <button className="btn-ghost btn-danger" onClick={onLogout} style={{ padding: "8px 20px", fontSize: 13, borderRadius: 6 }}>
-            Sign Out
-          </button>
-        </div>
-        </LiquidRing>
-      </div>
+      <section className="card">
+        <h2 style={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 500 }}>Sign out</h2>
+        <p style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--txM)", marginBlock: "8px 16px" }}>
+          Your projects and data will remain intact.
+        </p>
+        <button className="btn-ghost" onClick={onLogout}>Sign out</button>
+      </section>
     </div>
   );
 }
@@ -2610,7 +2356,7 @@ export function App() {
               }}>Try again</button>
             </div>
           ) : (
-              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>
+              <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)" }}>Loading…</p>
           )}
         </div>
       </>
