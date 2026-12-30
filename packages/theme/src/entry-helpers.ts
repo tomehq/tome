@@ -88,13 +88,14 @@ export function resolveInitialPageId(
     if (hashId && routes.some(r => r.id === hashId)) return hashId;
   }
 
-  return pathnameToPageIdFn(pathname, basePath, routes) ?? routes[0]?.id ?? "index";
+  return pathnameToPageIdFn(pathname, basePath, routes) ??
+    routes.find(route => !route.frontmatter?.hidden)?.id ?? "index";
 }
 
 // ── PAGE LOADER ──────────────────────────────────────────
 export interface RouteWithMeta extends MinimalRoute {
   isMdx?: boolean;
-  frontmatter?: { title: string; description?: string; toc?: boolean; type?: string };
+  frontmatter?: MinimalRoute["frontmatter"] & { title: string; description?: string; toc?: boolean; type?: string };
 }
 
 export async function loadPage(

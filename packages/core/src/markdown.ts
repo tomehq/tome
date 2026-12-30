@@ -11,7 +11,7 @@ import remarkRehype from "remark-rehype";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeStringify from "rehype-stringify";
-import matter from "gray-matter";
+import { readFrontmatter } from "./frontmatter.js";
 import {
   bundledLanguages, createHighlighter, isSpecialLang,
   type BundledLanguage, type Highlighter, type SpecialLanguage,
@@ -589,7 +589,7 @@ export async function processMarkdown(
   onTree?: (tree: Root, lineOffset: number) => void,
 ): Promise<ProcessedPage> {
   // Extract frontmatter
-  const { data, content } = matter(source);
+  const { data, content } = readFrontmatter(source, filePath);
 
   // Validate frontmatter (TOM-10)
   const validated = validateFrontmatter(data as Record<string, unknown>, filePath);

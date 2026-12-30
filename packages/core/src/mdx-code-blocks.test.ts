@@ -212,7 +212,9 @@ it("keeps titles in CodeGroup tabs and plain code in search and downloads", asyn
   expect(html).toContain(">Code</button>");
   expect(html).not.toContain("tome-code-title");
   expect(html).toContain("tome-line-highlight");
-  expect(html).not.toContain("echo");
+  expect(html.match(/echo/g)).toHaveLength(1);
+  const closedPanel = html.match(/<strong>bash<\/strong>([\s\S]*?)<\/pre>/)?.[1];
+  expect(closedPanel).toMatch(/<code><span class="line"><span[^>]*>echo<\/span><span[^>]*> hello<\/span><\/span><\/code>$/);
   expect(html).toContain('data-code-label="demo.js"');
   expect(extractMdxText(source)).toMatchObject({
     text: "const x = 1;\n\necho hello\n\nplain text",

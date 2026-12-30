@@ -26,6 +26,13 @@ describe("runPagefind", () => {
     );
   });
 
+  it("uses a single search index on multilingual sites", () => {
+    runPagefind("/tmp/out", "/tmp/root", true);
+    expect(mockedExecFileSync.mock.calls[0][1]).toEqual([
+      "pagefind", "--site", "/tmp/out", "--output-subdir", "_pagefind", "--force-language", "en",
+    ]);
+  });
+
   it("passes shell: false on non-Windows platforms", () => {
     const original = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });

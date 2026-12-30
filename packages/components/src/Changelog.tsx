@@ -1,3 +1,4 @@
+import { useStaticContent } from "./StaticContent.js";
 import { useState } from "react";
 
 // ── TYPES ────────────────────────────────────────────────
@@ -39,7 +40,8 @@ export interface ChangelogTimelineProps {
 
 export function ChangelogTimeline({ entries, initialLimit }: ChangelogTimelineProps) {
   const [showAll, setShowAll] = useState(!initialLimit);
-  const visible = showAll ? entries : entries.slice(0, initialLimit || entries.length);
+  const initial = useStaticContent();
+  const visible = showAll || initial ? entries : entries.slice(0, initialLimit || entries.length);
 
   if (entries.length === 0) {
     return (
@@ -60,6 +62,7 @@ export function ChangelogTimeline({ entries, initialLimit }: ChangelogTimelinePr
       {visible.map((entry, i) => (
         <div
           key={entry.version}
+          className={!showAll && i >= (initialLimit ?? entries.length) ? "tome-static" : undefined}
           data-testid={`changelog-entry-${entry.version}`}
           style={{ position: "relative", paddingLeft: 44, paddingBottom: i < visible.length - 1 ? 32 : 0 }}
         >

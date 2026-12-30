@@ -20,10 +20,13 @@ import { recmaSandbox } from "./recma-sandbox.js";
 import { providerScript } from "./analytics-client.js";
 import { getGitLastUpdated } from "./git-dates.js";
 import { parseChangelog } from "./changelog.js";
-import matter from "gray-matter";
+import { readFrontmatter } from "./frontmatter.js";
 import { buildChatIndex, collectPassages, pageScope } from "./chat-index.js";
 import { serveChat } from "./chat-dev.js";
-import { extractMdxText, mdxHeadings } from "./mdx-text.js";
+import { checkRemoteMdx, extractMdxText, mdxHeadings } from "./mdx-text.js";
+
+import { withRenderer } from "./renderer.js";
+import { articleTag, emitPages, escapeHtml, firstPaint, homeRoute, isRemoteMdx, scriptJson } from "./static-pages.js";
 
 // Offsets refer to the published Markdown, which can differ from the MDX source.
 // Keep only boundaries and anchors, so the manifest stores the text just once.
@@ -37,16 +40,12 @@ function headingOffsets(markdown: string) {
   );
 }
 
-function escapeHtml(text: string) {
-  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
-
 function readMdxText(route: PageRoute, onTree?: (tree: Root) => void) {
   try {
     const source = readFileSync(route.absolutePath, "utf-8");
     const page = extractMdxText(source, onTree);
     // Route discovery may have inferred the title from an H1 containing JSX.
-    const title = matter(source).data.title || page.title || basename(route.filePath, ".mdx");
+    const title = readFrontmatter(source, route.filePath).data.title || page.title || basename(route.filePath, ".mdx");
     return { ...page, title };
   } catch (error) {
     throw new Error(`[tome] Failed to read MDX page ${route.filePath}: ${error instanceof Error ? error.message : error}`, { cause: error });
@@ -203,6 +202,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   let apiManifest: ApiManifest | null = null;
   let asyncApiManifest: AsyncApiManifest | null = null;
   let isDevMode = false;
+  let custom404 = false;
 
   // Cache processed pages (HTML only — MDX pages are loaded directly by Vite)
   const pageCache = new Map<string, ProcessedPage>();
@@ -212,6 +212,9 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   const gitDates = new Map<string, string>();
   // TOM-57: Resolved markdown plugins
   let resolvedPlugins: MarkdownPluginOptions | undefined;
+
+  let tomeVersion = "0.0.0";
+  let renderIndex: ((html: string) => string) | undefined;
 
   function pageHead() {
     return [providerScript(config.analytics || undefined), ...collectHeadTags(config.tomePlugins ?? [])]
@@ -308,6 +311,9 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
         // Write remote page to temp directory so existing pipeline can process it
         const fileName = (page.id || "index") + "." + page.format;
+        if (fileName.split(/[\\/]/).includes("..")) throw new Error(`Invalid remote page path: ${fileName}`);
+        const { data, content } = readFrontmatter(page.content, fileName);
+        if (page.format === "mdx") checkRemoteMdx(page.content, fileName);
         const filePath = join(remoteDir, fileName);
         const fileDir = join(remoteDir, ...fileName.split("/").slice(0, -1));
         mkdirSync(fileDir, { recursive: true });
@@ -320,44 +326,25 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         }
         const urlPath = id === "" || id === "index" ? "/" : `/${id}`;
 
-        // Extract title from frontmatter or first heading
-        let title = "Untitled";
-        try {
-          const { data, content } = matter(page.content);
-          if (data.title) {
-            title = data.title;
-          } else {
-            const m = content.match(/^#\s+(.+)$/m);
-            if (m) title = m[1].trim();
-          }
+        const title = data.title || content.match(/^#\s+(.+)$/m)?.[1].trim() || "Untitled";
 
-          routes.push({
-            id: id || "index",
-            filePath: `__remote__/${fileName}`,
-            absolutePath: filePath,
-            urlPath,
-            frontmatter: {
-              title,
-              description: data.description,
-              icon: data.icon,
-              sidebarTitle: data.sidebarTitle,
-              hidden: data.hidden ?? false,
-              tags: data.tags,
-              badge: data.badge,
-              draft: data.draft ?? false,
-            } as any,
-            isMdx: page.format === "mdx",
-          });
-        } catch {
-          routes.push({
-            id: id || "index",
-            filePath: `__remote__/${fileName}`,
-            absolutePath: filePath,
-            urlPath,
-            frontmatter: { title, hidden: false } as any,
-            isMdx: page.format === "mdx",
-          });
-        }
+        routes.push({
+          id: id || "index",
+          filePath: `__remote__/${fileName}`,
+          absolutePath: filePath,
+          urlPath,
+          frontmatter: {
+            title,
+            description: data.description,
+            icon: data.icon,
+            sidebarTitle: data.sidebarTitle,
+            hidden: data.hidden ?? false,
+            tags: data.tags,
+            badge: data.badge,
+            draft: data.draft ?? false,
+          } as any,
+          isMdx: page.format === "mdx",
+        });
       }
     }
 
@@ -491,7 +478,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
   // letting @mdx-js/rollup handle the JSX compilation separately.
   function getMdxMeta(route: PageRoute) {
     const source = readFileSync(route.absolutePath, "utf-8");
-    const { data, content } = matter(source);
+    const { data, content } = readFrontmatter(source, route.filePath);
 
     let title = data.title as string | undefined;
     if (!title) {
@@ -540,6 +527,37 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
     return buildChatIndex(config, getSiteAddress(config).basePath, pages.filter(r => r.page.markdown), passages);
   }
 
+  function stripPrivateEnv(resolved: { env?: Record<string, unknown> }) {
+    if (config.ai && resolved.env) delete resolved.env[config.ai.apiKeyEnv];
+  }
+
+  function applyHead(html: string) {
+    const head = /<head\b[^>]*>/i;
+    const result = html.replace(head, tag => tag + "\n" + firstPaint(config));
+    if (!config?.sandbox?.enabled) return result;
+    const scriptSrc = ["'self'", "'unsafe-inline'"];
+    const connectSrc = ["'self'", "https://cdn.jsdelivr.net"];
+    if (config.analytics && config.analytics.key && config.analytics.provider === "plausible") {
+      scriptSrc.push("https://plausible.io");
+      connectSrc.push("https://plausible.io");
+    } else if (config.analytics && config.analytics.key && config.analytics.provider === "posthog") {
+      scriptSrc.push("https://us-assets.i.posthog.com");
+      connectSrc.push("https://us.i.posthog.com", "https://us-assets.i.posthog.com");
+    }
+    const csp = [
+      `default-src 'self'`,
+      `script-src ${scriptSrc.join(" ")}`,
+      `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`,
+      `font-src 'self' https://fonts.gstatic.com`,
+      `img-src 'self' data: https:`,
+      `connect-src ${connectSrc.join(" ")}`,
+    ].join("; ");
+    return result.replace(
+      head,
+      tag => `${tag}\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`
+    );
+  }
+
   // ── CORE PLUGIN ────────────────────────────────────────
   const corePlugin: Plugin = {
     name: "vite-plugin-tome",
@@ -554,7 +572,6 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       }
 
       // Inject version at build time
-      let tomeVersion = "0.0.0";
       try {
         const pluginDir = new URL(".", import.meta.url);
         // Walk up from src/ or dist/ to find package.json
@@ -575,15 +592,21 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
 
     async configResolved(resolvedConfig: any) {
       isDevMode = resolvedConfig?.command === "serve";
+      custom404 = !!resolvedConfig?.publicDir && resolvedConfig.build?.copyPublicDir !== false &&
+        existsSync(join(resolvedConfig.publicDir, "404.html"));
       await loadAll();
       // Vite otherwise exposes variables prefixed with VITE_ to browser modules.
-      if (config.ai && resolvedConfig?.env) delete resolvedConfig.env[config.ai.apiKeyEnv];
+      stripPrivateEnv(resolvedConfig);
       options.onSiteResolved?.(config, siteRoutes());
     },
 
     // Sandbox CSP: inject Content-Security-Policy meta tag when sandbox is enabled
     transformIndexHtml(html) {
-      let result = html;
+      // Older starters link a second, render-blocking stylesheet in index.html.
+      let result = html.replace(/<link\b[^>]*href=["']https:\/\/fonts\.googleapis\.com\/css2?\?[^>]*>/gi, tag =>
+        /\brel=["']stylesheet["']/i.test(tag) && !/\b(media|onload)=/i.test(tag)
+          ? tag.replace(/^<link/i, `<link media="print" onload="this.media='all'"`)
+          : tag);
 
       result = result.replace("</head>", () => pageHead() + "\n</head>");
 
@@ -593,33 +616,17 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       result = result.replace('</head>', () => `${llmsLink}\n${faviconTag(config, basePath)}\n</head>`);
 
       // Inject WebSite JSON-LD schema into the main index.html
-      result = result.replace(
+      const home = homeRoute(siteRoutes());
+      if (!home?.frontmatter.hidden) result = result.replace(
         "</head>",
-        `<script type="application/ld+json">${JSON.stringify(websiteSchema(config, siteUrl))}</script>\n</head>`
+        () => `<script type="application/ld+json">${scriptJson(websiteSchema(config, siteUrl))}</script>\n</head>`
       );
 
-      if (!config?.sandbox?.enabled) return result;
-      const scriptSrc = ["'self'", "'unsafe-inline'"];
-      const connectSrc = ["'self'", "https://cdn.jsdelivr.net"];
-      if (config.analytics && config.analytics.key && config.analytics.provider === "plausible") {
-        scriptSrc.push("https://plausible.io");
-        connectSrc.push("https://plausible.io");
-      } else if (config.analytics && config.analytics.key && config.analytics.provider === "posthog") {
-        scriptSrc.push("https://us-assets.i.posthog.com");
-        connectSrc.push("https://us.i.posthog.com", "https://us-assets.i.posthog.com");
-      }
-      const csp = [
-        `default-src 'self'`,
-        `script-src ${scriptSrc.join(" ")}`,
-        `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`,
-        `font-src 'self' https://fonts.gstatic.com`,
-        `img-src 'self' data: https:`,
-        `connect-src ${connectSrc.join(" ")}`,
-      ].join("; ");
-      return result.replace(
-        "<head>",
-        `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`
-      );
+      if (!isDevMode && renderIndex) result = renderIndex(result);
+      const htmlWithHead = applyHead(result);
+      return /<meta\b[^>]*\bcharset\s*=/i.test(htmlWithHead)
+        ? htmlWithHead
+        : htmlWithHead.replace(/<head\b[^>]*>/i, tag => tag + '<meta charset="utf-8">');
     },
 
     configureServer(srv) {
@@ -755,7 +762,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
       return null;
     },
 
-    async load(id) {
+    async load(id, options) {
       // Serve config as virtual module
       if (id === RESOLVED_CONFIG) {
         return `export default ${JSON.stringify(getBrowserConfig(config))};`;
@@ -776,7 +783,7 @@ export default function tomePlugin(options: TomePluginOptions = {}): Plugin[] {
         const versioningData = config.versioning
           ? { current: config.versioning.current, versions: config.versioning.versions }
           : null;
-        const i18nData = config.i18n && config.i18n.locales.length > 1
+        const i18nData = config.i18n
           ? {
               defaultLocale: config.i18n.defaultLocale,
               locales: config.i18n.locales,
@@ -870,6 +877,13 @@ export default { ${exportNames.join(", ")} };
         const route = routes.find((r) => r.id === pageId);
         if (!route) return `export default null;`;
 
+        if (options?.ssr && isRemoteMdx(route)) {
+          // Never import remote authors' modules into the build process.
+          const { title, text } = readMdxText(route);
+          const html = `<div style="white-space:pre-wrap">${escapeHtml(text)}</div>`;
+          return `export default ${JSON.stringify({ html, headings: [], frontmatter: { ...route.frontmatter, title } })};`;
+        }
+
         if (route.isMdx) {
           // TOM-8: MDX pages — emit virtual module that re-exports from the real file.
           // @mdx-js/rollup will transform the .mdx file to a React component.
@@ -887,7 +901,7 @@ export default { ${exportNames.join(", ")} };
         // TOM-49: Changelog page type — also export parsed changelog entries
         if (route.frontmatter.type === "changelog") {
           const source = readFileSync(route.absolutePath, "utf-8");
-          const { content } = matter(source);
+          const { content } = readFrontmatter(source, route.filePath);
           const changelogEntries = parseChangelog(content);
           return `
             export const isChangelog = true;
@@ -915,7 +929,8 @@ export default { ${exportNames.join(", ")} };
 
       const { basePath: bp, siteUrl, hasBaseUrl } = getSiteAddress(config);
       const searchEndpoint = `${bp}/_pagefind/pagefind.js`;
-      const visibleRoutes = await visiblePages();
+      const pages = await Promise.all(siteRoutes().map(readPageContent));
+      const visibleRoutes = pages.filter(route => !route.frontmatter.hidden);
 
       const mcpEnabled = config.mcp?.enabled !== false;
       if (mcpEnabled) {
@@ -1046,111 +1061,71 @@ export default { ${exportNames.join(", ")} };
         }
       }
 
-      // ── Per-page HTML shells for Pagefind indexing + static hosting ──
-      // Each page gets a lightweight HTML file that:
-      // 1. Contains page text in data-pagefind-body for search indexing
-      // 2. Loads the SPA entry point so client-side routing takes over
-
-      // Find the main entry JS + CSS assets from the bundle
-      let entryJs = "";
-      let entryCss = "";
-      if (bundle) {
-        for (const fileName of Object.keys(bundle)) {
-          const chunk = bundle[fileName];
-          if (chunk.type === "chunk" && chunk.isEntry) {
-            entryJs = fileName;
-          }
-          if (chunk.type === "asset" && fileName.endsWith(".css")) {
-            entryCss = fileName;
-          }
+      const assets = Object.values(bundle || {});
+      const entry = assets.find(chunk => chunk.type === "chunk" && chunk.isEntry);
+      const hasApp = assets.some(chunk => chunk.type === "chunk" && chunk.moduleIds?.includes(RESOLVED_PAGE_LOADER));
+      const pageChunks = new Map<string, string>();
+      for (const chunk of assets) {
+        if (chunk.type !== "chunk") continue;
+        for (const id of chunk.moduleIds ?? []) {
+          if (id.startsWith(RESOLVED_PAGE_PREFIX)) pageChunks.set(id.slice(RESOLVED_PAGE_PREFIX.length), chunk.fileName);
         }
       }
-
-      const sharedHead = pageHead();
-      for (const route of visibleRoutes) {
-        // Skip root index — Vite already generates it
-        if (route.urlPath === "/" || route.urlPath === "") continue;
-
-        const title = escapeHtml(route.frontmatter.title || "Untitled");
-        const description = escapeHtml(route.frontmatter.description || "");
-        const canonical = siteUrl + route.urlPath;
-        const textContent = escapeHtml(route.page.text);
-
-        // Build the HTML shell
-        const htmlParts = [
-          `<!DOCTYPE html>`,
-          `<html lang="en">`,
-          `<head>`,
-          `<meta charset="utf-8">`,
-          `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
-          `<title>${title} | ${escapeHtml(config.name)}</title>`,
-          faviconTag(config, bp),
-          description ? `<meta name="description" content="${description}">` : "",
-          `<link rel="canonical" href="${canonical}">`,
-          entryCss ? `<link rel="stylesheet" href="${bp}/${entryCss}">` : "",
-          entryJs ? `<script type="module" src="${bp}/${entryJs}"></script>` : "",
-          sharedHead,
-          `</head>`,
-          `<body>`,
-          `<div id="tome-root"></div>`,
-          textContent ? `<div data-pagefind-body style="display:none"><h1>${title}</h1>\n${textContent}</div>` : "",
-          `</body>`,
-          `</html>`,
-        ].filter(Boolean).join("\n");
-
-        // Emit at urlPath as directory index (e.g., "quickstart/index.html")
-        const filePath = route.urlPath.replace(/^\//, "");
-        this.emitFile({
-          type: "asset",
-          fileName: `${filePath}/index.html`,
-          source: htmlParts,
-        });
-      }
-
-      // ── JSON-LD schema markup injection ──────────────────────
-      // Inject JSON-LD into all HTML assets in the bundle
-      for (const fileName of Object.keys(bundle || {})) {
-        const chunk = bundle[fileName];
-        if (
-          chunk.type === "asset" &&
-          fileName.endsWith(".html") &&
-          typeof chunk.source === "string"
-        ) {
-          // Determine page-specific schema based on route match
-          const routeMatch = routes.find((r) => {
-            const routeFile = r.urlPath.replace(/^\//, "");
-            return fileName === `${routeFile}/index.html` || (fileName === "index.html" && (r.urlPath === "/" || r.urlPath === ""));
-          });
-
-          const schemas: any[] = [];
-
-          if (fileName === "index.html") {
-            schemas.push(websiteSchema(config, siteUrl));
-          }
-
-          if (routeMatch) {
-            const articleUrl = siteUrl + routeMatch.urlPath;
-            schemas.push({
-              "@context": "https://schema.org",
-              "@type": "TechArticle",
-              headline: routeMatch.frontmatter.title,
-              description: routeMatch.frontmatter.description || undefined,
-              url: articleUrl,
-              isPartOf: {
-                "@type": "WebSite",
-                name: config.name,
-                url: siteUrl || undefined,
-              },
-            });
-          }
-
-          if (schemas.length > 0) {
-            const jsonLdTags = schemas
-              .map((s) => `<script type="application/ld+json">${JSON.stringify(s)}</script>`)
-              .join("\n");
-            chunk.source = chunk.source.replace("</head>", `${jsonLdTags}\n</head>`);
-          }
+      function stylesFor(file?: string) {
+        const visited = new Set<string>();
+        const css = new Set<string>();
+        function visitChunk(name: string) {
+          const chunk = bundle[name];
+          if (!chunk || chunk.type !== "chunk" || visited.has(name)) return;
+          visited.add(name);
+          chunk.imports?.forEach(visitChunk);
+          chunk.viteMetadata?.importedCss.forEach(path => css.add(path));
         }
+        if (file) visitChunk(file);
+        return css;
+      }
+      const shared = stylesFor(entry?.fileName);
+      const links = (paths: Set<string>) => [...paths]
+        .map(path => `<link rel="stylesheet" href="${bp}/${escapeHtml(path)}">`).join("\n");
+      const output = {
+        config, pages: hasApp ? pages : visibleRoutes, siteUrl, applyHead,
+        styles(id?: string) {
+          const styles = stylesFor(id && pageChunks.get(id));
+          shared.forEach(path => styles.delete(path));
+          return links(styles);
+        },
+        head: [faviconTag(config, bp), links(shared), pageHead()].filter(Boolean).join("\n"),
+        entrySrc: entry && `${bp}/${entry.fileName}`,
+        emit: (fileName: string, source: string) => {
+          if (fileName === "404.html" && custom404) return;
+          this.emitFile({ type: "asset", fileName, source });
+        },
+      };
+      const modules: Plugin = {
+        name: "tome-modules",
+        configResolved: stripPrivateEnv,
+        resolveId: corePlugin.resolveId,
+        load: corePlugin.load,
+      };
+      renderIndex = entry && hasApp
+        ? await withRenderer(root, mdxPlugin ? [mdxPlugin, modules] : [modules], bp + "/", tomeVersion,
+            render => emitPages(output, render))
+        : await emitPages(output);
+
+      // Some builds supply their own HTML assets before Tome emits pages.
+      const home = homeRoute(pages);
+      const addSchema = (file: string, tags: () => string) => {
+        const asset = bundle?.[file];
+        if (asset?.type !== "asset" || typeof asset.source !== "string") return;
+        if (asset.source.includes('type="application/ld+json"')) return;
+        asset.source = asset.source.replace("</head>", () => tags() + "\n</head>");
+      };
+      if (!home?.frontmatter.hidden) {
+        const website = `<script type="application/ld+json">${scriptJson(websiteSchema(config, siteUrl))}</script>`;
+        addSchema("index.html", () => website + (home?.urlPath === "/" ? articleTag(config, siteUrl, home) : ""));
+      }
+      for (const page of visibleRoutes) {
+        if (page.urlPath !== "/") addSchema(page.urlPath.slice(1) + "/index.html", () => articleTag(config, siteUrl, page));
       }
 
       // ── skill.md generation ──────────────────────────────────

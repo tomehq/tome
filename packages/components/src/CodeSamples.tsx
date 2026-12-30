@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { StaticContent } from "./StaticContent.js";
 
 export interface CodeSample {
   language: string;
@@ -19,6 +20,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
 
   return (
     <div
+      className="tome-code-samples"
       data-testid="code-samples"
       style={{
         border: "1px solid var(--bd)",
@@ -59,6 +61,7 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
           </button>
         ))}
       </div>
+      <StaticContent><p>{samples[active]?.label}</p></StaticContent>
       <pre
         tabIndex={0}
         style={{
@@ -99,6 +102,9 @@ export function CodeSamples({ samples }: CodeSamplesProps) {
         Copy {samples[active]?.label}
       </button>
       <span role="status">{notice}</span>
+      <StaticContent>
+        {samples.slice(1).map(sample => <div key={sample.language}><p>{sample.label}</p><pre><code>{sample.code}</code></pre></div>)}
+      </StaticContent>
     </div>
   );
 }

@@ -115,6 +115,14 @@ describe("resolveInitialPageId", () => {
     expect(id).toBe("guides/search");
   });
 
+  it("uses a visible page when the site has no index", () => {
+    const pages = [
+      { id: "first", urlPath: "/first", frontmatter: { hidden: true } },
+      { id: "start", urlPath: "/start" },
+    ];
+    expect(resolveInitialPageId("/docs/", "", pages, "/docs", () => null)).toBe("start");
+  });
+
   it("returns first route ID when neither pathname nor hash match", () => {
     const id = resolveInitialPageId("/unknown", "", routes, "/docs", stubPathnameToPageId);
     expect(id).toBe("index");

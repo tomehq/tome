@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { ChangelogTimeline } from "@tomehq/components";
 import { usePageFeedback } from "./usePageFeedback.js";
 import { THEME_PRESETS, type PresetName } from "./presets.js";
 import { ChatLauncher, useChat } from "./ChatLauncher.js";
-import { matchRoute, parseInternalHref, siteRelativePath, switchPageId, type MinimalRoute, type NavigationOptions } from "./routing.js";
+import { pageHref, matchRoute, parseInternalHref, siteRelativePath, switchPageId, type MinimalRoute, type NavigationOptions } from "./routing.js";
 import { PageMenu, pageMenuStyles } from "./PageMenu.js";
 import { Sidebar, mobileMenuStyles } from "./MobileMenu.js";
 import { SidebarIcon } from "./SidebarIcon.js";
+import { readerStyles } from "./reader-styles.js";
 import { MOBILE_BREAKPOINT } from "./breakpoints.js";
 
 // ── ACCENT PALETTE GENERATION (TOM-12) ───────────────────
@@ -236,72 +238,6 @@ export interface I18nInfo {
   localeDirs?: Record<string, "ltr" | "rtl">;
 }
 
-// ── CHANGELOG VIEW (TOM-49) ─────────────────────────────
-const CHANGELOG_SECTION_COLORS: Record<string, string> = {
-  Added: "#22c55e", Changed: "#3b82f6", Deprecated: "#f59e0b",
-  Removed: "#ef4444", Fixed: "#8b5cf6", Security: "#f97316",
-};
-
-interface ChangelogViewEntry {
-  version: string;
-  date?: string;
-  url?: string;
-  sections: Array<{ type: string; items: string[] }>;
-}
-
-function ChangelogView({ entries }: { entries: ChangelogViewEntry[] }) {
-  const [showAll, setShowAll] = useState(entries.length <= 5);
-  const visible = showAll ? entries : entries.slice(0, 5);
-
-  return (
-    <div data-testid="changelog-timeline" style={{ position: "relative" }}>
-      <div style={{ position: "absolute", left: 15, top: 8, bottom: 8, width: 2, background: "var(--bd)" }} />
-      {visible.map((entry, i) => (
-        <div key={entry.version} data-testid={`changelog-entry-${entry.version}`}
-          style={{ position: "relative", paddingLeft: 44, paddingBottom: i < visible.length - 1 ? 32 : 0 }}>
-          <div style={{
-            position: "absolute", left: 8, top: 6, width: 16, height: 16, borderRadius: "50%",
-            background: entry.version === "Unreleased" ? "var(--txM)" : "var(--ac)",
-            border: "3px solid var(--bg, #1a1a1a)",
-          }} />
-          <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: 18, fontWeight: 700, color: "var(--tx)", fontFamily: "var(--font-heading, inherit)" }}>
-              {entry.url ? (
-                <a href={entry.url} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "none" }}>{entry.version}</a>
-              ) : entry.version}
-            </span>
-            {entry.date && <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-code, monospace)" }}>{entry.date}</span>}
-          </div>
-          {entry.sections.map((section) => {
-            const sColor = CHANGELOG_SECTION_COLORS[section.type] || "#6b7280";
-            return (
-              <div key={section.type} style={{ marginBottom: 16 }}>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: sColor }} />
-                  <span style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em", color: sColor, fontFamily: "var(--font-code, monospace)" }}>{section.type}</span>
-                </div>
-                <ul style={{ margin: 0, paddingLeft: 18, listStyleType: "disc", color: "var(--tx2)" }}>
-                  {section.items.map((item, j) => (
-                    <li key={j} style={{ fontSize: 14, lineHeight: 1.7, color: "var(--tx2)", marginBottom: 2 }}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-        </div>
-      ))}
-      {!showAll && entries.length > 5 && (
-        <div style={{ textAlign: "center", marginTop: 24 }}>
-          <button data-testid="changelog-show-more" onClick={() => setShowAll(true)}
-            style={{ background: "none", border: "1px solid var(--bd)", borderRadius: 2, padding: "8px 20px", color: "var(--tx2)", fontSize: 13, fontFamily: "var(--font-body, inherit)", cursor: "pointer" }}>
-            Show all {entries.length} releases
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function isFileLink(href: string): boolean {
   let path = href.split(/[?#]/, 1)[0];
   try {
@@ -325,51 +261,42 @@ function isNavGroup(entry: NavItem | NavGroup): entry is NavGroup {
   return "section" in entry;
 }
 
-/** Flatten nested nav groups into a flat list of NavItems (depth-first). */
-function flattenNav(groups: NavGroup[]): NavItem[] {
-  const items: NavItem[] = [];
-  function walk(entries: (NavItem | NavGroup)[]) {
-    for (const entry of entries) {
-      if (isNavGroup(entry)) walk(entry.pages);
-      else items.push(entry);
-    }
-  }
-  for (const g of groups) walk(g.pages);
-  return items;
-}
-
-// ── BREADCRUMBS ─────────────────────────────────────────
 type BreadcrumbItem = { label: string; href: string | null };
 
-function getBreadcrumbs(
-  navigation: NavGroup[],
-  currentPageId: string,
-  pageTitle: string,
-): BreadcrumbItem[] {
-  if (currentPageId === "index") return [];
+function navigationForPage(navigation: NavGroup[], currentPageId: string, pageTitle: string) {
+  const pages: NavItem[] = [];
+  const groups = new Map<NavGroup, { key: string; first?: NavItem }>();
+  const active = new Set<string>();
+  const breadcrumbs: BreadcrumbItem[] = [];
 
-  // Search nested groups depth-first, building a breadcrumb trail
-  function search(entries: (NavItem | NavGroup)[], trail: BreadcrumbItem[]): BreadcrumbItem[] | null {
-    for (const entry of entries) {
+  function visit(group: NavGroup, key: string, parents: BreadcrumbItem[]) {
+    const start = pages.length;
+    const crumb: BreadcrumbItem = { label: group.section, href: null };
+    const trail = [...parents, crumb];
+    let containsPage = false;
+    group.pages.forEach((entry, index) => {
       if (isNavGroup(entry)) {
-        const firstItem = flattenNav([entry])[0];
-        const crumb: BreadcrumbItem = { label: entry.section, href: firstItem?.urlPath ?? null };
-        const found = search(entry.pages, [...trail, crumb]);
-        if (found) return found;
-      } else if (entry.id === currentPageId) {
-        return [...trail, { label: pageTitle, href: null }];
+        if (visit(entry, key + "." + index, trail)) containsPage = true;
+      } else {
+        pages.push(entry);
+        if (entry.id === currentPageId) {
+          containsPage = true;
+          if (!breadcrumbs.length && currentPageId !== "index") {
+            breadcrumbs.push(...trail, { label: pageTitle, href: null });
+          }
+        }
       }
-    }
-    return null;
+    });
+    const first = pages[start];
+    crumb.href = first?.urlPath ?? null;
+    groups.set(group, { key, first });
+    if (containsPage) active.add(key);
+    return containsPage;
   }
 
-  for (const section of navigation) {
-    const firstItem = flattenNav([section])[0];
-    const trail: BreadcrumbItem[] = [{ label: section.section, href: firstItem?.urlPath ?? null }];
-    const found = search(section.pages, trail);
-    if (found) return found;
-  }
-  return [];
+  // Labels can repeat, even within the same menu.
+  navigation.forEach((group, index) => visit(group, String(index), []));
+  return { pages, groups, active, breadcrumbs };
 }
 
 interface ShellProps {
@@ -481,23 +408,42 @@ export function Shell({
   // TOM-30: Determine if viewing an old version
   const isOldVersion = versioning && currentVersion && currentVersion !== versioning.current;
 
-  const [expanded, setExpanded] = useState<string[]>(() => {
-    const sections: string[] = [];
-    function collect(groups: NavGroup[]) {
-      for (const g of groups) {
-        sections.push(g.section);
-        for (const entry of g.pages) {
-          if (isNavGroup(entry)) collect([entry]);
-        }
-      }
-    }
-    collect(navigation);
-    return sections;
-  });
+  const { pages: allNavPages, groups, active, breadcrumbs } = React.useMemo(
+    () => navigationForPage(navigation, currentPageId, pageTitle),
+    [navigation, currentPageId, pageTitle],
+  );
+  const [menu, setMenu] = useState(() => ({
+    page: currentPageId,
+    expanded: allNavPages.length > 200 ? active : new Set(Array.from(groups.values(), group => group.key)),
+  }));
+  if (menu.page !== currentPageId) {
+    setMenu({ page: currentPageId, expanded: new Set([...menu.expanded, ...active]) });
+  }
+
+  const menuRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = menuRef.current;
+    const current = nav?.querySelector('[aria-current="page"]');
+    if (!sbOpen || !nav || !current) return;
+    // On phones the dialog scrolls. Leave the article and its fragment alone.
+    const scroller = nav.closest("dialog") ?? nav;
+    const reveal = () => {
+      const bounds = scroller.getBoundingClientRect();
+      const link = current.getBoundingClientRect();
+      if (link.top < bounds.top) scroller.scrollTop += link.top - bounds.top;
+      else if (link.bottom > bounds.bottom) scroller.scrollTop += link.bottom - bounds.bottom;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(scroller);
+    observer.observe(current);
+    return () => observer.disconnect();
+  }, [currentPageId, mobile, sbOpen]);
+
   const contentRef = useRef<HTMLDivElement>(null);
-  const htmlContentRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const [wide, setWide] = useState(false);
+  const [wide, setWide] = useState(true);
+  const [mounted, setMounted] = useState(false);
 
   const preset = (config.theme?.preset || "amber") as PresetName;
   const baseTokens = THEME_PRESETS[preset]?.[isDark ? "dark" : "light"] || THEME_PRESETS.amber.dark;
@@ -535,6 +481,7 @@ export function Shell({
   }, [isDark]);
 
   useLayoutEffect(() => {
+    setMounted(true);
     const handleResize = () => {
       const w = window.innerWidth;
       setWide(w > 1100);
@@ -550,7 +497,7 @@ export function Shell({
     setMobileOpen(false);
   }
 
-  function switchPage(version = currentVersion ?? versioning?.current, locale = resolvedLocale) {
+  function variantId(version = currentVersion ?? versioning?.current, locale = resolvedLocale) {
     // Locale sites keep the current version in the URL when it has a directory.
     function prefix(v: string | undefined, lang: string) {
       const language = i18n && lang !== i18n.defaultLocale ? "/" + lang : "";
@@ -561,8 +508,19 @@ export function Shell({
     const from = prefix(currentVersion ?? versioning?.current, resolvedLocale);
     const to = prefix(version, locale);
     const path = route?.urlPath ?? "/" + currentPageId;
+    return switchPageId(routes, path, from, to, {
+      version, locale: i18n && i18n.locales.length > 1 ? locale : undefined,
+    });
+  }
+
+  function switchPage(version?: string, locale?: string) {
     if (mobile) closeMobileMenu();
-    onNavigate(switchPageId(routes, path, from, to, { version, locale: i18n && locale }));
+    onNavigate(variantId(version, locale));
+  }
+
+  function variantLink(id: string, label: string) {
+    const target = routes?.find(r => r.id === id);
+    return target && <a key={label} href={basePath.replace(/\/$/, "") + target.urlPath}>{label}</a>;
   }
 
   const navigateToHref = useCallback((href: string, knownId?: string) => {
@@ -592,6 +550,7 @@ export function Shell({
     const el = contentRef.current;
     if (!el) return;
     const handler = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const anchor = (e.target as HTMLElement).closest(".tome-content a");
       const href = anchor?.getAttribute("href");
       if (!href || href.startsWith("#") || isExternalHref(href)) return;
@@ -670,24 +629,30 @@ export function Shell({
   // Reset active heading when page changes
   useEffect(() => { setActiveHeadingId(""); }, [currentPageId]);
 
-  // Set HTML content via ref so React doesn't re-set innerHTML on re-renders
-  // (scroll-spy state changes would otherwise destroy client-side mermaid SVGs)
-  // useLayoutEffect ensures innerHTML is set synchronously before paint — no flash
-  useLayoutEffect(() => {
-    const content = htmlContentRef.current;
-    if (titleRef.current) titleRef.current.removeAttribute("id");
-    if (!content || !pageHtml) return;
-    content.innerHTML = pageHtml;
-    // The page title replaces the first Markdown H1. Keep its citation target.
-    const heading = content.querySelector("h1");
-    if (heading?.id && titleRef.current) titleRef.current.id = heading.id;
-    heading?.remove();
-  }, [pageHtml, currentPageId]);
+  // Keep the innerHTML prop stable across scroll-spy updates and diagram rendering.
+  const content = React.useMemo(() => {
+    const href = (value: string) => pageHref(value, basePath, routes ?? [], route);
+    let titleId: string | undefined;
+    const html = (pageHtml ?? "")
+      .replace(/<h1\b[^>]*>(?:[^<]|<(?!\/h1>))*<\/h1>\s*/, heading => {
+        // Chat citations point to the first Markdown heading, now the page title.
+        titleId = heading.match(/^<h1\b[^>]*\sid="([^"]+)"/)?.[1];
+        return "";
+      })
+      .replace(/(<a\b[^>]*?\shref=")([^"]+)"/gi, (_, start, value) => start + href(value) + '"');
+    const components = { ...mdxComponents };
+    for (const name of ["a", "Card", "LinkCard"]) {
+      const Link: React.ElementType<{ href?: string }> | null = components[name] || (name === "a" ? "a" : null);
+      if (Link) components[name] = (props: React.ComponentProps<"a">) =>
+        <Link {...props} href={props.href && href(props.href)} />;
+    }
+    return { titleId, html: { __html: html }, components };
+  }, [pageHtml, mdxComponents, basePath, route, routes]);
 
   // Run after the HTML is in place. Scrolling to a heading replaces the page reset.
   useLayoutEffect(() => {
     const root = contentRef.current;
-    if (!root) return;
+    if (!root || !scrollTarget) return;
     const fragment = scrollTarget?.hash.slice(1);
     if (fragment) {
       let id = fragment;
@@ -727,103 +692,53 @@ export function Shell({
   }, []);
 
   // Prev / Next
-  const allNavPages = flattenNav(navigation);
   const idx = allNavPages.findIndex(p => p.id === currentPageId);
   const prev = idx > 0 ? allNavPages[idx - 1] : allNavPages[allNavPages.length - 1] ?? null;
   const next = idx < allNavPages.length - 1 ? allNavPages[idx + 1] : allNavPages[0] ?? null;
 
-  // Breadcrumbs
-  const breadcrumbs = getBreadcrumbs(navigation, currentPageId, pageTitle);
+  function toggleGroup(key: string) {
+    const expanded = new Set(menu.expanded);
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+    setMenu({ ...menu, expanded });
+  }
 
-  const togSec = (s: string) => setExpanded(p => p.includes(s) ? p.filter(x => x !== s) : [...p, s]);
-
-  const badgeColors: Record<string, { bg: string; text: string }> = {
-    default: { bg: "var(--sf)", text: "var(--tx2)" },
-    info: { bg: "rgba(59,130,246,0.15)", text: "rgb(59,130,246)" },
-    success: { bg: "rgba(34,197,94,0.15)", text: "rgb(34,197,94)" },
-    warning: { bg: "rgba(234,179,8,0.15)", text: "rgb(202,138,4)" },
-    danger: { bg: "rgba(239,68,68,0.15)", text: "rgb(239,68,68)" },
-  };
-
-  function renderNavEntries(entries: (NavItem | NavGroup)[], depth: number) {
+  function renderNavEntry(entry: NavItem | NavGroup): React.ReactNode {
+    if (isNavGroup(entry)) {
+      const { key, first } = groups.get(entry)!;
+      const open = menu.expanded.has(key);
+      return (
+        <div key={key} className="tome-nav-group">
+          {mounted ? (
+            <button type="button" aria-expanded={open} onClick={() => toggleGroup(key)}>{entry.section}</button>
+          ) : !open && first ? (
+            <a href={pageLink(first).href}>{entry.section}</a>
+          ) : (
+            <span>{entry.section}</span>
+          )}
+          {open && <div>{entry.pages.map(renderNavEntry)}</div>}
+        </div>
+      );
+    }
     return (
-      <div style={{ [isRtl ? "marginRight" : "marginLeft"]: 8, [isRtl ? "borderRight" : "borderLeft"]: "1px solid var(--bd)", [isRtl ? "paddingRight" : "paddingLeft"]: 0 }}>
-        {entries.map(entry => {
-          if (isNavGroup(entry)) {
-            return (
-              <div key={entry.section} style={{ marginTop: 8, marginBottom: 4 }}>
-                <button onClick={() => togSec(entry.section)} style={{
-                  display: "flex", alignItems: "center", gap: 6, width: "100%",
-                  background: "none", border: "none", padding: "6px 14px", cursor: "pointer",
-                  borderRadius: 0, color: "var(--txM)", fontSize: 11, fontWeight: 600,
-                  letterSpacing: ".04em", textTransform: "uppercase",
-                  fontFamily: "var(--font-code)",
-                }}>
-                  {expanded.includes(entry.section) ? <ChevDown /> : <ChevRight />}{entry.section}
-                </button>
-                {expanded.includes(entry.section) && renderNavChildren(entry.pages)}
-              </div>
-            );
-          }
-          return renderNavItem(entry);
-        })}
-      </div>
+      <a key={entry.id} {...pageLink(entry)} className="tome-nav-item" aria-current={currentPageId === entry.id ? "page" : undefined}>
+        {entry.icon && <SidebarIcon name={entry.icon} />}
+        {entry.title}
+        {entry.badge && <span className="tome-nav-badge" data-variant={entry.badge.variant}>{entry.badge.text}</span>}
+      </a>
     );
   }
 
-  function renderNavChildren(entries: (NavItem | NavGroup)[]) {
-    return (
-      <div style={{ [isRtl ? "paddingRight" : "paddingLeft"]: 4 }}>
-        {entries.map(entry => {
-          if (isNavGroup(entry)) {
-            return (
-              <div key={entry.section} style={{ marginTop: 8, marginBottom: 4 }}>
-                <button onClick={() => togSec(entry.section)} style={{
-                  display: "flex", alignItems: "center", gap: 6, width: "100%",
-                  background: "none", border: "none", padding: "6px 14px", cursor: "pointer",
-                  borderRadius: 0, color: "var(--txM)", fontSize: 11, fontWeight: 600,
-                  letterSpacing: ".04em", textTransform: "uppercase",
-                  fontFamily: "var(--font-code)",
-                }}>
-                  {expanded.includes(entry.section) ? <ChevDown /> : <ChevRight />}{entry.section}
-                </button>
-                {expanded.includes(entry.section) && renderNavChildren(entry.pages)}
-              </div>
-            );
-          }
-          return renderNavItem(entry);
-        })}
-      </div>
-    );
-  }
-
-  function renderNavItem(p: NavItem) {
-    const active = currentPageId === p.id;
-    return (
-      <button key={p.id} onClick={() => { onNavigate(p.id); if (mobile) closeMobileMenu(); }} style={{
-        display: "flex", alignItems: "center", gap: 10, width: "100%",
-        textAlign: isRtl ? "right" : "left", background: "none",
-        border: "none", borderRadius: 0,
-        [isRtl ? "borderRight" : "borderLeft"]: active ? "2px solid var(--ac)" : "2px solid transparent",
-        padding: "7px 14px", cursor: "pointer",
-        color: active ? "var(--ac)" : "var(--tx2)", fontSize: 13,
-        fontWeight: active ? 500 : 400, fontFamily: "var(--font-body)",
-        transition: "all .12s",
-      }}>
-        {p.icon && <SidebarIcon name={p.icon} />}
-        {p.title}
-        {p.badge && (() => {
-          const bc = badgeColors[p.badge!.variant || "default"] || badgeColors.default;
-          return (
-            <span style={{
-              fontSize: 10, fontWeight: 600, padding: "2px 6px",
-              borderRadius: 4, marginLeft: 6, whiteSpace: "nowrap",
-              background: bc.bg, color: bc.text,
-            }}>{p.badge!.text}</span>
-          );
-        })()}
-      </button>
-    );
+  function pageLink(page: NavItem) {
+    return {
+      href: basePath.replace(/\/$/, "") + page.urlPath,
+      onClick(event: React.MouseEvent<HTMLAnchorElement>) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onNavigate(page.id);
+        if (mobile) closeMobileMenu();
+      },
+    };
   }
 
   const cssVars: Record<string, string> = {
@@ -836,6 +751,10 @@ export function Shell({
     "--font-code": `"${fonts.code}", monospace`,
   };
 
+  const dark = { ...(THEME_PRESETS[preset] ?? THEME_PRESETS.amber).dark,
+    ...(config.theme?.accent && buildAccentOverride(config.theme.accent, true)) };
+  for (const [key, value] of Object.entries(dark)) cssVars["--dark-" + key] = value;
+
   const PageComponent = pageComponent;
   function navigationLinkProps(href: string): React.AnchorHTMLAttributes<HTMLAnchorElement> {
     const external = { href, target: "_blank", rel: "noopener noreferrer" };
@@ -846,14 +765,15 @@ export function Shell({
     // Banner and top nav config also accept legacy #page-id links.
     let url = href;
     if (href.startsWith("#")) {
-      url = basePath.replace(/\/$/, "") + "/" + href.slice(1);
+      url = pageHref(basePath.replace(/\/$/, "") + "/" + href.slice(1), basePath, routes ?? []);
     } else {
       const { id } = parseInternalHref(href, basePath);
       if (matchRoute(id, routes ?? []) === null) return external;
     }
     return {
-      href: url,
+      href: url.startsWith("/") ? url : pageHref(url, basePath, routes ?? []),
       onClick(e: React.MouseEvent) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         navigateToHref(url);
       },
@@ -867,11 +787,11 @@ export function Shell({
   }
 
   return (
-    <div dir={dir} className="tome-grain" style={{ ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100dvh", overflow: "clip" }}>
-      <style>{mobileMenuStyles + pageMenuStyles}</style>
+    <div dir={dir} data-mode={themeMode} className="tome-grain" style={{ display: "flex", flexDirection: "column", ...cssVars as React.CSSProperties, color: "var(--tx)", background: "var(--bg)", fontFamily: "var(--font-body)", height: "100dvh", overflow: "clip" }}>
+      <style dangerouslySetInnerHTML={{ __html: mobileMenuStyles + pageMenuStyles + readerStyles }} />
       {/* Banner */}
       {config.banner?.text && !bannerDismissed && (
-        <div style={{
+        <div className="tome-banner" style={{
           display: "flex", alignItems: "center", justifyContent: "center", gap: 12,
           background: "var(--ac)", color: "#fff", padding: "8px 16px",
           fontSize: 13, fontFamily: "var(--font-body)", fontWeight: 500, textAlign: "center",
@@ -930,7 +850,7 @@ export function Shell({
         />
       ) : null}
 
-      <div style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, height: config.banner?.text && !bannerDismissed ? "calc(100dvh - 32px)" : "100dvh" }}>
+      <div className="tome-layout" style={{ display: "flex", flexDirection: isRtl ? "row-reverse" : "row", flex: 1, minHeight: 0 }}>
         {/* Sidebar */}
         {overrides?.Sidebar ? (
           <overrides.Sidebar
@@ -957,7 +877,7 @@ export function Shell({
             )}
           </a>
 
-          <div style={{ padding: "12px 14px" }}>
+          <div className="tome-js" style={{ padding: "12px 14px" }}>
             <button onClick={() => { setSearch(true); if (mobile) setSb(false); }} style={{
               display: "flex", alignItems: "center", gap: 8, width: "100%",
               background: "var(--cdBg)", border: "1px solid var(--bd)", borderRadius: 2,
@@ -1003,20 +923,14 @@ export function Shell({
             </nav>
           )}
 
-          <nav style={{ flex: 1, overflow: "auto", padding: "4px 10px 20px" }}>
-            {navigation.map(sec => (
-              <div key={sec.section} style={{ marginBottom: 8 }}>
-                <button onClick={() => togSec(sec.section)} style={{
-                  display: "flex", alignItems: "center", gap: 6, width: "100%",
-                  background: "none", border: "none", padding: "8px 10px", cursor: "pointer",
-                  borderRadius: 2, color: "var(--txM)", fontSize: 10, fontWeight: 600,
-                  textTransform: "uppercase", letterSpacing: ".1em", fontFamily: "var(--font-code)",
-                }}>
-                  {expanded.includes(sec.section) ? <ChevDown /> : <ChevRight />}{sec.section}
-                </button>
-                {expanded.includes(sec.section) && renderNavEntries(sec.pages, 1)}
-              </div>
-            ))}
+          {!mounted && (versioning || (i18n && i18n.locales.length > 1)) && (
+            <div className="tome-static tome-variants">
+              {versioning?.versions.map(v => variantLink(variantId(v), v))}
+              {i18n && i18n.locales.length > 1 && i18n.locales.map(lang => variantLink(variantId(undefined, lang), i18n.localeNames?.[lang] ?? lang))}
+            </div>
+          )}
+          <nav ref={menuRef} id="tome-navigation" style={{ flex: 1, overflow: "auto", padding: "4px 10px 20px" }}>
+            {navigation.map(renderNavEntry)}
           </nav>
 
           <div style={{ padding: "12px 16px", borderTop: "1px solid var(--bd)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -1054,19 +968,19 @@ export function Shell({
               basePath={basePath}
             />
           ) : (
-          <header className={mobile ? "tome-header-mobile" : undefined} style={{
+          <header className={mobile ? "tome-header tome-header-mobile" : "tome-header"} style={{
             display: "flex", alignItems: "center", gap: mobile ? 8 : 12, padding: mobile ? "8px 12px" : "10px 24px",
             borderBottom: "1px solid var(--bd)", background: "var(--hdBg)", backdropFilter: "blur(12px)",
             maxWidth: "100vw", overflow: "visible", position: "relative", zIndex: 200,
           }}>
+            <a className="tome-nav-jump" href="#tome-navigation">Navigation</a>
             <button ref={sidebarToggle} aria-expanded={sbOpen} aria-label={sbOpen ? "Close sidebar" : "Open sidebar"} onClick={() => setSb(!sbOpen)} style={{ background: "none", border: "none", color: "var(--txM)", cursor: "pointer", display: "flex" }}>
               {sbOpen ? <XIcon /> : <MenuIcon />}
             </button>
-            {mobile ? (
-              <span style={{ fontSize: 13, color: "var(--ac)", fontFamily: "var(--font-code)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {flattenNav(navigation).find(p => p.id === currentPageId)?.title || ""}
-              </span>
-            ) : (
+            <span className="tome-mobile-title" style={{ fontSize: 13, color: "var(--ac)", fontFamily: "var(--font-code)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {allNavPages.find(p => p.id === currentPageId)?.title || ""}
+            </span>
+            {!mobile && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-code)", fontSize: 11, color: "var(--txM)", letterSpacing: ".03em", flex: 1 }}>
                 {breadcrumbs.length > 0 && breadcrumbs.map((crumb, i) => (
                   <span key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1129,8 +1043,8 @@ export function Shell({
             )}
 
             {/* Theme toggle in header on mobile */}
-            {mobile && themeMode === "auto" && (
-              <button aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setDark(d => !d)} style={{ background: "none", border: "none", color: "var(--txM)", cursor: "pointer", display: "flex", flexShrink: 0 }}>
+            {(!mounted || mobile) && themeMode === "auto" && (
+              <button className="tome-mobile-theme" aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setDark(d => !d)} style={{ background: "none", border: "none", color: "var(--txM)", cursor: "pointer", display: "flex", flexShrink: 0 }}>
                 {isDark ? <SunIcon /> : <MoonIcon />}
               </button>
             )}
@@ -1269,7 +1183,7 @@ export function Shell({
           )}
 
           {/* Content + TOC */}
-          <div ref={contentRef} style={{ flex: 1, overflow: mobileOpen ? "hidden" : "auto", display: "flex" }}>
+          <div className="tome-scroller" ref={contentRef} style={{ flex: 1, overflow: mobileOpen ? "hidden" : "auto", display: "flex" }}>
             <main style={{ flex: 1, maxWidth: mobile ? "100%" : (apiManifest || asyncApiManifest) ? 1100 : 760, padding: mobile ? "24px 16px 60px" : "40px 48px 80px", margin: "0 auto", minWidth: 0 }}>
               {breadcrumbs.length > 0 && (
                 <nav aria-label="Breadcrumbs" data-testid="breadcrumbs" style={{
@@ -1281,11 +1195,11 @@ export function Shell({
                       {i > 0 && <span style={{ color: "var(--tx2)", opacity: 0.5 }}>{"\u203A"}</span>}
                       {i < breadcrumbs.length - 1 && crumb.href !== null ? (
                         <a
-                          href={crumb.href}
+                          href={basePath.replace(/\/$/, "") + crumb.href}
                           onClick={(e: React.MouseEvent) => {
                             e.preventDefault();
                             const href = e.currentTarget.getAttribute("href")!;
-                            navigateToHref(href, allNavPages.find(p => p.urlPath === href)?.id);
+                            navigateToHref(href, allNavPages.find(p => p.urlPath === crumb.href)?.id);
                           }}
                           style={{ color: "var(--tx2)", textDecoration: "none", cursor: "pointer" }}
                         >
@@ -1298,52 +1212,53 @@ export function Shell({
                   ))}
                 </nav>
               )}
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: 8 }}>
-                <h1 ref={titleRef} style={{ flex: "1 1 auto", overflowWrap: "anywhere", fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, margin: 0 }}>
-                  {pageTitle}
-                </h1>
-                {showPageMenu && route && (
-                  <PageMenu key={currentPageId} urlPath={route.urlPath} basePath={basePath} />
-                )}
-              </div>
-              {isDraft && (
-                <div data-testid="draft-banner" style={{ background: "#fef3c7", color: "#92400e", padding: "8px 16px", borderRadius: 6, fontSize: 13, marginBottom: 16 }}>
-                  Draft — This page is only visible in development
+              <div data-pagefind-body={currentPageId && !route?.frontmatter?.hidden ? "" : undefined}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: 8 }}>
+                  <h1 id={content.titleId} style={{ flex: "1 1 auto", overflowWrap: "anywhere", fontFamily: "var(--font-heading)", fontSize: mobile ? 26 : 38, fontWeight: 400, fontStyle: "italic", lineHeight: 1.15, margin: 0 }}>
+                    {pageTitle}
+                  </h1>
+                  {showPageMenu && route && (
+                    <PageMenu key={currentPageId} urlPath={route.urlPath} basePath={basePath} />
+                  )}
                 </div>
-              )}
-              {pageDescription && <p style={{ fontSize: 16, color: "var(--tx2)", lineHeight: 1.6, marginBottom: 32 }}>{pageDescription}</p>}
-              <div style={{ borderTop: "1px solid var(--bd)", paddingTop: 28 }}>
-                {/* TOM-19 + TOM-66: API Reference page (OpenAPI + AsyncAPI) */}
-                {(apiManifest || asyncApiManifest) && (ApiReferenceComponent || AsyncApiReferenceComponent) ? (
-                  <>
-                    {apiManifest && ApiReferenceComponent && (
-                      <ApiReferenceComponent manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
-                    )}
-                    {asyncApiManifest && AsyncApiReferenceComponent && (
-                      <>
-                        {apiManifest && <div style={{ borderTop: "1px solid var(--bd)", margin: "40px 0" }} />}
-                        <AsyncApiReferenceComponent manifest={asyncApiManifest} />
-                      </>
-                    )}
-                  </>
-                ) : /* TOM-49: Changelog page type */
-                changelogEntries && changelogEntries.length > 0 ? (
-                  <ChangelogView entries={changelogEntries} />
-                ) : PageComponent ? (
-                  <div className="tome-content">
-                    <PageComponent components={mdxComponents || {}} />
+                {isDraft && (
+                  <div data-testid="draft-banner" style={{ background: "#fef3c7", color: "#92400e", padding: "8px 16px", borderRadius: 6, fontSize: 13, marginBottom: 16 }}>
+                    Draft — This page is only visible in development
                   </div>
-                ) : (
-                  <div
-                    key={currentPageId}
-                    className="tome-content"
-                    ref={htmlContentRef}
-                  />
                 )}
+                {pageDescription && <p style={{ fontSize: 16, color: "var(--tx2)", lineHeight: 1.6, marginBottom: 32 }}>{pageDescription}</p>}
+                <div style={{ borderTop: "1px solid var(--bd)", paddingTop: 28 }}>
+                  {/* TOM-19 + TOM-66: API Reference page (OpenAPI + AsyncAPI) */}
+                  {(apiManifest || asyncApiManifest) && (ApiReferenceComponent || AsyncApiReferenceComponent) ? (
+                    <>
+                      {apiManifest && ApiReferenceComponent && (
+                        <ApiReferenceComponent manifest={apiManifest} baseUrl={apiBaseUrl} showPlayground={apiPlayground} playgroundAuth={apiAuth} />
+                      )}
+                      {asyncApiManifest && AsyncApiReferenceComponent && (
+                        <>
+                          {apiManifest && <div style={{ borderTop: "1px solid var(--bd)", margin: "40px 0" }} />}
+                          <AsyncApiReferenceComponent manifest={asyncApiManifest} />
+                        </>
+                      )}
+                    </>
+                  ) : /* TOM-49: Changelog page type */
+                  changelogEntries && changelogEntries.length > 0 ? (
+                    <ChangelogTimeline entries={changelogEntries} initialLimit={5} />
+                  ) : PageComponent ? (
+                    <div className="tome-content">
+                      <PageComponent components={content.components} />
+                    </div>
+                  ) : (
+                    <div
+                      key={currentPageId}
+                      className="tome-content"
+                      dangerouslySetInnerHTML={content.html}
+                    />
+                  )}
+                </div>
               </div>
-
               {/* TOM-48: Edit this page link + TOM-54: Last updated + Feedback + Prev/Next */}
-              {!pageHtml && !pageComponent ? null : overrides?.PageFooter ? (
+              {!pageHtml && !pageComponent && !apiManifest && !asyncApiManifest ? null : overrides?.PageFooter ? (
                 <overrides.PageFooter
                   editUrl={editUrl}
                   lastUpdated={lastUpdated}
@@ -1377,7 +1292,7 @@ export function Shell({
                   )}
                   {lastUpdated && (
                     <div data-testid="last-updated" style={{ fontSize: 12, color: "var(--txM)", fontFamily: "var(--font-body)" }}>
-                      Last updated {formatRelativeDate(lastUpdated)}
+                      Last updated {mounted ? formatRelativeDate(lastUpdated) : lastUpdated.slice(0, 10)}
                     </div>
                   )}
                 </div>
@@ -1385,7 +1300,7 @@ export function Shell({
 
               {/* Feedback widget */}
               {config.feedback?.enabled !== false && (
-              <div data-testid="feedback-widget" style={{ marginTop: 24, padding: "12px 0" }}>
+              <div data-testid="feedback-widget" style={{ minHeight: 56, marginTop: 24, padding: "12px 0" }}>
                 {feedback.status === "loading" ? null : feedback.status === "sent" ? (
                   <span style={{ fontSize: 13, color: "var(--txM)", fontFamily: "var(--font-body)" }}>Thanks for your feedback!</span>
                 ) : feedback.status === "comment" ? (
@@ -1442,13 +1357,13 @@ export function Shell({
               )}
 
               {/* Prev / Next link cards */}
-              <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1fr 1fr", marginTop: 24, paddingTop: 32, paddingBottom: 40, borderTop: "1px solid var(--bd)", gap: 16 }}>
+              <div className="tome-pagination" style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "1fr 1fr", marginTop: 24, paddingTop: 32, paddingBottom: 40, borderTop: "1px solid var(--bd)", gap: 16 }}>
                 {prev ? (
-                  <button onClick={() => onNavigate(prev.id)} style={{
+                  <a {...pageLink(prev)} style={{ textDecoration: "none",
                     display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6,
                     background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 8,
                     padding: "16px 20px", cursor: "pointer", textAlign: "left",
-                    fontFamily: "var(--font-body)", transition: "all .3s ease",
+                    fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
                   }}
                   onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--ac)"; e.currentTarget.style.boxShadow = "0 4px 16px rgba(0,0,0,0.1)"; }}
@@ -1458,14 +1373,14 @@ export function Shell({
                       {isRtl ? <ArrowRight /> : <ArrowLeft />} Previous
                     </span>
                     <span style={{ fontSize: 14, fontWeight: 500, color: "var(--tx)" }}>{prev.title}</span>
-                  </button>
+                  </a>
                 ) : <div />}
                 {next ? (
-                  <button onClick={() => onNavigate(next.id)} style={{
+                  <a {...pageLink(next)} style={{ textDecoration: "none",
                     display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6,
                     background: "var(--sf)", border: "1px solid var(--bd)", borderRadius: 8,
                     padding: "16px 20px", cursor: "pointer", textAlign: "right",
-                    fontFamily: "var(--font-body)", transition: "all .3s ease",
+                    fontFamily: "var(--font-body)", transition: "border-color .3s ease, box-shadow .3s ease",
                     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
                   }}
                   onMouseOver={(e) => { e.currentTarget.style.borderColor = "var(--ac)"; e.currentTarget.style.boxShadow = "0 4px 16px rgba(0,0,0,0.1)"; }}
@@ -1475,7 +1390,7 @@ export function Shell({
                       Next {isRtl ? <ArrowLeft /> : <ArrowRight />}
                     </span>
                     <span style={{ fontSize: 14, fontWeight: 500, color: "var(--tx)" }}>{next.title}</span>
-                  </button>
+                  </a>
                 ) : <div />}
               </div>
               </>

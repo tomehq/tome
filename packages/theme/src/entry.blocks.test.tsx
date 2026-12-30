@@ -1,4 +1,5 @@
 import React from "react";
+import { EndpointCard } from "@tomehq/components";
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -49,8 +50,8 @@ function Page({ components }: { components: Components }) {
 }
 
 async function openPage() {
-  const { default: App } = await import("./entry.js");
-  const result = render(<App />);
+  const { default: App, loadInitialPage } = await import("./entry.js");
+  const result = render(<App {...await loadInitialPage("index")} />);
   await screen.findByText("Start");
   return result.container;
 }
@@ -58,6 +59,18 @@ async function openPage() {
 it("adds only one copy button when both the MDX pre and page effects run", async () => {
   const container = await openPage();
   expect(container.querySelectorAll(".tome-content pre .tome-copy-btn")).toHaveLength(1);
+});
+
+it("leaves copying a supplied API example to the endpoint card", async () => {
+  const card = render(<div className="tome-content">
+    <EndpointCard defaultExpanded endpoint={{
+      method: "get", path: "/pets", tags: [], parameters: [], responses: [], deprecated: false,
+      codeSamples: [{ language: "ts", label: "SDK", code: "sdk.listPets()" }],
+    }} />
+  </div>);
+  await openPage();
+  expect(card.getByText("Copy SDK")).toBeTruthy();
+  expect(card.container.querySelector(".tome-copy-btn")).toBeNull();
 });
 
 it("draws diagrams and math when their tab mounts and remounts", async () => {

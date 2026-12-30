@@ -106,3 +106,30 @@ export function switchPageId(
   }
   return (available(to || "/") ?? page ?? visible[0])?.id ?? "index";
 }
+
+/** Resolve documentation links against the route map, independent of trailing slashes. */
+export function pageHref(href: string, basePath: string, routes: MinimalRoute[], current?: MinimalRoute) {
+  if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#|\?)/i.test(href)) return href;
+  const base = basePath.replace(/\/$/, "");
+  const path = href.split(/[?#]/, 1)[0];
+  const suffix = href.slice(path.length);
+  const candidates = [path];
+  if (current && !path.startsWith("/")) {
+    const segments = current.urlPath.split("/").filter(Boolean);
+    const directory = segments.slice(0, -1).join("/");
+    if (directory && path.startsWith("../")) {
+      candidates.unshift("/" + directory + "/" + path);
+    } else {
+      // Tome uses ./ for site-relative links. Try this language/version first.
+      const scope = current.locale && segments[0] === current.locale ? [current.locale] : [];
+      if (current.version && segments[scope.length] === current.version) scope.push(current.version);
+      if (scope.length) candidates.unshift("/" + scope.join("/") + "/" + path);
+      if (directory) candidates.push("/" + directory + "/" + path);
+    }
+  }
+  for (const candidate of candidates) {
+    const id = matchRoute(parseInternalHref(candidate, base).id, routes);
+    if (id) return pageIdToPath(id, base, routes) + suffix;
+  }
+  return href;
+}

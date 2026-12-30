@@ -39,6 +39,9 @@ async function serveFile(root: string, path: string, head: boolean, res: ServerR
       return;
     }
     let file = await resolveFile(join(root, decoded));
+    if (!file && !decoded.startsWith("/_tome/")) {
+      file = await resolveFile(join(root, decoded.replace(/\/+$/, "") + ".html"));
+    }
     if (!file && !extname(decoded) && !decoded.startsWith("/_tome/")) {
       file = await resolveFile(join(root, "404.html"));
       if (file) res.statusCode = 404;

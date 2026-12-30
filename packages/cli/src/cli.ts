@@ -860,6 +860,7 @@ jobs:
       `node_modules/
 out/
 dist/
+.tome-ssr-*/
 .DS_Store
 `
     );
@@ -1008,7 +1009,7 @@ program
 
       // Run Pagefind to build search index (suppress noisy output, show summary only)
       try {
-        const pagefindOut = runPagefind(outDir, root);
+        const pagefindOut = runPagefind(outDir, root, !!config.i18n);
         // Check if indexing was meaningful
         if (pagefindOut && pagefindOut.includes("Indexed 0 pages")) {
           console.log(pc.yellow("  ⚠ Search index skipped (no indexable pages found)\n"));
@@ -1053,6 +1054,11 @@ program
         console.warn(pc.yellow(`  ⚠ ${message}\n`));
       }
 
+      // A component may have started a timer while rendering. Flush piped output first.
+      await Promise.all([process.stdout, process.stderr].map(stream =>
+        new Promise<void>(resolve => stream.write("", () => resolve()))
+      ));
+      process.exit(0);
     } catch (err) {
       console.error(pc.red("\n  Build failed:\n"));
       console.error(

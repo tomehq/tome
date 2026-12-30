@@ -54,7 +54,7 @@ That's it. Open [localhost:3000](http://localhost:3000) to see your docs.
 - **Redirects** — Config-level and per-page frontmatter redirects
 - **Preview deployments** — Branch-based preview URLs for PR review
 - **Webhooks** — Slack, Discord, and HTTP notifications for deploy events
-- **MDX sandbox** — Build-time AST analysis blocks dangerous JS patterns in MDX
+- **MDX sandbox** — When enabled, Tome rejects direct references to selected globals such as `window` and `process`, dynamic imports, and `this`. These checks do not isolate code or inspect imported modules. Local MDX runs during the build, and remote MDX can run in readers’ browsers. Use trusted sources.
 - **OG images** — Auto-generated social preview cards at build time
 - **Content linting** — Validate heading structure, alt text, paragraph length, and more
 - **Broken link checker** — Catch dead internal links during build

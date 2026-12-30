@@ -88,11 +88,11 @@ flowchart TD
 
 ```text
 out/
-├── index.html           # SPA entry with JSON-LD schema
+├── index.html           # Home page with navigation
 ├── assets/
 │   ├── index-[hash].js  # Application bundle
 │   └── index-[hash].css # Styles
-├── [page]/index.html    # Per-page HTML shells (SEO + Pagefind)
+├── [page]/index.html    # HTML for each published page
 ├── _pagefind/           # Search index
 ├── mcp.json             # MCP manifest
 ├── llms.txt             # AI-readable page index
@@ -104,7 +104,7 @@ out/
 └── 404.html             # Error page
 ```
 
-The output is a single-page application with per-page HTML shells for SEO and search indexing. Each page shell contains the content in a `data-pagefind-body` div for Pagefind and a `TechArticle` JSON-LD schema in the `<head>`.
+Readers can follow links and read the HTML before JavaScript loads. React then adds interactive controls and handles navigation. Tome marks the article with `data-pagefind-body` so Pagefind indexes the page text, including the home page. Hidden pages stay out of search.
 
 Six machine-readable files are auto-generated at build time to make your docs discoverable by AI tools, search engines, and language models — no configuration needed.
 
