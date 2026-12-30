@@ -33,6 +33,7 @@ it.each([
   ["Intro\n\n#  Getting started \n# Second", "Getting started"],
   ["#\t`tome` CLI\r\nText", "`tome` CLI"],
   ["# \n\nText\n# Real title", "Real title"],
+  ["# \u00a0\n\n# Real title", "Real title"],
   ["#\n\nText", undefined],
   ["# \u00a0Pasted title", "Pasted title"],
   ["## Section\n#hashtag", undefined],
