@@ -238,14 +238,15 @@ describe("discoverPages", () => {
   });
 
   it("finds Markdown files at any depth, but no hidden files, packages or folders", async () => {
-    for (const dir of ["guide/deep", "folder.md", ".drafts", "node_modules/pkg"]) mkdirSync(join(tmpDir, dir), { recursive: true });
+    const pagesDir = join(tmpDir, "Docs [v2] {new}");
+    for (const dir of ["guide/deep", "folder.md", ".drafts", "node_modules/pkg"]) mkdirSync(join(pagesDir, dir), { recursive: true });
     for (const file of [
       "index.md", "guide/deep/api.mdx", "folder.md/inside.md", "notes.txt",
       ".hidden.md", ".drafts/idea.md", "node_modules/pkg/README.md",
-    ]) writeFileSync(join(tmpDir, file), "# Page");
-    const routes = await discoverPages(tmpDir);
+    ]) writeFileSync(join(pagesDir, file), "# Page");
+    const routes = await discoverPages(pagesDir);
     expect(routes.map(route => route.filePath)).toEqual(["folder.md/inside.md", "guide/deep/api.mdx", "index.md"]);
-    expect(routes[1].absolutePath).toBe(join(tmpDir, "guide/deep/api.mdx"));
+    expect(routes[1].absolutePath).toBe(join(pagesDir, "guide/deep/api.mdx"));
   });
 
   it("normalises index.md to root path", async () => {

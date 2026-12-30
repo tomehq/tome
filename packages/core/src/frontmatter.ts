@@ -35,5 +35,5 @@ export function readFrontmatter(source: string, file = "Markdown input", options
 
 /** The page's first top-level heading, used as its title when the frontmatter has none. */
 export function firstHeading(content: string) {
-  return /^#[ \t]+(\S.*)$/m.exec(content)?.[1].trim();
+  return /^#[ \t]+([^ \t\r\n].*)$/m.exec(content)?.[1].trim();
 }

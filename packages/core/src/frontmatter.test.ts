@@ -34,6 +34,7 @@ it.each([
   ["#\t`tome` CLI\r\nText", "`tome` CLI"],
   ["# \n\nText\n# Real title", "Real title"],
   ["#\n\nText", undefined],
+  ["# \u00a0Pasted title", "Pasted title"],
   ["## Section\n#hashtag", undefined],
 ])("reads the first top-level heading of %j", (content, title) => {
   expect(firstHeading(content)).toBe(title);

@@ -77,7 +77,12 @@ export interface I18nConfig {
 // ── PAGE DISCOVERY ───────────────────────────────────────
 async function findPages(dir: string) {
   const files: string[] = [];
-  const entries = glob("**/*.{md,mdx}", { cwd: dir, exclude: ["node_modules/**"], withFileTypes: true });
+  const entries = glob("**/*.{md,mdx}", {
+    cwd: dir,
+    withFileTypes: true,
+    // An exclude pattern would also read brackets in the path to dir as a pattern.
+    exclude: entry => entry.name === "node_modules",
+  });
   for await (const entry of entries) {
     if (!entry.isDirectory()) files.push(relative(dir, join(entry.parentPath, entry.name)));
   }
