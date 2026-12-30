@@ -128,7 +128,10 @@ it("switches logos with the theme and renders decorative sidebar icons", () => {
   expect(logo.closest("a")).toHaveAttribute("href", "/docs/");
   expect(logo).toHaveAttribute("src", "/docs/light.svg");
   fireEvent.click(screen.getByLabelText("Switch to dark mode"));
-  expect(logo).toHaveAttribute("src", "https://cdn.example/dark.svg");
+  expect(logo).not.toBeVisible();
+  const darkLogo = screen.getByRole("img", { name: config.name });
+  expect(darkLogo).toBeVisible();
+  expect(darkLogo).toHaveAttribute("src", "https://cdn.example/dark.svg");
   expect(screen.getByRole("link", { name: intro.title }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
 });
 

@@ -235,6 +235,65 @@ it("hides the version with the Tome credit", () => {
 // ── Theme mode ────────────────────────────────────────────
 
 describe("Shell theme mode", () => {
+  const logos = { light: "/light.svg", dark: "/dark.svg" };
+
+  it("uses the system theme in the phone menu without a first-paint script", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    try {
+      renderShell({ config: { name: baseConfig.name, logo: logos } });
+      fireEvent.click(screen.getByLabelText("Open sidebar"));
+      const menu = within(screen.getByRole("dialog", { name: "Site navigation" }));
+      expect(menu.getByRole("img", { name: baseConfig.name })).toHaveAttribute("src", logos.dark);
+    } finally {
+      document.documentElement.classList.remove("dark");
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows only the active logo before hydration, after hydration and after switching", () => {
+    const config = { name: baseConfig.name, logo: logos };
+    const shell = <Shell config={config} navigation={navigation} currentPageId="intro" pageTitle="Introduction"
+      pageHtml="<p>Hello</p>" headings={[]} onNavigate={vi.fn()} allPages={allPages} />;
+    const container = document.body.appendChild(document.createElement("div"));
+    const logo = () => within(container).getByRole("img", { name: config.name });
+    try {
+      localStorage.setItem("tome-theme", "dark");
+      document.documentElement.classList.add("dark");
+      container.innerHTML = renderToString(shell);
+      const darkLogo = logo();
+      expect(darkLogo).toBeVisible();
+      expect(darkLogo).toHaveAttribute("src", logos.dark);
+
+      const onRecoverableError = vi.fn();
+      render(shell, { container, hydrate: true, onRecoverableError });
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(logo()).toBe(darkLogo);
+      fireEvent.click(screen.getByLabelText("Switch to light mode"));
+      expect(logo()).toHaveAttribute("src", logos.light);
+      expect(darkLogo).not.toBeVisible();
+    } finally {
+      localStorage.removeItem("tome-theme");
+      document.documentElement.classList.remove("dark");
+      container.remove();
+    }
+  });
+
+  it.each([
+    ["light", logos, logos.light],
+    ["dark", logos, logos.dark],
+    ["auto", "/only.svg", "/only.svg"],
+    ["auto", { light: "/same.svg", dark: "/same.svg" }, "/same.svg"],
+    ["auto", { dark: logos.dark }, logos.dark],
+    ["dark", { light: logos.light }, logos.light],
+  ] as const)("renders one logo in %s mode for %j", (mode, logo, src) => {
+    renderShell({ config: { ...baseConfig, theme: { mode }, logo } });
+    const images = screen.getAllByAltText(baseConfig.name);
+    expect(images).toHaveLength(1);
+    expect(images[0]).toBeVisible();
+    expect(images[0]).toHaveAttribute("src", src);
+  });
+
   it("restores the reader's choice and clears it when they choose the default", () => {
     const config = { ...baseConfig, theme: { mode: "auto" } };
     try {
@@ -1112,19 +1171,21 @@ describe("Shell feedback widget", () => {
 
   it("renders thumbs up and thumbs down buttons", () => {
     renderShell();
-    expect(screen.getByText("\uD83D\uDC4D")).toBeInTheDocument();
-    expect(screen.getByText("\uD83D\uDC4E")).toBeInTheDocument();
+    for (const name of ["Yes, helpful", "No, not helpful"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    }
   });
 
   it("shows 'Thanks for your feedback!' after clicking thumbs up", () => {
     renderShell();
-    fireEvent.click(screen.getByText("\uD83D\uDC4D"));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, helpful" }));
     expect(screen.getByText("Thanks for your feedback!")).toBeInTheDocument();
   });
 
   it("shows 'Thanks for your feedback!' after clicking thumbs down", () => {
     renderShell();
-    fireEvent.click(screen.getByText("\uD83D\uDC4E"));
+    fireEvent.click(screen.getByRole("button", { name: "No, not helpful" }));
     expect(screen.getByText("Thanks for your feedback!")).toBeInTheDocument();
   });
 

@@ -505,7 +505,7 @@ describe("FileTree", () => {
       </FileTree>
     );
     expect(screen.getByText("README.md")).toBeInTheDocument();
-    expect(screen.getByText("📄")).toBeInTheDocument();
+    expect(screen.getByText("README.md").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("FileTree.Folder renders folder name and is collapsed by default", () => {
@@ -528,7 +528,10 @@ describe("FileTree", () => {
         </FileTree.Folder>
       </FileTree>
     );
-    fireEvent.click(screen.getByText("src"));
+    const folder = screen.getByRole("button", { name: "src", expanded: false });
+    expect(folder.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(folder);
+    expect(screen.getByRole("button", { name: "src", expanded: true })).toBe(folder);
     expect(screen.getByText("app.ts")).toBeInTheDocument();
   });
 
