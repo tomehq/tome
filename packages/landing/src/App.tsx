@@ -395,7 +395,7 @@ footer { margin-top:24px; text-align:center; font-size:var(--caption); color:var
 footer div { gap:clamp(12px,3vw,24px); margin-bottom:4px }
 footer a { color:inherit }
 
-@media (width < ${TWO_COLUMNS}px) {
+@media (max-width:${TWO_COLUMNS - .02}px) {
   section > div { max-width:620px }
   .landing-hero-grid,.features-grid { grid-template-columns:minmax(0,1fr); gap:16px }
   .landing-hero-grid { gap:40px }
@@ -421,6 +421,7 @@ footer a { color:inherit }
 .ring-accent::before { background:conic-gradient(transparent 35%,black 42%,white 50%,black 58%,transparent 65%) }
 @keyframes liquidSpin { to { transform:translate(-50%,-50%) rotate(360deg) } }
 @keyframes blink { 50% { opacity:0 } }
+@keyframes arrive { from { opacity:0; transform:translateY(40px) scale(.96); filter:blur(6px) } }
 
 @media ${FINE_POINTER} {
   .ring:hover::before { opacity:1 }
@@ -445,12 +446,18 @@ footer a { color:inherit }
   }
 }
 .buttons a:active { box-shadow:0 2px 8px var(--shadowColor) }
-@media (prefers-reduced-motion:no-preference) {
+@media screen and (prefers-reduced-motion:no-preference) {
   .domain-cursor { animation:blink 1s step-end infinite }
   .slider section[inert] { transform:translateY(40px) scale(.96); filter:blur(6px) }
   .slider section.previous { transform:translateY(-40px) scale(.96) }
-  .transitioning section { transition:opacity 450ms ease,transform ${TRANSITION_MS}ms cubic-bezier(.22,1,.36,1),filter 350ms ease }
-  .transitioning section[inert] { transition-duration:250ms }
+  .transitioning section { transition:opacity 450ms ease,transform ${TRANSITION_MS}ms cubic-bezier(.34,1.56,.64,1),filter 350ms ease }
+  .transitioning section[inert] { transition-duration:250ms; transition-timing-function:ease }
+  /* In document mode, scrolling drives the slider's motion. Without support, nothing moves. */
+  @supports (animation-timeline:view()) {
+    main:not(.slider main) :is(section:not(:first-child) > div > :not(.features-grid,footer),.features-grid > *):not(:focus-within) {
+      animation:arrive linear both; animation-timeline:view(); animation-range:cover 0 cover min(28vh,320px);
+    }
+  }
 }
 @media (prefers-reduced-motion:reduce) {
   a,button { transition:none }
@@ -621,7 +628,7 @@ function FeaturesContent({ active }: { active: boolean }) {
   return (
     <div>
       <h2 style={{ marginBottom: 28 }}>
-        Crafted for the Technical Mind
+        What’s inside
       </h2>
       <div className="features-grid">
         <LiquidRing radius={12} bg="var(--sf)">
@@ -649,8 +656,8 @@ function FeaturesContent({ active }: { active: boolean }) {
         <LiquidRing radius={12} bg="var(--accentSurface)" onAccent>
           <div className="feature-card">
             <CodeIcon />
-            <h3>DX-first</h3>
-            <p>Markdown and MDX support. Designed by developers who value speed.</p>
+            <h3>Markdown and MDX</h3>
+            <p>Write in Markdown. Add React components when a page needs them.</p>
           </div>
         </LiquidRing>
         <LiquidRing radius={12} bg="var(--sf)">
@@ -723,7 +730,7 @@ function CTAContent() {
     <div style={{ maxWidth: 804 }}>
       <LiquidRing radius={16} bg="var(--accentSurface)" onAccent>
         <div className="cta">
-          <h2>Ready to build your legacy?</h2>
+          <h2>Write page one.</h2>
           <div className="buttons">
             <a className="btn-cta-white" href="/dashboard">Get Started for Free</a>
             <a className="btn-cta-outline" href="/docs">View the Docs</a>

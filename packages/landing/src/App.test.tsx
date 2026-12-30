@@ -29,7 +29,7 @@ describe("Features", () => {
   const featureTitles = [
     "CI/CD Integration",
     "Custom Domains",
-    "DX-first",
+    "Markdown and MDX",
     "Full-Text Search",
   ];
 
@@ -42,7 +42,7 @@ describe("Features", () => {
 
   it("renders the section heading", () => {
     render(<App />);
-    expect(screen.getByText("Crafted for the Technical Mind")).toBeInTheDocument();
+    expect(screen.getByText("What’s inside")).toBeInTheDocument();
   });
 });
 
@@ -51,7 +51,7 @@ describe("Features", () => {
 describe("CTA", () => {
   it("renders the CTA heading", () => {
     render(<App />);
-    expect(screen.getByText(/Ready to build your legacy/)).toBeInTheDocument();
+    expect(screen.getByText("Write page one.")).toBeInTheDocument();
   });
 
   it("renders Get Started for Free button", () => {
