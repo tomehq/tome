@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkMdx from "remark-mdx";
 import { recmaSandbox } from "./recma-sandbox.js";
-import type { Program } from "estree";
+type Program = Parameters<ReturnType<typeof recmaSandbox>>[0];
 
 // ── HELPERS ──────────────────────────────────────────────
 
@@ -59,7 +62,39 @@ function runPlugin(tree: Program, options = {}) {
 
 // ── TESTS ────────────────────────────────────────────────
 
+function checkExport(source: string) {
+  const tree = unified().use(remarkParse).use(remarkMdx).parse(source);
+  const declaration = tree.children[0];
+  if (declaration.type !== "mdxjsEsm") throw new Error("Expected an MDX export");
+  return runPlugin(declaration.data!.estree!);
+}
+
 describe("recma-sandbox", () => {
+  it.each([
+    "class A { static { var fetch } } return fetch('x')",
+    "class A { static { let fetch } } return fetch('x')",
+    "switch (fetch('x')) { case 0: let fetch }",
+    "try {} catch (fetch) {} return fetch('x')",
+    "function inner() { var fetch } return fetch('x')",
+    "for (let fetch of []) {} return fetch('x')",
+    "function inner(x = fetch('x')) { var fetch }",
+    "const A = class extends fetch('x') { static { const fetch = 1 } }",
+    "const local = function fetch() {}; return fetch('x')",
+  ])("rejects a global outside its binding in %s", body => {
+    expect(checkExport("export function example() { " + body + " }").error).toContain("fetch");
+  });
+
+  it.each([
+    "export const React = {}; export { React as top }",
+    "export { React as top } from 'react'",
+    "export function example() { if (true) { var fetch = 1 } return fetch }",
+    "export function example() { try {} catch (fetch) { return fetch } }",
+    "export function example() { for (const fetch of []) return fetch }",
+    "export const local = function fetch() { return fetch }",
+  ])("accepts local references and export aliases in %s", source => {
+    expect(checkExport(source).passed).toBe(true);
+  });
+
   describe("safe patterns (should pass)", () => {
     it("allows empty program", () => {
       const result = runPlugin(programWith());
@@ -172,6 +207,25 @@ describe("recma-sandbox", () => {
   });
 
   describe("dangerous patterns (should fail)", () => {
+    it("allows local bindings only within their scope", () => {
+      const fn = {
+        type: "ExportNamedDeclaration", specifiers: [], source: null,
+        declaration: {
+          type: "FunctionDeclaration", id: id("label"), params: [id("parent")],
+          body: { type: "BlockStatement", body: [
+            { type: "VariableDeclaration", kind: "const", declarations: [
+              { type: "VariableDeclarator", id: id("top"), init: memberExpr(id("parent"), "title") },
+            ] },
+            { type: "ReturnStatement", argument: id("top") },
+          ] },
+        },
+      };
+      expect(runPlugin(programWith(fn)).passed).toBe(true);
+      for (const name of ["top", "parent", "require", "global"]) {
+        expect(runPlugin(programWith(fn, exprStmt(id(name)))).error).toContain(name);
+      }
+    });
+
     it("blocks fetch() calls", () => {
       const tree = programWith(exprStmt(callExpr(id("fetch"), [literal("https://evil.com")])));
       const result = runPlugin(tree);
@@ -184,6 +238,13 @@ describe("recma-sandbox", () => {
       const result = runPlugin(tree);
       expect(result.passed).toBe(false);
       expect(result.error).toContain("document");
+    });
+
+    it("blocks process.env in page content and exported expressions", () => {
+      const env = memberExpr(memberExpr(id("process"), "env"), "TOME_AI_KEY");
+      for (const statement of [exprStmt(env), { type: "ExportDefaultDeclaration", declaration: env }]) {
+        expect(runPlugin(programWith(statement)).error).toContain("process");
+      }
     });
 
     it("blocks window.location access", () => {

@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import ignore from 'ignore';
 import { join, posix, resolve } from 'node:path';
 import { isScalar, parse, stringify } from 'yaml';
+import { frontmatterStart } from './frontmatter.js';
 import { convertMintConfig, navigationAccess, parseMintConfig, type NavigationGroup } from './mint-config.js';
 import { asText, codeFence, convertMintlifyContent } from './mint-content.js';
 import { mdxParser } from './mdx-text.js';
@@ -45,7 +46,8 @@ function sourceFiles(root: string, output: string, warnings: string[]) {
   return { files, settings };
 }
 
-function splitPage(source: string, warn: (message: string) => void) {
+function splitPage(source: string, file: string, warn: (message: string) => void) {
+  frontmatterStart(source, file); // Stops on JavaScript frontmatter.
   const data: Record<string, unknown> = {};
   source = source.replace(/\r(?!\n)/g, '\n');
   const open = /^\uFEFF?(?:[ \t]*\r?\n)*-{3,}[ \t]*(?:([a-z]+)[ \t]*)?(?:\r?\n|$)/i.exec(source);
@@ -165,7 +167,7 @@ function publicationPlan(mint: ReturnType<typeof parseMintConfig>, files: Set<st
   let partial = published.size > 0;
   for (const file of files) {
     if (!/\.mdx?$/i.test(file)) continue;
-    const page = splitPage(read(file), message => warnings.push(file + ': ' + message));
+    const page = splitPage(read(file), file, message => warnings.push(file + ': ' + message));
     sourcePages.set(file, page);
     if (page.data.public === true) partial = true;
   }

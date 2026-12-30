@@ -17,6 +17,7 @@ import {
 import { posix, resolve, join, relative, dirname, basename, extname } from "path";
 import yaml from "yaml";
 import matter from "gray-matter";
+import { readFrontmatter } from "./frontmatter.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -481,7 +482,7 @@ export async function migrateFromGitbook(
 
     // Read and convert content.
     const raw = readFileSync(mdFile, "utf-8");
-    const { data: frontmatter, content: body } = matter(raw);
+    const { data: frontmatter, content: body } = readFrontmatter(raw, mdFile);
     const { converted, hasJsx } = convertGitbookContent(body);
 
     // Infer title from SUMMARY.md if frontmatter lacks one.

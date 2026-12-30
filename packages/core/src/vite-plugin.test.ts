@@ -1108,6 +1108,41 @@ describe("vite-plugin relative link rewriting", () => {
 // ── Content sources integration ──────────────────────────
 
 describe("vite-plugin contentSources integration", () => {
+  function remoteConfig(content: string, format: "md" | "mdx") {
+    const pages = [{ id: "remote-guide", content, format }];
+    return `export default { name: "Test", contentSources: [{
+      name: "remote", async fetchPages() { return ${JSON.stringify(pages)}; }
+    }] };`;
+  }
+
+  it.each(["md", "mdx"] as const)("rejects JavaScript frontmatter on remote %s pages", async format => {
+    const config = remoteConfig("\uFEFF---Js\n({ title: 'Example' })\n---\n# Guide", format);
+    await expect(createPlugin({}, config)).rejects.toThrow(new RegExp("JavaScript frontmatter.*remote-guide\\." + format));
+  });
+
+  it.each([
+    'import text from "./note.txt?raw"\n\n{text}',
+    'export {default as text} from "./note.txt?raw"',
+    '{import("./note.txt?raw")}',
+    '{import.meta.glob("./*.txt")}',
+    '<Card title={import("./note.txt?raw")} />',
+    '<Card {...import("./note.txt?raw")} />',
+  ])("refuses file imports from remote MDX (%s)", async content => {
+    const root = getTmpRoot();
+    writeFixture(root, {
+      "tome.config.js": remoteConfig(content, "mdx"),
+      "index.html": '<script type="module" src="./entry.js"></script>',
+      "entry.js": 'import load from "virtual:tome/page-loader"; load("remote-guide");',
+    });
+    await expect(build({ root, configFile: false, logLevel: "silent", plugins: tomePlugin({ root }) }))
+      .rejects.toThrow(/remote-guide\.mdx.*cannot import/i);
+  });
+
+  it.each(["../outside", "folder/../outside", "..\\outside"])("refuses a remote path containing a parent segment (%s)", async id => {
+    const config = remoteConfig("content", "md").replace("remote-guide", () => JSON.stringify(id).slice(1, -1));
+    await expect(createPlugin({}, config)).rejects.toThrow("Invalid remote page path");
+  });
+
   it("merges remote pages into routes when contentSources configured", async () => {
     // We mock fetchRemoteContent via a custom content source that returns inline pages
     const configJs = `

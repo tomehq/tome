@@ -75,7 +75,7 @@ export function PageMenu({ urlPath, basePath }: { urlPath: string; basePath: str
   }
 
   return (
-    <div className="tome-page-menu" ref={root}
+    <div data-pagefind-ignore="" className="tome-page-menu" ref={root}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setActive(null); }}
       onKeyDown={event => {
         if (event.target !== trigger.current && !(event.target as Element).closest('[role="menuitem"]')) return;

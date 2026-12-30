@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import { StaticContent } from "./StaticContent.js";
+import type { CodeSample } from "./CodeSamples.js";
 import { EndpointRequest } from "./ApiPlayground.js";
 import type { ApiPlaygroundProps } from "./ApiPlayground.js";
-import { CodeSamples } from "./CodeSamples.js";
 import type { AuthScheme, Media } from "./api-request.js";
-import type { CodeSample } from "./CodeSamples.js";
 
 // ── TYPES (mirrored from @tomehq/core openapi) ────────────
 // These are kept lightweight so the components package doesn't
@@ -49,10 +49,10 @@ export interface ApiEndpoint {
   requestBody?: ApiRequestBody;
   responses: ApiResponse[];
   deprecated: boolean;
+  codeSamples?: CodeSample[];
   security?: unknown[];
   authOptions?: AuthScheme[][];
   servers?: ApiManifest["servers"];
-  codeSamples?: CodeSample[];
 }
 
 export interface ApiManifest {
@@ -370,12 +370,16 @@ export interface EndpointCardProps {
 
 export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = false, showPlayground, playgroundAuth }: EndpointCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const Details = expanded ? Fragment : StaticContent;
+  const body = endpoint.requestBody;
   const endpointId = (endpoint.operationId || `${endpoint.method}-${endpoint.path}`).toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
   const hasDetails =
     showPlayground ||
+    !!endpoint.codeSamples?.length ||
     endpoint.parameters.length > 0 ||
-    endpoint.requestBody != null ||
+    !!endpoint.description ||
+    body != null ||
     endpoint.responses.length > 0;
 
   return (
@@ -464,6 +468,7 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
 
         {hasDetails && (
           <span
+            className="tome-js"
             style={{
               transform: expanded ? "rotate(180deg)" : "rotate(0)",
               transition: "transform 0.2s",
@@ -477,13 +482,16 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
       </button>
 
       {/* Expandable details */}
-      {expanded && (
+      <Details>
         <div
           style={{
             padding: "16px 18px",
             borderTop: "1px solid var(--bd)",
           }}
         >
+          {!expanded && servers?.map(server => (
+            <p key={server.url}>{server.description} {server.url}</p>
+          ))}
           {endpoint.description && (
             <p style={{ fontSize: 14, color: "var(--tx2)", lineHeight: 1.65, marginTop: 0, marginBottom: 16 }}>
               {endpoint.description}
@@ -499,12 +507,15 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
             </div>
           )}
 
-          {endpoint.requestBody && (
+          {body && (
             <div style={{ marginBottom: 16 }}>
               <h4 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--tx)" }}>
                 Request Body
               </h4>
-              <RequestBodyBlock requestBody={endpoint.requestBody} />
+              <RequestBodyBlock requestBody={body} />
+              {body.content?.map(media => media.contentType !== body.contentType &&
+                <RequestBodyBlock key={media.contentType} requestBody={{ required: body.required, ...media }} />
+              )}
             </div>
           )}
 
@@ -517,14 +528,10 @@ export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = fal
             </div>
           )}
 
-          {!showPlayground && !servers && endpoint.codeSamples?.length ? (
-            <CodeSamples samples={endpoint.codeSamples} />
-          ) : (
-            <EndpointRequest endpoint={endpoint} baseUrl={baseUrl || "https://api.example.com"}
-              servers={servers} auth={playgroundAuth} interactive={showPlayground} />
-          )}
+          <EndpointRequest endpoint={endpoint} baseUrl={baseUrl || "https://api.example.com"}
+            servers={servers} auth={playgroundAuth} interactive={expanded && showPlayground} />
         </div>
-      )}
+      </Details>
     </div>
   );
 }
@@ -585,7 +592,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
         containerType: "inline-size",
       }}
     >
-      <style>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         .tome-api-nav {
           width: 184px;
           position: sticky;
@@ -623,7 +630,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
           .tome-api-nav > div { max-height: 50dvh; overflow-y: auto }
           .tome-api-nav a { min-height: 44px }
         }
-      `}</style>
+      ` }} />
       <nav aria-label="Endpoints" className="tome-api-nav" data-testid="api-toc">
         <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           Endpoints

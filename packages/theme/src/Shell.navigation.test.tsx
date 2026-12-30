@@ -54,7 +54,7 @@ describe.each(["Banner", "Top nav"])("%s links", (label) => {
   ])("opens a docs page under '%s' from %s", (base, link, id) => {
     const onNavigate = renderLinks(base, {}, link);
     const anchor = screen.getByText(label).closest("a")!;
-    expect(anchor.getAttribute("href")).toBe(link === "#setup" ? "/docs/setup" : link);
+    expect(anchor.getAttribute("href")).toBe(link === "#setup" ? "/docs/setup" : link.replace(/^\.\//, "/"));
     expect(anchor.hasAttribute("target")).toBe(false);
     fireEvent.click(anchor);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(id);

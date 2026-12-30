@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseInternalHref, pathnameToPageId, pageIdToPath } from "./routing.js";
+import { pageHref, parseInternalHref, pathnameToPageId, pageIdToPath } from "./routing.js";
 import type { MinimalRoute } from "./routing.js";
 
 // ── Shared fixtures ──────────────────────────────────────
@@ -13,6 +13,10 @@ const routes: MinimalRoute[] = [
   { id: "v1/index", urlPath: "/v1/" },
   { id: "v1/quickstart", urlPath: "/v1/quickstart" },
 ];
+
+it("resolves relative links from a home page without a language", () => {
+  expect(pageHref("./quickstart", "/docs/", routes, routes[0])).toBe("/docs/quickstart");
+});
 
 describe("page names in URLs", () => {
   const names = ["インストール", "getting started", "bad%2"];

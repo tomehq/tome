@@ -776,6 +776,22 @@ describe("generateBundle — JSON-LD schema markup", () => {
     expect(html).toContain("Test Site");
   });
 
+  it("leaves hidden and already marked up plugin assets alone", async () => {
+    setupPluginEnv();
+    writeFileSync(join(tmpDir, "pages/index.md"), "---\nhidden: true\n---\n# Unlisted");
+    writeFileSync(join(tmpDir, "pages/private.md"), "---\nhidden: true\n---\n# Hidden");
+    const plugin = tomePlugin({ root: tmpDir }).find(p => p.name === "vite-plugin-tome")!;
+    await (plugin.configResolved as Function)({});
+    const bundle = {
+      "index.html": { type: "asset", source: "<head></head>" },
+      "private/index.html": { type: "asset", source: "<head></head>" },
+      "intro/index.html": { type: "asset", source: '<head><script type="application/ld+json">{}</script></head>' },
+    };
+    const before = structuredClone(bundle);
+    await (plugin.generateBundle as Function).call({ emitFile() {} }, {}, bundle);
+    expect(bundle).toEqual(before);
+  });
+
   it("injects TechArticle JSON-LD into per-page HTML shells", async () => {
     setupPluginEnv();
     plugins = tomePlugin({ root: tmpDir });
@@ -792,10 +808,7 @@ describe("generateBundle — JSON-LD schema markup", () => {
     // Per-page HTML shells are emitted as assets — check the emitted files
     const introHtml = emitted.find((f: any) => f.fileName === "intro/index.html");
     expect(introHtml).toBeDefined();
-    // The JSON-LD is injected into the bundle (not emitted files),
-    // but per-page shells should have TechArticle schema
-    // Since shells are emitted fresh (not from bundle), they get JSON-LD
-    // via the bundle injection pass above. Let's verify the shell content has it.
+    expect(introHtml.source).toContain('"@type":"TechArticle"');
   });
 
   it("JSON-LD includes page title and description", async () => {

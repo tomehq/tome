@@ -160,7 +160,7 @@ export function AiChat(props: AiChatProps) {
         onClose();
       }
     }}>
-    <style>{chatStyles}</style>
+    <style dangerouslySetInnerHTML={{ __html: chatStyles }} />
     <header>
       <strong>Ask AI</strong>
       {!!turns.length && <button onClick={() => { stop(); setTurns([]); setDraft(""); }}>New chat</button>}

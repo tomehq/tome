@@ -229,7 +229,7 @@ export function EndpointRequest({
     const url = new URL(server, origin);
     return buildRequest({ ...endpoint, parameters }, url.href, params, media, body, schemes, credentials);
   }
-  let samples;
+  let samples = endpoint.codeSamples;
   let invalid = kind === "unsupported" ? "This request body type is unsupported." : "";
   try {
     const preview = prepare();
@@ -238,7 +238,7 @@ export function EndpointRequest({
         part.file ? Array(files.get(part.name)?.length ?? 1).fill(part) : [part]
       );
     }
-    samples = allSamples(preview);
+    if (!samples?.length) samples = allSamples(preview);
   } catch (error) {
     invalid =
       error instanceof SyntaxError

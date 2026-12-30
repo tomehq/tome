@@ -99,6 +99,16 @@ it("serves the built site and streams before the provider finishes", async () =>
   expect(text).not.toContain("test-only");
 });
 
+it("serves redirect files at clean paths before the custom 404", async () => {
+  writeFileSync(join(root, "404.html"), "custom");
+  writeFileSync(join(root, "legacy.html"), '<meta http-equiv="refresh" content="0;url=/docs/new">');
+  for (const path of ["legacy", "legacy/"]) {
+    const page = await client(origin + "/docs/" + path);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("url=/docs/new");
+  }
+});
+
 it("uses the app for page routes until a custom 404 exists, never for missing assets", async () => {
   for (const path of ["api-reference", "private/guide/"]) {
     const page = await client(origin + "/docs/" + path);

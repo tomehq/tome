@@ -27,16 +27,18 @@ afterEach(() => {
 it("hydrates the page menu on a tablet and switches search and navigation at 960px", () => {
   const shell = <Shell config={config} navigation={[{ section: "Guide", pages: [intro] }]}
     routes={[intro]} currentPageId={intro.id} pageTitle={intro.title}
-    headings={[]} allPages={[intro]} onNavigate={vi.fn()} />;
+    pageHtml="<p>Already readable</p>" headings={[]} allPages={[intro]} onNavigate={vi.fn()} />;
   const container = document.body.appendChild(document.createElement("div"));
   container.innerHTML = renderToString(shell);
   const trigger = within(container).getByLabelText("Page options");
+  const paragraph = within(container).getByText("Already readable");
 
   vi.stubGlobal("innerWidth", 959);
   const onRecoverableError = vi.fn();
   render(shell, { container, hydrate: true, onRecoverableError });
   expect(onRecoverableError).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Page options")).toBe(trigger);
+  expect(screen.getByText("Already readable")).toBe(paragraph);
   fireEvent.click(screen.getByLabelText("Open sidebar"));
   fireEvent.click(screen.getByText("Search..."));
   const panel = screen.getByPlaceholderText("Search documentation...").parentElement!.parentElement!;
@@ -127,7 +129,7 @@ it("switches logos with the theme and renders decorative sidebar icons", () => {
   expect(logo).toHaveAttribute("src", "/docs/light.svg");
   fireEvent.click(screen.getByLabelText("Switch to dark mode"));
   expect(logo).toHaveAttribute("src", "https://cdn.example/dark.svg");
-  expect(screen.getByRole("button", { name: intro.title }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByRole("link", { name: intro.title }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
 });
 
 it.each([320, 1200])("preserves both version and language or selects the start page at %ipx", width => {
@@ -185,14 +187,14 @@ it("keeps focus in the phone menu and closes on Escape and page selection", asyn
   expect(menu.getByRole("link", { name: "News" })).toHaveAttribute("href", "https://example.org");
   expect(menu.getByRole("link", { name: "github" })).toHaveAttribute("href", "https://github.com");
   await user.tab({ shift: true });
-  expect(menu.getByRole("button", { name: intro.title })).toHaveFocus();
+  expect(menu.getByRole("link", { name: intro.title })).toHaveFocus();
   await user.tab();
   expect(menu.getByLabelText("Close navigation")).toHaveFocus();
   await user.keyboard("{Escape}");
   expect(document.body.style.overflow).toBe("");
   expect(trigger).toHaveFocus();
   await user.click(trigger);
-  await user.click(screen.getByRole("button", { name: intro.title }));
+  await user.click(screen.getByRole("link", { name: intro.title }));
   expect(go).toHaveBeenCalledWith(intro.id);
   expect(screen.queryByRole("dialog")).toBeNull();
 });

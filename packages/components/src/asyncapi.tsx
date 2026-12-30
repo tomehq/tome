@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import { StaticContent } from "./StaticContent.js";
 
 // ── TYPES (mirrored for components package independence) ──
 
@@ -307,6 +308,7 @@ export interface ChannelCardProps {
 
 export function ChannelCard({ channel, servers, defaultExpanded = false }: ChannelCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const Details = expanded ? Fragment : StaticContent;
   const channelId = channel.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
   // Determine protocols from servers
@@ -391,6 +393,7 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
 
         {hasDetails && (
           <span
+            className="tome-js"
             style={{
               transform: expanded ? "rotate(180deg)" : "rotate(0)",
               transition: "transform 0.2s",
@@ -404,7 +407,7 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
       </button>
 
       {/* Expandable details */}
-      {expanded && (
+      <Details>
         <div
           style={{
             padding: "16px 18px",
@@ -445,6 +448,7 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
               <h4 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--tx)" }}>
                 Subscribe
               </h4>
+              {channel.publish?.summary && channel.subscribe.summary && <p>{channel.subscribe.summary}</p>}
               {channel.subscribe.description && (
                 <p style={{ fontSize: 13, color: "var(--tx2)", marginTop: 0, marginBottom: 8 }}>
                   {channel.subscribe.description}
@@ -462,7 +466,7 @@ export function ChannelCard({ channel, servers, defaultExpanded = false }: Chann
             <AsyncCodeExamples channel={channel} servers={servers} />
           </div>
         </div>
-      )}
+      </Details>
     </div>
   );
 }
@@ -552,6 +556,7 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
           </button>
         ))}
       </div>
+      <StaticContent><p>{tabs[active]}</p></StaticContent>
       <pre
         style={{
           background: "var(--cdBg)",
@@ -567,6 +572,10 @@ function AsyncCodeExamples({ channel, servers }: AsyncCodeExamplesProps) {
       >
         {examples[active]}
       </pre>
+      <StaticContent>
+        <p>{tabs[1]}</p>
+        <pre style={{ overflow: "auto" }}>{examples[1]}</pre>
+      </StaticContent>
     </div>
   );
 }

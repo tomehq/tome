@@ -1,6 +1,5 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { searchChatIndex, type ChatIndex } from "./chat.js";
@@ -10,7 +9,7 @@ import tomePlugin from "./vite-plugin.js";
 
 let root: string;
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "tome-chat-"));
+  root = mkdtempSync(resolve(import.meta.dirname, "../../docs/.tome-chat-"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -57,7 +56,6 @@ it("uses the IDs in rendered Markdown and MDX, including repeated formatted head
   const rollup = plugins.find(p => p.name === "@mdx-js/rollup")!;
   const compiled = await (rollup.transform as Function)(mdx, join(root, "pages/two.mdx"));
   // Render the actual Rollup output with the docs app's React runtime.
-  symlinkSync(resolve(import.meta.dirname, "../../docs/node_modules"), join(root, "node_modules"), "dir");
   const entry = join(root, "render.mjs");
   writeFileSync(entry, compiled.code);
   const load = createRequire(entry);

@@ -4,7 +4,7 @@
  */
 
 import { readFileSync } from "fs";
-import matter from "gray-matter";
+import { readFrontmatter } from "./frontmatter.js";
 import type { PageRoute } from "./routes.js";
 
 // ── TYPES ────────────────────────────────────────────────
@@ -268,30 +268,31 @@ export function lintPages(
   for (const route of routes) {
     if (route.filePath === "__api-reference__") continue;
 
+    let source: string;
     try {
-      const source = readFileSync(route.absolutePath, "utf-8");
-      const { content } = matter(source);
-
-      if (rules.headingIncrement) {
-        allIssues.push(...checkHeadingIncrement(content, route.filePath));
-      }
-      if (rules.imageAltText) {
-        allIssues.push(...checkImageAltText(content, route.filePath));
-      }
-      if (rules.maxParagraphLength > 0) {
-        allIssues.push(...checkParagraphLength(content, route.filePath, rules.maxParagraphLength));
-      }
-      if (rules.singleH1) {
-        allIssues.push(...checkSingleH1(content, route.filePath));
-      }
-      if (rules.emptyLinks) {
-        allIssues.push(...checkEmptyLinks(content, route.filePath));
-      }
-      if (rules.bannedWords.length > 0) {
-        allIssues.push(...checkBannedWords(content, route.filePath, rules.bannedWords));
-      }
+      source = readFileSync(route.absolutePath, "utf-8");
     } catch {
-      // Skip unreadable files
+      continue;
+    }
+    const { content } = readFrontmatter(source, route.filePath);
+
+    if (rules.headingIncrement) {
+      allIssues.push(...checkHeadingIncrement(content, route.filePath));
+    }
+    if (rules.imageAltText) {
+      allIssues.push(...checkImageAltText(content, route.filePath));
+    }
+    if (rules.maxParagraphLength > 0) {
+      allIssues.push(...checkParagraphLength(content, route.filePath, rules.maxParagraphLength));
+    }
+    if (rules.singleH1) {
+      allIssues.push(...checkSingleH1(content, route.filePath));
+    }
+    if (rules.emptyLinks) {
+      allIssues.push(...checkEmptyLinks(content, route.filePath));
+    }
+    if (rules.bannedWords.length > 0) {
+      allIssues.push(...checkBannedWords(content, route.filePath, rules.bannedWords));
     }
   }
 

@@ -1,4 +1,6 @@
+import { StaticContent } from "./StaticContent.js";
 import React, { useState } from "react";
+export { StaticContent };
 
 // ── API COMPONENTS (TOM-19) ─────────────────────────────
 export {
@@ -118,7 +120,11 @@ export function Tabs({ items, children }: TabsProps) {
         ))}
       </div>
       <div style={{ padding: "16px 0" }}>
+        <StaticContent><strong>{items[active]}</strong></StaticContent>
         {panels[active]}
+        <StaticContent>
+          {panels.map((panel, i) => i !== active && <div key={i}><strong>{items[i]}</strong>{panel}</div>)}
+        </StaticContent>
       </div>
     </div>
   );
@@ -232,6 +238,7 @@ export function Accordion({ title, children }: { title: string; children: React.
   return (
     <div style={{ border: "1px solid var(--bd)", borderRadius: 2, marginBottom: 8, overflow: "hidden" }}>
       <button
+        className="tome-label"
         onClick={() => setOpen(!open)}
         style={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -245,6 +252,7 @@ export function Accordion({ title, children }: { title: string; children: React.
           ▾
         </span>
       </button>
+      {!open && <StaticContent>{children}</StaticContent>}
       {open && (
         <div style={{ padding: "12px 16px", borderTop: "1px solid var(--bd)", fontSize: 14, color: "var(--tx2)", lineHeight: 1.65 }}>
           {children}
@@ -302,6 +310,9 @@ export function PackageManager({ command }: { command: string }) {
           background: "none", border: "none", cursor: "pointer", color: "var(--txM)", fontSize: 12, fontFamily: "var(--font-code)", flexShrink: 0,
         }}>{copied ? "✓" : "Copy"}</button>
       </div>
+      <StaticContent>
+        {pms.slice(1).map(pm => <pre key={pm}>{translateCommand(command, pm)}</pre>)}
+      </StaticContent>
     </div>
   );
 }
@@ -360,13 +371,14 @@ function FileTreeFolder({ name, defaultOpen, children }: { name: string; default
   const [open, setOpen] = useState(defaultOpen ?? false);
   return (
     <div>
-      <button onClick={() => setOpen(!open)} style={{
+      <button className="tome-label" onClick={() => setOpen(!open)} style={{
         display: "flex", alignItems: "center", gap: 6, padding: "3px 0",
         background: "none", border: "none", cursor: "pointer",
         fontFamily: "var(--font-code)", fontSize: 13, color: "var(--tx)", fontWeight: 500,
       }}>
         <span>{open ? "📂" : "📁"}</span> {name}
       </button>
+      {!open && <StaticContent>{children}</StaticContent>}
       {open && <div style={{ paddingLeft: 18, borderLeft: "1px solid var(--bd)", marginLeft: 8 }}>{children}</div>}
     </div>
   );

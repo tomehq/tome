@@ -4,7 +4,7 @@ import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
-import { parse } from "yaml";
+import { readFrontmatter } from "@tomehq/core/frontmatter";
 import { EditorError, EditorRepository, pagePath } from "../routes/editor-github.js";
 import { type Job, Stop } from "./job.js";
 import { ask } from "./provider.js";
@@ -15,18 +15,17 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function validDocument(source: string, original: string) {
+function validDocument(path: string, source: string, original: string) {
   if (!source.trim() || source.includes("\0") || new TextEncoder().encode(source).length > 1024 * 1024) return false;
   const start = /^\uFEFF?---[ \t]*\r?\n/;
-  // The build can interpret a language after --- as executable frontmatter. Only allow YAML.
+  // Proposed edits must keep plain YAML delimiters.
   if (!start.test(source)) return !start.test(original) && !/^\uFEFF?---(?!-)/.test(source);
   const rest = source.replace(start, "");
   // The build ends frontmatter at the first line starting with ---. Require an unambiguous delimiter.
   const end = /^---.*$/m.exec(rest);
   if (!end || end[0].trimEnd() !== "---") return false;
   try {
-    const fields = parse(rest.slice(0, end.index), { maxAliasCount: 0 });
-    return fields === null || record(fields);
+    return record(readFrontmatter(source, path, { maxAliasCount: 0 }).data);
   } catch {
     return false;
   }
@@ -152,7 +151,7 @@ export async function propose(job: Job, repo: EditorRepository, pull: unknown) {
     let why = "";
     for (const { start, end, replace, why: explanation } of edits.sort((a, b) => b.start - a.start)) {
       const next = source.slice(0, start) + replace + source.slice(end);
-      if (validDocument(next, original)) {
+      if (validDocument(path, next, original)) {
         source = next;
         why = explanation;
       } else rejected.add("Invalid frontmatter, empty page or page over 1 MiB.");

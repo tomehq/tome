@@ -128,14 +128,12 @@ describe("Shell MDX rendering", () => {
 // ── Navigation ────────────────────────────────────────────
 
 describe("Shell navigation", () => {
-  it("calls onNavigate when a nav page button is clicked", () => {
+  it("calls onNavigate when a nav page link is clicked", () => {
     const onNavigate = vi.fn();
     const { container } = renderShell({ onNavigate });
-    // Click the nav sidebar button (first instance of "Quick Start")
-    const navButtons = container.querySelectorAll("aside nav button");
-    const qsBtn = Array.from(navButtons).find((b) => b.textContent === "Quick Start");
-    expect(qsBtn).toBeTruthy();
-    fireEvent.click(qsBtn!);
+    const link = container.querySelector('aside nav a[href="/quickstart"]');
+    expect(link).toHaveTextContent("Quick Start");
+    fireEvent.click(link!);
     expect(onNavigate).toHaveBeenCalledWith("quickstart");
   });
 
@@ -1201,6 +1199,18 @@ describe("Shell API reference rendering", () => {
     );
   };
 
+  it.each(["apiManifest", "asyncApiManifest"])("keeps the footer for %s without page HTML", manifest => {
+    const props = { [manifest]: mockManifest, pageHtml: "", editUrl: "/edit" };
+    const view = renderShell(props);
+    expect(screen.getByTestId("edit-page-link")).toHaveTextContent("Edit this page");
+    expect(screen.getByTestId("feedback-widget")).toBeInTheDocument();
+    expect(document.querySelector(".tome-pagination")).toHaveTextContent("Next");
+    view.unmount();
+
+    renderShell({ ...props, overrides: { PageFooter: ({ next }) => <p>Continue to {next.title}</p> } });
+    expect(screen.getByText("Continue to Quick Start")).toBeInTheDocument();
+  });
+
   it("renders ApiReferenceComponent when both apiManifest and component are provided", () => {
     renderShell({
       apiManifest: mockManifest,
@@ -1469,9 +1479,9 @@ describe("Shell nested navigation groups", () => {
       pageTitle: "Overview",
       onNavigate,
     });
-    // Click the sidebar nav button for JavaScript (inside the sidebar nav element)
+    // Click the sidebar nav link for JavaScript (inside the sidebar nav element)
     const sidebarNav = screen.getByRole("navigation", { name: "" });
-    const jsButton = within(sidebarNav).getAllByText("JavaScript")[0].closest("button");
+    const jsButton = within(sidebarNav).getAllByText("JavaScript")[0].closest("a");
     fireEvent.click(jsButton!);
     expect(onNavigate).toHaveBeenCalledWith("sdk/javascript");
   });

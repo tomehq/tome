@@ -183,6 +183,22 @@ describe("processMarkdown", () => {
     expect(result.raw).toContain("Some content here");
   }, 15000);
 
+  it.each(["js", "JavaScript"])("rejects %s frontmatter and names the file", async language => {
+    await expect(processMarkdown(`---${language}\n({title: "Demo"})\n---\n# Demo`, "demo.md"))
+      .rejects.toThrow("JavaScript frontmatter is not allowed in demo.md");
+  });
+
+  it("keeps inherited YAML fields", async () => {
+    const source = "---\ndefaults: &base\n  title: Inherited\n<<: *base\n---\nBody";
+    expect((await processMarkdown(source)).frontmatter.title).toBe("Inherited");
+  });
+
+  it("reads JSON frontmatter before Markdown with Windows line breaks", async () => {
+    const page = await processMarkdown('---json\r\n{"title":"JSON"}\r\n---\r\nBody');
+    expect(page.frontmatter.title).toBe("JSON");
+    expect(page.html).toContain("<p>Body</p>");
+  });
+
   it("extracts frontmatter title", async () => {
     const source = "---\ntitle: My Page\ndescription: A test page\n---\n\n# Ignored\n\nBody.";
     const result = await processMarkdown(source);

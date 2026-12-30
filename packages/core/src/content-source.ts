@@ -1,3 +1,5 @@
+import yaml from "js-yaml";
+
 // ── CONTENT SOURCE ADAPTER SYSTEM ────────────────────────
 // Extensible interface for pulling docs from external sources
 // (GitHub repos, Notion, custom APIs) in addition to local filesystem.
@@ -152,7 +154,7 @@ export function notionSource(options: NotionSourceOptions): ContentSource {
 // ── NOTION BLOCK → MARKDOWN CONVERSION ───────────────────
 
 export function notionBlocksToMarkdown(title: string, blocks: any[]): string {
-  let md = `---\ntitle: ${title}\n---\n\n`;
+  let md = `---\n${yaml.safeDump({ title })}---\n\n`;
 
   for (const block of blocks) {
     switch (block.type) {

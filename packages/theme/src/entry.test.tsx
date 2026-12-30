@@ -38,6 +38,12 @@ const mockNavigation = [
 vi.mock("virtual:tome/routes", () => ({
   routes: [
     {
+      id: "unlisted",
+      urlPath: "/unlisted",
+      filePath: "pages/unlisted.md",
+      frontmatter: { title: "Unlisted", hidden: true },
+    },
+    {
       id: "index",
       urlPath: "/",
       filePath: "pages/index.md",
@@ -126,6 +132,7 @@ vi.mock("./entry-helpers.js", () => ({
 }));
 
 vi.mock("./routing.js", () => ({
+  isSiteRoot: () => true,
   pathnameToPageId: vi.fn().mockReturnValue("index"),
   pageIdToPath: vi.fn().mockReturnValue("/docs/"),
 }));
@@ -154,10 +161,10 @@ afterEach(() => {
 // ── Helper: render App and wait for async effects ────────
 async function renderApp() {
   // Dynamic import so mocks are in place first
-  const { default: App } = await import("./entry.js");
+  const { default: App, loadCurrentPage } = await import("./entry.js");
   let result: ReturnType<typeof render>;
   await act(async () => {
-    result = render(<App />);
+    result = render(<App {...await loadCurrentPage()} />);
   });
   // Wait for the initial page promise to resolve
   await act(async () => {
@@ -245,7 +252,7 @@ describe("entry.tsx — Shell prop wiring", () => {
 
   // ── ALL PAGES ──────────────────────────────────────────
 
-  it("passes allPages derived from routes (id, title, description)", async () => {
+  it("passes only visible routes to fallback search (id, title, description)", async () => {
     await renderApp();
     expect(capturedShellProps.allPages).toEqual([
       { id: "index", title: "Home", description: "Welcome" },

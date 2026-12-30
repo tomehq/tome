@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   mkdtempSync,
   rmSync,
-  symlinkSync,
   existsSync,
   readFileSync,
   readdirSync,
@@ -25,7 +24,7 @@ describe("built CLI link checks", () => {
   let site: string;
 
   beforeEach(() => {
-    site = mkdtempSync(join(tmpdir(), "tome-build-"));
+    site = mkdtempSync(join(ROOT, "packages/docs/.tome-build-"));
     mkdirSync(join(site, "pages"));
     mkdirSync(join(site, "public"));
     writeFileSync(join(site, "index.html"), "<html><head></head><body></body></html>");
@@ -36,6 +35,7 @@ describe("built CLI link checks", () => {
   function build() {
     const result = spawnSync(process.execPath, [join(__dir, "../dist/cli.js"), "build"], {
       cwd: site,
+      timeout: 20000,
       encoding: "utf8",
       // Keep npx pagefind and git off PATH for this isolated build.
       env: { ...process.env, PATH: "", NO_COLOR: "1" },
@@ -44,9 +44,19 @@ describe("built CLI link checks", () => {
     return { status: result.status, output: result.stdout + result.stderr };
   }
 
+  it("finishes after rendering a component that starts a timer", () => {
+    writeFileSync(join(site, "index.html"), '<html><head></head><body><div id="tome-root"></div><script type="module" src="./entry.js"></script></body></html>');
+    writeFileSync(join(site, "entry.js"), 'import "@tomehq/theme/entry";');
+    writeFileSync(join(site, "tome.config.js"), 'export default { name: "Docs" }');
+    writeFileSync(join(site, "pages/index.mdx"), 'export const timer = setInterval(() => {}, 60000)\n\n## Timer page\n\n[Home](/)');
+    const { status, output } = build();
+    expect(status).toBe(0);
+    expect(output).toContain("internal links checked");
+    expect(readFileSync(join(site, "out/index.html"), "utf8")).toContain('data-tome-page="index"');
+  });
+
   it("checks static MDX links and headings inside JSX, ignoring comments and computed targets", () => {
     // Import the page through Rollup with the same React runtime as the docs site.
-    symlinkSync(join(ROOT, "packages/docs/node_modules"), join(site, "node_modules"), "junction");
     writeFileSync(join(site, "index.html"), `
       <script type="module">
         import Guide from "virtual:tome/page/guide";
@@ -348,6 +358,7 @@ describe("CLI init command", () => {
     );
     expect(gi).toContain("node_modules/");
     expect(gi).toContain("out/");
+    expect(gi).toContain(".tome-ssr-*/");
   });
 
   // ── Default name ──────────────────────────────────────────

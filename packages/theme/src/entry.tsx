@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { Shell } from "./Shell.js";
 import { ensureMathStyles, renderBlock } from "./render-block.js";
+import "./content.css";
 import { MOBILE_MEDIA } from "./breakpoints.js";
 import {
   isSiteRoot,
@@ -51,7 +52,7 @@ import {
 } from "@tomehq/components";
 
 function addCopyButton(pre: Element) {
-  if (pre.querySelector(".tome-copy-btn")) return;
+  if (pre.closest(".tome-code-samples") || pre.querySelector(".tome-copy-btn")) return;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "tome-copy-btn";
@@ -115,55 +116,8 @@ const MDX_COMPONENTS: Record<string, React.ComponentType<any>> = {
 
 // ── CONTENT STYLES ───────────────────────────────────────
 const contentStyles = `
-  @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Bricolage+Grotesque:wght@300;400;500;600;700&family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,700&family=Fira+Code:wght@400;500;600&family=Bodoni+Moda:ital,wght@0,400;0,700;0,900;1,400&family=Space+Grotesk:wght@400;500;600;700&family=Source+Code+Pro:wght@400;500;600&family=Inter:wght@300;400;500;600;700&display=swap');
-
   html, body { margin: 0; padding: 0; height: 100%; overflow: clip; }
   #tome-root { height: 100%; overflow: clip; }
-
-  .tome-content h1 { display: none; }
-  .tome-content h2 { font-family: var(--font-body); font-size: 1.35em; font-weight: 600; margin-top: 2em; margin-bottom: 0.5em; letter-spacing: 0.01em; }
-  .tome-content h3 { font-family: var(--font-body); font-size: 1.15em; font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; }
-  .tome-content h4 { font-family: var(--font-body); font-size: 1.05em; font-weight: 600; margin-top: 1.2em; margin-bottom: 0.5em; }
-  .tome-content p { color: var(--tx2); line-height: 1.8; margin-bottom: 1em; font-size: 14.5px; }
-  .tome-content a { color: var(--ac); text-decoration: none; }
-  .tome-content a:hover { text-decoration: underline; }
-  .tome-content .heading-anchor { display: none; }
-  .tome-content ul, .tome-content ol { color: var(--tx2); padding-inline-start: 1.5em; margin-bottom: 1em; }
-  .tome-content li { margin-bottom: 0.3em; line-height: 1.7; }
-  .tome-content code { font-family: var(--font-code); font-size: 0.88em; background: var(--cdBg); padding: 0.15em 0.4em; border-radius: 2px; color: var(--ac); }
-  .tome-content pre { margin-bottom: 1.2em; border-radius: 2px; overflow-x: auto; border: 1px solid var(--bd); }
-  .tome-content pre code { background: none; padding: 1em 1.2em; display: block; font-size: 12.5px; line-height: 1.7; color: var(--cdTx); }
-  .tome-content blockquote { border-inline-start: 3px solid var(--ac); padding: 0.5em 1em; margin: 1em 0; background: var(--acD); border-radius: 0 2px 2px 0; }
-  .tome-content blockquote p { color: var(--tx2); margin: 0; }
-  .tome-content table { width: 100%; border-collapse: collapse; margin-bottom: 1em; }
-  .tome-content th, .tome-content td { padding: 0.5em 0.8em; border: 1px solid var(--bd); text-align: start; font-size: 0.9em; }
-  .tome-content th { background: var(--sf); font-weight: 600; }
-  .tome-content img { max-width: 100%; border-radius: 2px; cursor: zoom-in; }
-  .tome-content hr { border: none; border-top: 1px solid var(--bd); margin: 2em 0; }
-  .tome-mermaid { margin: 1.2em 0; text-align: center; overflow-x: auto; }
-  .tome-mermaid svg { max-width: 100%; height: auto; overflow: visible; }
-  .tome-mermaid svg .nodeLabel { overflow: visible; white-space: nowrap; }
-  /* Ensure mermaid text meets WCAG AA contrast in light mode */
-  /* Mermaid v11 uses foreignObject with inline-styled spans — !important needed */
-  html:not(.dark) .tome-mermaid svg .nodeLabel,
-  html:not(.dark) .tome-mermaid svg .nodeLabel span,
-  html:not(.dark) .tome-mermaid svg .nodeLabel div,
-  html:not(.dark) .tome-mermaid svg foreignObject div,
-  html:not(.dark) .tome-mermaid svg foreignObject span { color: #1a1a1a !important; }
-  html:not(.dark) .tome-mermaid svg .edgeLabel,
-  html:not(.dark) .tome-mermaid svg .edgeLabel span { color: #333 !important; }
-  html:not(.dark) .tome-mermaid svg text { fill: #1a1a1a !important; }
-  html:not(.dark) .tome-mermaid svg .node rect,
-  html:not(.dark) .tome-mermaid svg .node polygon { stroke: #555 !important; }
-  /* Dark mode: force bright text in mermaid nodes for readability */
-  html.dark .tome-mermaid svg .nodeLabel,
-  html.dark .tome-mermaid svg .nodeLabel span,
-  html.dark .tome-mermaid svg .nodeLabel div,
-  html.dark .tome-mermaid svg foreignObject div,
-  html.dark .tome-mermaid svg foreignObject span { color: #f0f0f0 !important; }
-  html.dark .tome-mermaid svg .edgeLabel,
-  html.dark .tome-mermaid svg .edgeLabel span { color: #ddd !important; }
-  html.dark .tome-mermaid svg text { fill: #f0f0f0 !important; }
 
   /* Mobile responsive content */
   @media ${MOBILE_MEDIA} {
@@ -173,167 +127,18 @@ const contentStyles = `
     .tome-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .tome-content blockquote { margin: 0.8em 0; }
   }
-
-  /* Selection style */
-  ::selection { background: var(--acD); color: var(--ac); }
-
-  /* Scrollbar style */
-  ::-webkit-scrollbar { width: 5px; height: 5px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: var(--bd); border-radius: 10px; }
-
-  /* Grain overlay */
-  .tome-grain::before {
-    content: ""; position: fixed; inset: 0; z-index: 9999; pointer-events: none;
-    opacity: .35;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
-    background-repeat: repeat; background-size: 256px;
-  }
-
-  /* ── Expressive code blocks ───────────────────────────── */
-
-  /* Code block wrapper (for titled blocks) */
-  .tome-code-block-wrapper { position: relative; margin-bottom: 1.2em; border: 1px solid var(--bd); border-radius: 2px; overflow: hidden; }
-  .tome-code-block-wrapper pre { margin-bottom: 0; border: none; border-radius: 0; }
-  .tome-code-title {
-    font-family: var(--font-code); font-size: 12px; color: var(--tx2);
-    background: var(--sf); padding: 6px 12px; border-bottom: 1px solid var(--bd);
-    letter-spacing: 0.01em; font-weight: 500;
-  }
-
-  /* Line highlighting */
-  .tome-content pre .line.tome-line-highlight {
-    background: rgba(139, 148, 158, 0.1);
-    display: inline-block; width: 100%; margin: 0 -1.2em; padding: 0 1.2em;
-  }
-  html.dark .tome-content pre .line.tome-line-highlight {
-    background: rgba(200, 210, 220, 0.08);
-  }
-
-  /* Diff lines */
-  .tome-content pre .line.tome-line-added {
-    background: rgba(34, 197, 94, 0.12);
-    display: inline-block; width: 100%; margin: 0 -1.2em; padding: 0 1.2em;
-  }
-  .tome-content pre .line.tome-line-removed {
-    background: rgba(239, 68, 68, 0.12);
-    display: inline-block; width: 100%; margin: 0 -1.2em; padding: 0 1.2em;
-  }
-  html.dark .tome-content pre .line.tome-line-added { background: rgba(34, 197, 94, 0.15); }
-  html.dark .tome-content pre .line.tome-line-removed { background: rgba(239, 68, 68, 0.15); }
-
-  /* Line numbers (CSS counter) */
-  .tome-content pre[data-line-numbers] code {
-    counter-reset: line;
-  }
-  .tome-content pre[data-line-numbers] .line::before {
-    counter-increment: line;
-    content: counter(line);
-    display: inline-block; width: 2.5em; margin-inline-end: 1em;
-    text-align: end; color: var(--txM); opacity: 0.4;
-    font-size: 0.85em; user-select: none;
-    border-inline-end: 1px solid var(--bd); padding-inline-end: 0.8em; margin-inline-end: 0.8em;
-  }
-
-  /* Word highlighting */
-  .tome-word-highlight {
-    background: rgba(139, 148, 158, 0.2); border-radius: 2px;
-    padding: 1px 3px; margin: 0 -1px;
-  }
-  html.dark .tome-word-highlight {
-    background: rgba(200, 210, 220, 0.15);
-  }
-
-  /* Copy button */
-  .tome-content pre { position: relative; }
-  .tome-copy-btn {
-    position: absolute; top: 8px; inset-inline-end: 8px;
-    font-family: var(--font-code); font-size: 11px;
-    color: var(--tx2); background: var(--sf); border: 1px solid var(--bd);
-    padding: 3px 8px; border-radius: 2px; cursor: pointer;
-    opacity: 0; transition: opacity 0.15s;
-    z-index: 2; line-height: 1.4;
-  }
-  .tome-content pre:hover .tome-copy-btn,
-  .tome-copy-btn:focus { opacity: 1; }
-  .tome-copy-btn:hover { background: var(--sfH); }
-
-  /* Shiki dual-theme support */
-  .shiki { background: var(--cdBg) !important; }
-
-  /* Dark mode: switch Shiki tokens from light-theme inline colors to --shiki-dark CSS vars */
-  html.dark .shiki,
-  html.dark .shiki span {
-    color: var(--shiki-dark) !important;
-  }
-
-  /* Brighten dim comment tokens (github-dark #6A737D is too low-contrast on dark backgrounds) */
-  html.dark .shiki span[style*="--shiki-dark:#6A737D"] {
-    --shiki-dark: #a0aab5 !important;
-  }
-
-  /* Light mode: darken low-contrast github-light tokens for WCAG AA on --cdBg backgrounds */
-  html:not(.dark) .shiki span[style*="color:#6A737D"] { color: #57606a !important; }
-  html:not(.dark) .shiki span[style*="color:#E36209"] { color: #b35405 !important; }
-  html:not(.dark) .shiki span[style*="color:#6F42C1"] { color: #5a32a3 !important; }
-  html:not(.dark) .shiki span[style*="color:#22863A"] { color: #1a6e2e !important; }
-  html:not(.dark) .shiki span[style*="color:#D73A49"] { color: #b62324 !important; }
-  html:not(.dark) .shiki span[style*="color:#005CC5"] { color: #0349b4 !important; }
-
-  /* ── Twoslash type hover tooltips ───────────────────── */
-  .twoslash-hover {
-    position: relative;
-    border-bottom: 1px dotted var(--tx2);
-    cursor: help;
-  }
-  .twoslash-popup-container {
-    position: absolute;
-    opacity: 0;
-    display: none;
-    z-index: 10;
-    left: 0;
-    top: 100%;
-    margin-top: 4px;
-    padding: 6px 10px;
-    background: var(--sf);
-    border: 1px solid var(--bd);
-    border-radius: 6px;
-    font-size: 12px;
-    font-family: var(--font-code);
-    color: var(--tx);
-    white-space: pre-wrap;
-    max-width: 500px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    pointer-events: none;
-  }
-  .twoslash-hover:hover .twoslash-popup-container {
-    opacity: 1;
-    display: block;
-  }
-  /* Twoslash error/warning underlines */
-  .twoslash-error {
-    position: relative;
-    background: rgba(239, 68, 68, 0.1);
-    border-bottom: 2px wavy rgba(239, 68, 68, 0.6);
-  }
-  /* Twoslash highlighted identifiers */
-  .twoslash-highlighted {
-    background: rgba(139, 148, 158, 0.15);
-    border-radius: 2px;
-    padding: 1px 2px;
-  }
-  /* Twoslash type annotation line (^?) */
-  .twoslash-popup-code .shiki { background: transparent !important; padding: 0; margin: 0; }
-  .twoslash-popup-code .shiki code { padding: 0; font-size: 12px; }
-  html.dark .twoslash-popup-container {
-    background: var(--sf);
-    border-color: var(--bd);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-  }
 `;
 
 // ── ROUTING HELPERS ──────────────────────────────────────
 const basePath = (config.basePath || "/").replace(/\/$/, "");
+
+const allPages = routes.filter(r => !r.frontmatter.hidden && !r.frontmatter.draft).map(r => ({
+  id: r.id,
+  title: r.frontmatter.title,
+  description: r.frontmatter.description,
+}));
+
+const homeId = routes.find(route => route.urlPath === "/")?.id ?? allPages[0]?.id;
 
 function pathnameToPageId(pathname: string): string | null {
   return _pathnameToPageId(pathname, basePath, routes);
@@ -343,29 +148,24 @@ function pageIdToPath(id: string): string {
   return _pageIdToPath(id, basePath, routes);
 }
 
-// ── EAGER INITIAL PAGE LOAD ──────────────────────────────
-// Start loading the initial page at module scope — before React mounts —
-// so the data is ready (or nearly ready) by the time App first renders.
-// This eliminates the "Loading..." flash on production.
-const _initialPageId = resolveInitialPageId(
-  window.location.pathname,
-  window.location.hash,
-  routes,
-  basePath,
-  _pathnameToPageId,
-);
-const _initialPagePromise = loadPage(_initialPageId, routes, loadPageModule).catch(error => {
-  console.error("[tome] Initial page load failed", error);
-  return null;
-});
+export async function loadInitialPage(id: string) {
+  return { initialPageId: id, initialPage: id ? await loadPage(id, routes, loadPageModule) : null };
+}
 
-// ── APP ──────────────────────────────────────────────────
-function App() {
-  const [currentPageId, setCurrentPageId] = useState(_initialPageId);
-
-  const [pageData, setPageData] = useState<LoadedPage | null>(null);
-  const [loading, setLoading] = useState(true);
+function App({ initialPageId, initialPage }: Awaited<ReturnType<typeof loadInitialPage>>) {
+  const [currentPageId, setCurrentPageId] = useState(initialPageId);
+  const [pageData, setPageData] = useState<LoadedPage | null>(initialPage);
+  const [loading, setLoading] = useState(false);
   const [scrollTarget, setScrollTarget] = useState<{ hash: string }>();
+
+  const [homeTitle] = useState(() =>
+    typeof document !== "undefined" && isSiteRoot(window.location.pathname, basePath) ? document.title : ""
+  );
+  useEffect(() => {
+    document.title = homeTitle && currentPageId === homeId
+      ? homeTitle
+      : `${pageData?.frontmatter.title || "Page not found"} | ${config.name}`;
+  }, [currentPageId, homeId, homeTitle, pageData]);
 
   // Navigation counter for race condition protection — only the latest navigation wins
   const navCounterRef = useRef(0);
@@ -413,22 +213,25 @@ function App() {
 
   useEffect(() => {
     const { pathname, search, hash } = window.location;
-    const legacy = hash && isSiteRoot(pathname, basePath) && hash.slice(1) === _initialPageId;
+    if (!initialPageId) return;
+    const legacy = hash && isSiteRoot(pathname, basePath) && hash.slice(1) === initialPageId;
     const heading = legacy ? "" : hash;
-    window.history.replaceState(null, "", pageIdToPath(_initialPageId) + search + heading);
-    _initialPagePromise.then((data) => {
-      if (navCounterRef.current !== 0) return;
-      setPageData(data);
-      setLoading(false);
-      setScrollTarget({ hash: heading });
-    });
-  }, []);
+    window.history.replaceState(null, "", pageIdToPath(initialPageId) + search + heading);
+    if (heading && !document.querySelector(".tome-scroller")?.scrollTop) setScrollTarget({ hash: heading });
+  }, [initialPageId]);
 
   useEffect(() => {
     const onPopState = () => {
       const { pathname, search, hash } = window.location;
       const id = pathnameToPageId(pathname);
-      if (!id) return;
+      if (!id) {
+        ++navCounterRef.current;
+        setCurrentPageId("");
+        setPageData(null);
+        setLoading(false);
+        setScrollTarget({ hash: "" });
+        return;
+      }
       if (id === currentPageId && !loading) {
         setScrollTarget({ hash });
       } else {
@@ -454,42 +257,46 @@ function App() {
     return () => cleanups.forEach(remove => remove?.());
   }, [pageData, loading]);
 
-  const allPages = routes.map((r: any) => ({
-    id: r.id,
-    title: r.frontmatter.title,
-    description: r.frontmatter.description,
-  }));
-
   // Compute current version from route metadata
   const currentRoute = routes.find((r: any) => r.id === currentPageId);
   const currentVersion = detectCurrentVersion(currentRoute, versions);
-  const editUrl = computeEditUrl(config.editLink, currentRoute?.filePath);
+  const reference = pageData?.isApiReference ? pageData : undefined;
+  const editPath = reference
+    ? (reference.apiManifest ? config.api?.spec : config.api?.asyncSpec)?.replace(/^\.\//, "")
+    : currentRoute?.filePath;
+  const editUrl = computeEditUrl(config.editLink, editPath);
 
   // RTL: detect current locale and compute text direction
   const currentLocale = currentRoute?.locale || i18n?.defaultLocale || "en";
   const dir: "ltr" | "rtl" = i18n?.localeDirs?.[currentLocale] || "ltr";
 
+  useEffect(() => {
+    if (!i18n) return;
+    document.documentElement.lang = currentLocale;
+    document.documentElement.dir = dir;
+  }, [currentLocale, dir]);
+
   return (
     <>
-      <style>{contentStyles}</style>
+      <style dangerouslySetInnerHTML={{ __html: contentStyles }} />
       <Shell
         config={config}
         navigation={navigation}
         routes={routes}
         currentPageId={currentPageId}
         scrollTarget={scrollTarget}
-        pageHtml={!pageData?.isMdx ? (loading ? "" : pageData?.html || "<p>Page not found</p>") : undefined}
+        pageHtml={!pageData?.isMdx ? (loading ? "" : pageData?.html ?? (currentPageId ? "<p>Page not found</p>" : "")) : undefined}
         pageComponent={pageData?.isMdx ? pageData.component : undefined}
         mdxComponents={MDX_COMPONENTS}
-        pageTitle={pageData?.frontmatter.title || (loading ? "" : "Not Found")}
+        pageTitle={pageData?.frontmatter.title || (loading ? "" : currentPageId ? "Not Found" : "Page not found")}
         pageDescription={pageData?.frontmatter.description}
         headings={pageData?.headings || []}
         tocEnabled={pageData?.frontmatter.toc !== false}
         editUrl={editUrl}
         lastUpdated={currentRoute?.lastUpdated}
         changelogEntries={!pageData?.isMdx ? pageData?.changelogEntries : undefined}
-        apiManifest={(!pageData?.isMdx && pageData?.isApiReference) ? pageData.apiManifest : undefined}
-        asyncApiManifest={(!pageData?.isMdx && pageData?.isApiReference) ? (pageData as any).asyncApiManifest : undefined}
+        apiManifest={reference?.apiManifest}
+        asyncApiManifest={reference?.asyncApiManifest}
         apiBaseUrl={config.api?.baseUrl}
         apiPlayground={config.api?.playground}
         apiAuth={config.api?.auth}
@@ -511,10 +318,35 @@ function App() {
 }
 
 // ── MOUNT ────────────────────────────────────────────────
-const container = document.getElementById("tome-root");
-if (container) {
+export function loadCurrentPage(container?: HTMLElement) {
+  const { pathname, hash } = window.location;
+  const requested = resolveInitialPageId(pathname, hash, routes, basePath, _pathnameToPageId);
+  const id = isSiteRoot(pathname, basePath) || pathnameToPageId(pathname) ? requested : "";
+  return loadInitialPage(id).catch(error => {
+    if (container?.hasAttribute("data-tome-page")) throw error;
+    console.error("[tome] Initial page load failed", error);
+    return { initialPageId: "", initialPage: null };
+  });
+}
+
+export async function mount(container: HTMLElement) {
+  const props = await loadCurrentPage(container);
+  const app = <App {...props} />;
+  if (container.dataset.tomePage === props.initialPageId) {
+    return hydrateRoot(container, app);
+  }
   const root = createRoot(container);
-  root.render(<App />);
+  root.render(app);
+  return root;
+}
+
+if (typeof document !== "undefined") {
+  // A site's script policy can block the inline stylesheet load handler.
+  for (const font of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][media="print"][href^="https://fonts.googleapis.com/"]')) {
+    font.media = "all";
+  }
+  const container = document.getElementById("tome-root");
+  if (container) mount(container).catch(error => console.error("[tome] Page load failed", error));
 }
 
 export default App;

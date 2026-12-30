@@ -16,6 +16,7 @@ import {
 } from 'fs';
 import { join, relative, extname } from 'path';
 import matter from 'gray-matter';
+import { readFrontmatter } from './frontmatter.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -654,7 +655,7 @@ export async function migrateFromDocusaurus(
     const rel = relative(contentDir, filePath);
 
     // Preserve frontmatter
-    const { data: frontmatter, content: body } = matter(raw);
+    const { data: frontmatter, content: body } = readFrontmatter(raw, filePath);
 
     // Convert Docusaurus-specific frontmatter
     if (frontmatter.sidebar_label && !frontmatter.title) {

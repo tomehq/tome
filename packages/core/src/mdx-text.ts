@@ -1,4 +1,5 @@
-import type { Visitor } from "estree-util-visit";
+import { visit as visitJs, type Visitor } from "estree-util-visit";
+import { visit } from "unist-util-visit";
 import type { Nodes } from "mdast";
 import type { Root, RootContent } from "hast";
 import remarkRehype from "remark-rehype";
@@ -13,6 +14,32 @@ export const mdxParser = createRemarkParser()
     passThrough: ["mdxJsxFlowElement", "mdxJsxTextElement", "mdxFlowExpression", "mdxTextExpression", "mdxjsEsm"],
   })
   .use(rehypeSlug);
+
+// Check the author's expressions before Vite can resolve files or expand globs.
+export function checkRemoteMdx(source: string, file: string) {
+  function check(tree?: ExpressionNode | null) {
+    if (!tree) return;
+    visitJs(tree, node => {
+      if (node.type === "ImportDeclaration" || node.type === "ImportExpression" ||
+          node.type === "ExportAllDeclaration" || (node.type === "ExportNamedDeclaration" && node.source) ||
+          (node.type === "MetaProperty" && node.meta.name === "import") ||
+          (node.type === "Identifier" && node.name === "require")) {
+        throw new Error(`Remote MDX page ${file} cannot import files. Use built-in components instead.`);
+      }
+    });
+  }
+
+  visit(mdxParser.parse(source), node => {
+    if (node.type === "mdxjsEsm" || node.type === "mdxFlowExpression" || node.type === "mdxTextExpression") {
+      check(node.data?.estree);
+    } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+      for (const attr of node.attributes) {
+        if (attr.type === "mdxJsxExpressionAttribute") check(attr.data?.estree);
+        else if (attr.value && typeof attr.value !== "string") check(attr.value.data?.estree);
+      }
+    }
+  });
+}
 
 type JsxElement = Extract<Nodes | RootContent, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
 type ExpressionNode = Parameters<Visitor>[0];

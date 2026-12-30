@@ -259,6 +259,12 @@ describe("CodeExamples", () => {
 // ── EndpointCard ─────────────────────────────────────────
 
 describe("EndpointCard", () => {
+  it("shows the endpoint's own code samples", () => {
+    const codeSamples = [{ language: "ts", label: "SDK", code: "sdk.listPets()" }];
+    render(<EndpointCard endpoint={{ ...sampleEndpoint, codeSamples }} defaultExpanded />);
+    expect(screen.getByText("sdk.listPets()")).toBeTruthy();
+  });
+
   it("shows the method badge and path in the header", () => {
     render(<EndpointCard endpoint={sampleEndpoint} />);
     expect(screen.getByTestId("method-badge").textContent).toBe("GET");
