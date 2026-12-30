@@ -988,11 +988,20 @@ describe("generateBundle — search.json", () => {
     if (resourceUrl) {
       for (const html of [index, bundle["index.html"].source]) {
         expect.soft(html).toContain(`"url":"${resourceUrl}"`);
-        expect.soft(html).toContain(`"target":"${resourceUrl}/search?q={search_term_string}"`);
+        expect.soft(html).not.toMatch(/potentialAction|SearchAction|search_term_string/);
       }
     }
     expect.soft(bundle["intro/index.html"].source).toContain(`"url":"${pageUrl}"`);
-    expect.soft(files.get("intro/index.html")).toContain(`rel="canonical" href="${pageUrl}"`);
+    const intro = files.get("intro/index.html")!;
+    const redirect = files.get("old-intro.html")!;
+    expect.soft(redirect).toContain('<html lang="en">');
+    expect.soft(intro).toContain(`rel="canonical" href="${pageUrl}"`);
+    expect.soft(redirect).toContain(`rel="canonical" href="${pageUrl}"`);
+    if (baseUrl) {
+      expect.soft(intro).toContain(`property="og:url" content="${pageUrl}"`);
+    } else {
+      expect.soft(intro).not.toContain("og:url");
+    }
     expect.soft(files.get("llms.txt")).toContain(`[Introduction](${pageUrl})`);
     expect.soft(JSON.parse(files.get("search.json")!).pages).toContainEqual(
       expect.objectContaining({ id: "intro", url: pageUrl }),
@@ -1006,6 +1015,8 @@ describe("generateBundle — search.json", () => {
     const endpoint = `${prefix}/_pagefind/pagefind.js`;
     const skill = files.get("skill.md")!;
     const robots = files.get("robots.txt")!;
+    expect.soft(skill).toContain("[Tome](https://www.tome.center)");
+    expect.soft(robots).toContain("# https://www.tome.center");
     for (const file of ["llms.txt", "llms-full.txt", "mcp.json", "skill.md", "robots.txt", "search.json"]) {
       expect.soft(skill).toContain(`| ${prefix}/${file} |`);
     }

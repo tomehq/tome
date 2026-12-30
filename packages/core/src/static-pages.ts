@@ -1,3 +1,5 @@
+import { generateOgMetaTags } from "./og-image.js";
+import { getSiteAddress } from "./site-address.js";
 import type { Render } from "./renderer.js";
 import type { TomeConfig } from "./config.js";
 import type { PageRoute } from "./routes.js";
@@ -52,6 +54,9 @@ async function pageMarkup(config: TomeConfig, page?: Page, render?: Render) {
     if (config.i18n) {
       html = html.replace(/<html\b([^>]*)>/i, (_, attrs: string) =>
         `<html${attrs.replace(/\s+(?:lang|dir)=("[^"]*"|'[^']*')/gi, "")} lang="${escapeHtml(lang)}" dir="${escapeHtml(dir)}">`);
+    } else {
+      html = html.replace(/<html\b[^>]*>/i, tag =>
+        /\slang\s*=/i.test(tag) ? tag : tag.slice(0, -1) + ` lang="${escapeHtml(lang)}">`);
     }
     const ignore = !page || page.frontmatter.hidden || duplicate ? ' data-pagefind-ignore="all"' : "";
     return html.replace(placeholder, () => `<div id="tome-root"${hydrate}${ignore}>${markup}</div>`);
@@ -132,6 +137,30 @@ export function articleTag(config: TomeConfig, siteUrl: string, route: PageRoute
   return `<script type="application/ld+json">${scriptJson(article)}</script>`;
 }
 
+function pageTags(config: TomeConfig, siteUrl: string, route?: PageRoute, html = "") {
+  if (!route || route.frontmatter.hidden) return '<meta name="robots" content="noindex">';
+
+  // Respect the project's own head, regardless of attribute order or quoting.
+  const existing = new Set<string>();
+  const head = html.split("</head>", 1)[0].replace(/<!--[\s\S]*?-->/g, "");
+  for (const tag of head.match(/<(?:meta|link)\b[^>]*>/gi) ?? []) {
+    const key = tag.match(/\s(?:name|property|rel)\s*=\s*["']?([^"'\s>]+)/i)?.[1];
+    if (key) existing.add(key.toLowerCase());
+  }
+  const tags = [generateOgMetaTags(route, config, null, existing)];
+  // Without a base URL, "/" would name the root of whichever domain serves the site.
+  const addressable = getSiteAddress(config).hasBaseUrl || route.urlPath !== "/";
+  if (addressable && !existing.has("canonical")) {
+    tags.push(`<link rel="canonical" href="${escapeHtml(siteUrl + route.urlPath)}">`);
+  }
+  if (html && !existing.has("description")) {
+    const description = route.frontmatter.description || `Documentation for ${config.name}`;
+    tags.push(`<meta name="description" content="${escapeHtml(description)}">`);
+  }
+  tags.push(articleTag(config, siteUrl, route));
+  return tags.join("\n");
+}
+
 interface PageOutput {
   config: TomeConfig;
   pages: Page[];
@@ -157,15 +186,13 @@ export async function emitPages({ config, pages, siteUrl, head, entrySrc, styles
     const title = route ? route.frontmatter.title || "Untitled" : "Page not found";
     const description = route?.frontmatter.description;
     const inject = index && route === home ? index : await pageMarkup(config, route, render);
-    const indexable = route && !route.frontmatter.hidden;
     const html = [
       "<!DOCTYPE html><html><head>",
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
       `<title>${escapeHtml(title)} | ${escapeHtml(config.name)}</title>`,
       description ? `<meta name="description" content="${escapeHtml(description)}">` : "",
-      indexable ? `<link rel="canonical" href="${escapeHtml(siteUrl + route.urlPath)}">` : '<meta name="robots" content="noindex">',
-      indexable ? articleTag(config, siteUrl, route) : "",
+      pageTags(config, siteUrl, route),
       head, styles(route?.id),
       '</head><body><div id="tome-root"></div>',
       entry,
@@ -180,13 +207,7 @@ export async function emitPages({ config, pages, siteUrl, head, entrySrc, styles
     if (render && viteEntry && html.includes(viteEntry) && html.includes("</body>")) {
       html = html.replace(viteEntry, "").replace("</body>", () => entry + "</body>");
     }
-    let article = '<meta name="robots" content="noindex">';
-    if (!home.frontmatter.hidden) {
-      article = articleTag(config, siteUrl, home);
-      if (home.urlPath !== "/") {
-        article += `<link rel="canonical" href="${escapeHtml(siteUrl + home.urlPath)}">`;
-      }
-    }
-    return index(html.replace("</head>", () => article + styles(home.id) + "\n</head>"), home.urlPath !== "/");
+    const tags = pageTags(config, siteUrl, home, html);
+    return index(html.replace("</head>", () => tags + styles(home.id) + "\n</head>"), home.urlPath !== "/");
   };
 }

@@ -78,11 +78,6 @@ function websiteSchema(config: TomeConfig, siteUrl: string) {
     description: config.branding?.powered !== false
       ? "Documentation site powered by Tome"
       : `Documentation for ${config.name}`,
-    potentialAction: {
-      "@type": "SearchAction",
-      target: siteUrl ? `${siteUrl}/search?q={search_term_string}` : undefined,
-      "query-input": "required name=search_term_string",
-    },
   };
 }
 
@@ -1057,10 +1052,13 @@ export default { ${exportNames.join(", ")} };
         // (ensures redirects work on any static hosting platform)
         for (const r of allRedirects) {
           const filePath = r.from.replace(/^\//, "") || "index";
+          const canonical = hasBaseUrl ? URL.parse(r.to, `${siteUrl}/${filePath}.html`)?.href ?? r.to : r.to;
+          const lang = escapeHtml(config.i18n?.defaultLocale || "en");
+          const to = escapeHtml(r.to);
           this.emitFile({
             type: "asset",
             fileName: `${filePath}.html`,
-            source: `<!DOCTYPE html><html><head>${faviconTag(config, bp)}<meta http-equiv="refresh" content="0;url=${r.to}"><link rel="canonical" href="${r.to}"></head><body><a href="${r.to}">Moved here</a></body></html>`,
+            source: `<!DOCTYPE html><html lang="${lang}"><head>${faviconTag(config, bp)}<meta http-equiv="refresh" content="0;url=${to}"><link rel="canonical" href="${escapeHtml(canonical)}"></head><body><a href="${to}">Moved here</a></body></html>`,
           });
         }
       }
@@ -1137,7 +1135,7 @@ export default { ${exportNames.join(", ")} };
       const skillParts: string[] = [
         `# ${config.name}`,
         "",
-        `> Documentation site powered by [Tome](https://tome.dev)`,
+        `> Documentation site powered by [Tome](https://www.tome.center)`,
         "",
         "## Overview",
         "",
@@ -1192,7 +1190,7 @@ export default { ${exportNames.join(", ")} };
       // Explicitly allows AI crawlers and points to machine-readable resources
       const robotsLines = [
         "# Tome Documentation Site",
-        "# https://tome.dev",
+        "# https://www.tome.center",
         "",
         "User-agent: *",
         "Allow: /",

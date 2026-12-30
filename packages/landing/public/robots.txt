@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://www.tome.center/sitemap.xml
+Sitemap: https://www.tome.center/docs/sitemap.xml

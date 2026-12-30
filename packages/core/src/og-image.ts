@@ -330,49 +330,42 @@ export async function generateOgImages(
 // ── META TAG INJECTION ──────────────────────────────────
 
 /**
- * Generate OG meta tag HTML for a page.
+ * Pass null for pages built before the image format or availability is known.
  */
 export function generateOgMetaTags(
   route: PageRoute,
   config: TomeConfig,
-  format: "png" | "svg" = "png",
+  format: "png" | "svg" | null = "png",
+  existing?: ReadonlySet<string>,
 ): string {
   const fm = route.frontmatter as Record<string, unknown>;
-  const { siteUrl } = getSiteAddress(config);
-
-  // Use custom ogImage if set
-  let ogImageUrl: string;
-  if (fm.ogImage) {
-    ogImageUrl = String(fm.ogImage).startsWith("http")
-      ? String(fm.ogImage)
-      : `${siteUrl}${String(fm.ogImage)}`;
-  } else {
-    const slug = route.id === "index" ? "index" : route.id.replace(/\//g, "-");
-    ogImageUrl = `${siteUrl}/og/${slug}.${format}`;
+  const { siteUrl, hasBaseUrl } = getSiteAddress(config);
+  const tags: Record<string, string> = {
+    "og:title": route.frontmatter.title,
+    "og:description": route.frontmatter.description || `Documentation for ${config.name}`,
+    "og:site_name": config.name,
+    "og:type": "article",
+    "twitter:card": format ? "summary_large_image" : "summary",
+  };
+  if (hasBaseUrl) tags["og:url"] = siteUrl + route.urlPath;
+  if (format) {
+    const slug = route.id.replace(/\//g, "-");
+    const image = String(fm.ogImage || `/og/${slug}.${format}`);
+    tags["og:image"] = image.startsWith("http") ? image : siteUrl + image;
+    tags["og:image:width"] = "1200";
+    tags["og:image:height"] = "630";
+    tags["twitter:title"] = tags["og:title"];
+    tags["twitter:description"] = tags["og:description"];
+    tags["twitter:image"] = tags["og:image"];
   }
 
-  const title = route.frontmatter.title;
-  const description = route.frontmatter.description || "";
-  const pageUrl = `${siteUrl}${route.urlPath}`;
-
-  const tags: string[] = [
-    `<meta property="og:title" content="${escapeHtml(title)}" />`,
-    `<meta property="og:image" content="${escapeHtml(ogImageUrl)}" />`,
-    `<meta property="og:image:width" content="1200" />`,
-    `<meta property="og:image:height" content="630" />`,
-    `<meta property="og:type" content="article" />`,
-    `<meta property="og:url" content="${escapeHtml(pageUrl)}" />`,
-    `<meta name="twitter:card" content="summary_large_image" />`,
-    `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
-    `<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />`,
-  ];
-
-  if (description) {
-    tags.push(`<meta property="og:description" content="${escapeHtml(description)}" />`);
-    tags.push(`<meta name="twitter:description" content="${escapeHtml(description)}" />`);
-  }
-
-  return tags.join("\n    ");
+  return Object.entries(tags)
+    .filter(([key]) => !existing?.has(key))
+    .map(([key, value]) => {
+      const attribute = key.startsWith("og:") ? "property" : "name";
+      return `<meta ${attribute}="${key}" content="${escapeHtml(String(value))}" />`;
+    })
+    .join("\n    ");
 }
 
 function escapeHtml(s: string): string {

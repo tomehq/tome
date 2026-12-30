@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import { firstPaint } from "../../core/src/static-pages.js";
 import { TomeConfigSchema } from "../../core/src/config.js";
@@ -19,6 +21,25 @@ const FONT_KEYS = ["heading", "body", "code"] as const;
 const PRESET_NAMES: PresetName[] = ["amber", "editorial", "cipher", "mint"];
 
 describe("THEME_PRESETS", () => {
+  it("matches the color and font tables in the theme reference", () => {
+    const reference = readFileSync(resolve(__dirname, "../../docs/pages/v3/reference/theme-presets.md"), "utf8");
+    const sections = reference.split(/^## /m).slice(1);
+    expect(sections).toHaveLength(Object.keys(THEME_PRESETS).length);
+    for (const [name, preset] of Object.entries(THEME_PRESETS)) {
+      const section = sections.find(text => text.split("\n", 1)[0].toLowerCase() === name);
+      expect(section, name).toBeDefined();
+      const [, dark, light, fonts] = section!.split(/^### (?:Dark mode|Light mode|Fonts)$/m);
+      for (const [mode, table] of [["dark", dark], ["light", light]] as const) {
+        const rows = table.matchAll(/^\| `--(\w+)` \| `([^`]+)` \|/gm);
+        const tokens = Object.fromEntries(Array.from(rows, ([, key, value]) => [key, value]));
+        expect(tokens, `${name} ${mode}`).toEqual(preset[mode]);
+      }
+      for (const [key, family] of Object.entries(preset.fonts)) {
+        expect(fonts, name).toContain(`| \`--font-${key}\` | \`'${family}',`);
+      }
+    }
+  });
+
   it("contains all presets", () => {
     expect(THEME_PRESETS).toHaveProperty("amber");
     expect(THEME_PRESETS).toHaveProperty("editorial");

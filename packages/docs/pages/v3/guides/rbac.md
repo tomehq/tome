@@ -1,5 +1,6 @@
 ---
 title: Role-Based Access Control
+sidebarTitle: Roles & Permissions
 description: Share the web editor and control who can read a site with SSO.
 ---
 

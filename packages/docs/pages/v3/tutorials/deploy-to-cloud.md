@@ -13,7 +13,7 @@ Tome Cloud hosts your documentation site on a global CDN with automatic SSL, cus
 
 ## 1. Authenticate
 
-Sign in to the [Tome dashboard](https://tome.center/dashboard/settings), copy your API token from **Settings**, then run:
+Sign in to the [Tome dashboard](https://www.tome.center/dashboard/settings), copy your API token from **Settings**, then run:
 
 ```bash
 npx @tomehq/cli login
@@ -48,11 +48,13 @@ https://your-project.tome.center
 
 Add `ai: { enabled: true }` to `tome.config.js`. Run `tome build` and then `tome deploy` again. Tome Cloud supplies the model and key. Cloud includes 500 answers a month across your account and Team includes 2,000. Previews and sites with passwords or SSO don’t offer chat.
 
-Open the project in your dashboard and choose **AI chat** to check usage and see [which questions your docs leave unanswered](/guides/ai-search).
+Open the project in your dashboard and choose **AI chat** to check usage and see [which questions your docs leave unanswered](./guides/ai-search).
 
 ## 3. Add a custom domain
 
-Register a custom domain for your docs:
+Custom domains require the Cloud plan (one domain) or the Team plan (unlimited domains). On the free Community plan, skip to [Automatic deploys with CI/CD](#5-automatic-deploys-with-cicd).
+
+To register a domain, run the following command.
 
 ```bash
 npx @tomehq/cli domains:add docs.example.com
@@ -97,7 +99,7 @@ Projects created with `tome init` include a GitHub Actions workflow (`.github/wo
 
 ### Setup
 
-1. Copy your API token from [Settings](https://tome.center/dashboard/settings) in the Tome dashboard
+1. Copy your API token from [Settings](https://www.tome.center/dashboard/settings) in the Tome dashboard
 2. In your GitHub repository, go to **Settings → Secrets and variables → Actions**
 3. Create a secret named `TOME_TOKEN` with your API token
 

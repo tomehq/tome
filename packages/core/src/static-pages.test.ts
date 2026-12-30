@@ -136,6 +136,8 @@ import "./guide.css"
 
     const home = read("index.html");
     expect(home).toContain('<meta charset="utf-8">');
+    expect(home).toContain('rel="canonical" href="https://example.org/docs/"');
+    expect(home).toContain('property="og:url" content="https://example.org/docs/"');
     expect(home).toContain('data-tome-page="index"');
     expect(home).toMatch(/<link media="print"[^>]*family=Inter" rel="stylesheet"/);
     expect(home).toContain('rel="preload" as="font" href="/docs/site.woff2"');
@@ -222,6 +224,7 @@ import "./guide.css"
     expect(() => read("draft/index.html")).toThrow();
     const hidden = read("hidden/index.html");
     expect(hidden).toContain("Private");
+    expect(hidden).not.toMatch(/og:|twitter:/);
     expect(hidden).toContain('name="robots" content="noindex"');
     expect(hidden).toContain('data-pagefind-ignore="all"');
     expect(hidden).not.toMatch(/rel="canonical"|application\/ld\+json|data-pagefind-body/);
@@ -252,12 +255,16 @@ it("renders a hidden home, protects subpages and warns for a custom root", async
     await run('<div id="tome-root"></div>');
     const home = readFileSync(join(root, "out/index.html"), "utf8");
     expect(home).toContain("Unlisted home");
+    expect(home).not.toMatch(/og:|twitter:|name="description"/);
     expect(home).toContain('href="/notes"');
     expect(home).toContain('name="robots" content="noindex"');
     expect(home).not.toMatch(/rel="canonical"|application\/ld\+json|data-pagefind-body|class="tome-static tome-variants"/);
     const notes = readFileSync(join(root, "out/notes/index.html"), "utf8");
     expect(notes).toContain('http-equiv="Content-Security-Policy"');
     expect(notes).toContain('document.documentElement.classList.add("dark")');
+    expect(notes).toContain('<html lang="en">');
+    expect(notes).toContain('property="og:title"');
+    expect(notes).not.toMatch(/og:url|og:image|twitter:image/);
     expect(notes).toContain("Bug fix");
     expect(notes).toContain("Keep this introduction.");
     expect(notes).not.toContain('data-testid="changelog-timeline"');

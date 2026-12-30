@@ -1,6 +1,8 @@
 /** @type {import('@tomehq/core').TomeConfig} */
 export default {
   name: "Tome",
+  baseUrl: "https://www.tome.center",
+  favicon: "https://www.tome.center/favicon.png",
   basePath: "/docs/",
   theme: {
     preset: "editorial",
@@ -44,25 +46,58 @@ export default {
         "guides/migration",
         "guides/redirects",
         {
+          group: "Writing",
+          pages: [
+            "guides/editor",
+            "guides/draft-pages",
+            "guides/snippets",
+            "guides/code-blocks",
+            "guides/docs-updates",
+          ],
+        },
+        {
           group: "Customization",
           pages: [
             "guides/configuration",
             "guides/custom-theme",
-            "guides/code-blocks",
+            "guides/white-label",
+          ],
+        },
+        {
+          group: "API Docs",
+          pages: [
+            "guides/api-reference",
+            "guides/asyncapi",
+            "guides/api-diff",
+            "guides/typedoc",
+          ],
+        },
+        {
+          group: "Access",
+          pages: [
+            "guides/password-protection",
+            "guides/sso",
+            "guides/rbac",
+          ],
+        },
+        {
+          group: "Cloud & Analytics",
+          pages: [
+            "guides/ai-search",
+            "guides/feedback-widget",
+            "guides/search-analytics",
+            "guides/third-party-analytics",
           ],
         },
         {
           group: "Integrations",
           pages: [
             "guides/mcp",
-            "guides/docs-updates",
-            "guides/api-reference",
+            "guides/content-negotiation",
             "guides/plugins",
             "guides/content-sources",
-            "guides/typedoc",
           ],
         },
-        "guides/draft-pages",
       ],
     },
     {

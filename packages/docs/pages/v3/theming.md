@@ -4,9 +4,11 @@ description: Customize the look of your Tome site — presets, colors, fonts, da
 icon: palette
 ---
 
-Tome ships with four theme presets and extensive customization options. Every visual aspect — colors, fonts, spacing — can be adjusted through configuration or CSS variables.
+Tome includes ten theme presets. You can adjust colors, fonts, and spacing in your configuration or with CSS variables.
 
 ## Presets
+
+Choose from Amber, Editorial, Cipher, Mint, Ocean, Rose, Forest, Slate, Sunset, and Carbon. The [theme preset reference](./reference/theme-presets) lists all ten. Here are four examples.
 
 ### Amber (default)
 
