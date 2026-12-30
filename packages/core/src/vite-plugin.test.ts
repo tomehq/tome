@@ -257,6 +257,29 @@ describe("vite-plugin load", () => {
     expect(result).toContain("/api");
   });
 
+  it("adds the leading slash to a custom API path", async () => {
+    const plugin = await createPlugin(
+      { "pages/index.md": "# Home", "openapi.json": OPENAPI_JSON },
+      'export default { name: "Test", api: { spec: "./openapi.json", path: "sdk/reference/" } };',
+    );
+    const routes = await (plugin.load as Function)("\0virtual:tome/routes");
+    expect(routes).toContain('"/sdk/reference"');
+  });
+
+  it("asks authors to rename a page that uses the API reference ID", async () => {
+    const warn = vi.spyOn(console, "warn");
+    try {
+      const plugin = await createPlugin(
+        { "pages/api-reference.md": "# SDK", "openapi.json": OPENAPI_JSON },
+        'export default { name: "Test", api: { spec: "./openapi.json", path: "/sdk" } };',
+      );
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Rename api-reference.md"));
+      expect(await (plugin.load as Function)("\0virtual:tome/api")).toBe("export default null;");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("routes do not include api-reference when no api config", async () => {
     const plugin = await createPlugin({
       "pages/index.md": "---\ntitle: Home\n---\n# Home\n",
@@ -561,6 +584,104 @@ describe("vite-plugin generateBundle", () => {
     await expect((plugin.generateBundle as Function).call(ctx, {}, {})).rejects.toThrow("broken.mdx");
   });
 
+  const collisions = [
+    ["api/index.md", {}],
+    ["api/index.md", { api: { path: "/api/", spec: "./openapi.json" } }],
+    ["v2/api/index.md", { versioning: { current: "v2", versions: ["v2", "v1"] } }],
+    ["en/api/index.md", { i18n: { defaultLocale: "en", locales: ["en", "fr"] } }],
+  ] as const;
+  const apiConfig = (options: object) =>
+    "export default " +
+    JSON.stringify({
+      name: "Test",
+      baseUrl: "https://127.0.0.1",
+      basePath: "/docs",
+      api: { spec: "./openapi.json" },
+      ...options,
+    });
+
+  it.each(collisions)("preserves authored %s with %j and emits one sitemap entry", async (page, options) => {
+    const warn = vi.spyOn(console, "warn");
+    try {
+      const plugin = await createPlugin(
+        {
+          ["pages/" + page]: "# SDK\n\nSearchable SDK text",
+          "openapi.json": OPENAPI_JSON,
+        },
+        apiConfig(options)
+      );
+      const { ctx, emittedFiles } = makeMockContext();
+      await (plugin.generateBundle as Function).call(ctx, {}, {});
+      const html = emittedFiles.filter((f) => f.fileName === "api/index.html");
+      expect(html).toHaveLength(1);
+      expect(html[0].source).toContain("<title>SDK");
+      expect(html[0].source).toContain("Searchable SDK text");
+      expect(
+        emittedFiles.find((f) => f.fileName === "sitemap.xml")!.source.match(/\/docs\/api</g)
+      ).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("api.path"));
+      expect(await (plugin.load as Function)("\0virtual:tome/api")).toBe("export default null;");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([["guide.md", {}], ...collisions] as const)(
+    "keeps dev routes after editing %s with %j",
+    async (page, options) => {
+      const root = getTmpRoot();
+      const file = "pages/" + page;
+      writeFixture(root, {
+        [file]: "# SDK",
+        "openapi.json": OPENAPI_JSON,
+        "tome.config.js": apiConfig(options),
+      });
+      const plugin = tomePlugin({ root }).at(-1)!;
+      await (plugin.configResolved as Function)({ command: "serve" });
+      const handlers = new Map<string, Function>();
+      const invalidateModule = vi.fn();
+      (plugin.configureServer as Function)({
+        middlewares: { use: vi.fn() },
+        watcher: { add: vi.fn(), on: handlers.set.bind(handlers) },
+        moduleGraph: { getModuleById: (id: string) => id, invalidateModule },
+        ws: { send: vi.fn() },
+      });
+      writeFileSync(resolve(root, file), "# Revised");
+      await handlers.get("change")!(resolve(root, file));
+      const load = plugin.load as Function;
+      const routes = await load("\0virtual:tome/routes");
+      expect(routes).toContain("Revised");
+      if (page === "guide.md") {
+        expect(routes).toContain("__api-reference__");
+        expect(await load("\0virtual:tome/page/api-reference")).toContain("List users");
+        const api = resolve(root, "pages/api.md");
+        writeFileSync(api, "# Manual");
+        await handlers.get("add")!(api);
+        expect(await load("\0virtual:tome/routes")).not.toContain("__api-reference__");
+        expect(invalidateModule).toHaveBeenCalledWith("\0virtual:tome/page-loader");
+        rmSync(api);
+        invalidateModule.mockClear();
+        await handlers.get("unlink")!(api);
+        expect(await load("\0virtual:tome/routes")).toContain("__api-reference__");
+        expect(invalidateModule).toHaveBeenCalledWith("\0virtual:tome/routes");
+      } else {
+        expect(routes).not.toContain("__api-reference__");
+      }
+    }
+  );
+
+  it("omits generated samples from both reference modules", async () => {
+    const plugin = await createPlugin(
+      { "openapi.json": OPENAPI_JSON, "pages/index.md": "# Test" },
+      apiConfig({})
+    );
+    for (const id of ["api", "page/api-reference"]) {
+      const source = await (plugin.load as Function)("\0virtual:tome/" + id);
+      expect(source).toContain("List users");
+      expect(source).not.toContain("codeSamples");
+    }
+  });
+
   it("does not crash when api-reference route exists (was ENOENT bug)", async () => {
     const plugin = await createPlugin(
       {
@@ -597,25 +718,36 @@ describe("vite-plugin generateBundle", () => {
     expect(apiRefPage).toBeUndefined();
   });
 
-  it("excludes api-reference from per-page HTML shells", async () => {
-    const plugin = await createPlugin(
-      {
-        "pages/index.md": "---\ntitle: Home\n---\n# Home\n",
-        "pages/quickstart.md": "---\ntitle: Quick Start\n---\n# Quick Start\nGet started fast.",
-        "openapi.json": OPENAPI_JSON,
-      },
-      `export default { name: "Test", api: { spec: "./openapi.json" } };`,
-    );
+  it.each(["", "/docs"])("builds API navigation, HTML and sitemap under %s", async basePath => {
+    const root = getTmpRoot();
+    const pages = basePath ? ["api-reference", "quickstart"] : ["quickstart"];
+    writeFixture(root, {
+      "pages/index.md": "# Home",
+      "pages/quickstart.md": "# Quick Start\nGet started fast.",
+      "openapi.json": OPENAPI_JSON,
+      "tome.config.js": `export default {
+        name: "Test", baseUrl: "https://docs.example.com", basePath: "${basePath || "/"}",
+        navigation: [{ group: "Start", pages: ${JSON.stringify(pages)} }],
+        api: { spec: "./openapi.json" }
+      };`,
+      "index.html": '<html><head></head><body><script type="module" src="/entry.js"></script></body></html>',
+      "entry.js": 'import { navigation } from "virtual:tome/routes"; window.navigationItems = navigation;',
+    });
+    const plugins = tomePlugin({ root });
+    await build({ root, base: basePath + "/", configFile: false, plugins, build: { outDir: "out" } });
+    const routes = await (plugins.at(-1)!.load as Function)("\0virtual:tome/routes");
+    const nav = JSON.parse(routes.match(/export const navigation = (.*);/)[1]);
+    const items = nav.flatMap((group: any) => group.pages);
+    expect(items.filter((item: any) => item.id === "api-reference")).toEqual([
+      { id: "api-reference", title: "API Reference", urlPath: "/api" },
+    ]);
+    if (basePath) expect(items[0].id).toBe("api-reference");
 
-    const { ctx, emittedFiles } = makeMockContext();
-    await (plugin.generateBundle as Function).call(ctx, {}, {});
-
-    const htmlFiles = emittedFiles.filter((f) => f.fileName.endsWith("index.html"));
-    const apiHtml = htmlFiles.find((f) => f.fileName === "api/index.html");
-    expect(apiHtml).toBeUndefined();
-
-    const qsHtml = htmlFiles.find((f) => f.fileName === "quickstart/index.html");
-    expect(qsHtml).toBeDefined();
+    const output = (file: string) => readFileSync(resolve(root, "out", file), "utf8");
+    expect(output("api/index.html")).toContain("<title>API Reference | Test</title>");
+    expect(output("api/index.html")).toContain('src="' + basePath + '/assets/');
+    expect(output("sitemap.xml")).toContain("<loc>https://docs.example.com" + basePath + "/api</loc>");
+    expect(output("quickstart/index.html")).toContain("Quick Start");
   });
 
   it("publishes only the settings needed to select a chat model", async () => {

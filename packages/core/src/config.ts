@@ -43,10 +43,11 @@ export const SearchSchema = z.object({
 export const ApiSchema = z.object({
   spec: z.string().optional(),
   asyncSpec: z.string().optional(),
-  path: z.string().default("/api"),
+  path: z.string().default("/api").transform((path) => "/" + (path || "api").replace(/^\/+|\/+$/g, "")),
   playground: z.boolean().default(true),
   baseUrl: z.string().optional(),
   auth: z.object({
+    // oauth2 accepts a pasted access token. Tome does not run a sign-in flow.
     type: z.enum(["bearer", "apiKey", "oauth2"]).optional(),
     header: z.string().optional(),
   }).optional(),

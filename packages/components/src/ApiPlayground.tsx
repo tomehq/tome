@@ -1,406 +1,453 @@
-import React, { useState } from "react";
-import type { ApiEndpoint, ApiParameter } from "./api.js";
-
-// ── TYPES ───────────────────────────────────────────────
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ApiEndpoint, ApiRequestBody } from "./api.js";
+import { ApiResult, readResponse, type Result } from "./ApiResult.js";
+import {
+  authChoices,
+  buildRequest,
+  editableParameters,
+  type Credentials,
+  contentKind,
+  initialBody,
+  initialParams,
+  paramKey,
+  type AuthConfig,
+  type AuthScheme,
+  type RequestData,
+} from "./api-request.js";
+import { allSamples } from "./api-samples.js";
+import { CodeSamples } from "./CodeSamples.js";
 
 export interface ApiPlaygroundProps {
   endpoint: ApiEndpoint;
   baseUrl: string;
-  auth?: {
-    type: "bearer" | "apiKey";
-    header?: string;
-  };
+  auth?: AuthConfig;
+  servers?: Array<{ url: string; description?: string }>;
 }
-
-interface PlaygroundResponse {
-  status: number;
-  statusText: string;
-  headers: Record<string, string>;
-  body: string;
-  time: number;
-}
-
-// ── HELPERS ─────────────────────────────────────────────
-
-function statusColor(code: number): string {
-  if (code >= 200 && code < 300) return "#22c55e";
-  if (code >= 400 && code < 500) return "#f59e0b";
-  if (code >= 500) return "#ef4444";
-  return "#6b7280";
-}
-
-function buildUrl(
-  baseUrl: string,
-  path: string,
-  pathParams: Record<string, string>,
-  queryParams: Record<string, string>,
-): string {
-  let resolved = path;
-  for (const [key, value] of Object.entries(pathParams)) {
-    resolved = resolved.replace(`{${key}}`, encodeURIComponent(value));
-  }
-  const url = new URL(resolved, baseUrl);
-  for (const [key, value] of Object.entries(queryParams)) {
-    if (value) url.searchParams.set(key, value);
-  }
-  return url.toString();
-}
-
-function defaultAuthHeader(type: "bearer" | "apiKey"): string {
-  return type === "bearer" ? "Authorization" : "X-API-Key";
-}
-
-// ── INPUT FIELD ─────────────────────────────────────────
 
 const inputStyle: React.CSSProperties = {
+  display: "block",
   width: "100%",
-  padding: "6px 10px",
+  minHeight: 44,
+  padding: "8px 10px",
+  margin: "4px 0 12px",
   border: "1px solid var(--bd)",
   borderRadius: 4,
   background: "var(--bg)",
   color: "var(--tx)",
-  fontSize: 13,
+  fontSize: 16,
   fontFamily: "var(--font-code, monospace)",
   boxSizing: "border-box",
 };
+const buttonStyle: React.CSSProperties = {
+  minHeight: 44,
+  padding: "8px 16px",
+  borderRadius: 4,
+  border: "1px solid var(--bd)",
+  background: "var(--sf)",
+  color: "var(--tx)",
+  fontWeight: 600,
+  cursor: "pointer",
+};
 
-function ParamInput({
-  param,
-  value,
-  onChange,
-}: {
-  param: ApiParameter;
-  value: string;
-  onChange: (v: string) => void;
-}) {
+function AuthFields({ scheme, required }: { scheme: AuthScheme; required: boolean }) {
+  if (scheme.type === "unsupported") return <p role="alert">The playground does not support {scheme.id}.</p>;
+  const label =
+    scheme.type === "basic"
+      ? "Password"
+      : scheme.type === "apiKey"
+      ? "API Key"
+      : scheme.type === "bearer"
+      ? "Bearer Token"
+      : "Access token";
   return (
-    <div style={{ marginBottom: 10 }}>
-      <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 3, color: "var(--tx)" }}>
-        {param.name}
-        {param.required && <span style={{ color: "#ef4444", marginLeft: 2 }}>*</span>}
-        <span style={{ fontWeight: 400, color: "var(--txM)", marginLeft: 6, fontSize: 11 }}>
-          {param.in} &middot; {param.type}
-        </span>
+    <fieldset style={{ minWidth: 0, border: 0, padding: 0 }}>
+      <legend>
+        {scheme.id}
+        {scheme.name && " · " + scheme.name}
+      </legend>
+      {scheme.type === "basic" && (
+        <label>
+          Username
+          <input required data-user={scheme.id} autoComplete="off" style={inputStyle} />
+        </label>
+      )}
+      <label>
+        {label}
+        <input
+          type="password"
+          required={required}
+          data-secret={scheme.id}
+          autoComplete="off"
+          data-testid="auth-input"
+          style={inputStyle}
+        />
       </label>
-      <input
-        data-testid={`param-input-${param.name}`}
-        style={inputStyle}
-        placeholder={param.description || param.name}
-        value={value}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
-      />
-    </div>
+    </fieldset>
   );
 }
 
-// ── MAIN COMPONENT ──────────────────────────────────────
+type BodyDraft = ReturnType<typeof initialBody>;
+type BodyType = NonNullable<ApiRequestBody["content"]>[number];
 
-export function ApiPlayground({ endpoint, baseUrl, auth }: ApiPlaygroundProps) {
-  const [open, setOpen] = useState(false);
-  const [paramValues, setParamValues] = useState<Record<string, string>>({});
-  const [bodyText, setBodyText] = useState(
-    endpoint.requestBody?.schema ? JSON.stringify(endpoint.requestBody.schema, null, 2) : "",
-  );
-  const [authToken, setAuthToken] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [response, setResponse] = useState<PlaygroundResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [headersOpen, setHeadersOpen] = useState(false);
-
-  const setParam = (name: string, value: string) =>
-    setParamValues((prev) => ({ ...prev, [name]: value }));
-
-  const pathParams = endpoint.parameters.filter((p) => p.in === "path");
-  const queryParams = endpoint.parameters.filter((p) => p.in === "query");
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  const hasBody = endpoint.requestBody != null;
-
-  const sendRequest = async () => {
-    setLoading(true);
-    setResponse(null);
-    setError(null);
-
-    const pathMap: Record<string, string> = {};
-    for (const p of pathParams) pathMap[p.name] = paramValues[p.name] || "";
-
-    const queryMap: Record<string, string> = {};
-    for (const p of queryParams) {
-      if (paramValues[p.name]) queryMap[p.name] = paramValues[p.name];
-    }
-
-    const headers: Record<string, string> = {};
-    for (const p of headerParams) {
-      if (paramValues[p.name]) headers[p.name] = paramValues[p.name];
-    }
-    if (hasBody) headers["Content-Type"] = "application/json";
-    if (auth && authToken) {
-      const headerName = auth.header || defaultAuthHeader(auth.type);
-      headers[headerName] = auth.type === "bearer" ? `Bearer ${authToken}` : authToken;
-    }
-
-    try {
-      const url = buildUrl(baseUrl, endpoint.path, pathMap, queryMap);
-      const start = Date.now();
-      const res = await fetch(url, {
-        method: endpoint.method.toUpperCase(),
-        headers,
-        body: hasBody && bodyText ? bodyText : undefined,
-      });
-      const elapsed = Date.now() - start;
-
-      const resHeaders: Record<string, string> = {};
-      res.headers.forEach((v, k) => { resHeaders[k] = v; });
-
-      let body: string;
-      const ct = res.headers.get("content-type") || "";
-      if (ct.includes("json")) {
-        const json = await res.json();
-        body = JSON.stringify(json, null, 2);
-      } else {
-        body = await res.text();
-      }
-
-      setResponse({ status: res.status, statusText: res.statusText, headers: resHeaders, body, time: elapsed });
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Network error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
+function BodyFields({
+  media,
+  types,
+  body,
+  onSelect,
+  onChange,
+  onFile,
+}: {
+  media: ApiRequestBody;
+  types: BodyType[];
+  body: BodyDraft;
+  onSelect: (next: BodyType) => void;
+  onChange: (body: BodyDraft) => void;
+  onFile: (name: string, files: File[]) => void;
+}) {
+  const kind = contentKind(media.contentType);
   return (
-    <div
-      data-testid="api-playground"
-      style={{
-        border: "1px solid var(--bd)",
-        borderRadius: 6,
-        overflow: "hidden",
-        marginTop: 8,
-      }}
-    >
-      {/* Toggle button */}
-      <button
-        data-testid="playground-toggle"
-        onClick={() => setOpen(!open)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          width: "100%",
-          padding: "10px 14px",
-          background: "var(--sf)",
-          border: "none",
-          cursor: "pointer",
-          fontFamily: "inherit",
-          fontSize: 13,
-          fontWeight: 600,
-          color: "var(--ac)",
-        }}
-      >
-        <span style={{ fontSize: 14 }}>{open ? "\u25BC" : "\u25B6"}</span>
-        Try it out
-      </button>
-
-      {open && (
-        <div style={{ padding: "14px 16px", borderTop: "1px solid var(--bd)" }}>
-          {/* Auth input */}
-          {auth && (
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 3, color: "var(--tx)" }}>
-                {auth.type === "bearer" ? "Bearer Token" : "API Key"}
-              </label>
-              <input
-                data-testid="auth-input"
-                type="password"
-                style={inputStyle}
-                placeholder={auth.type === "bearer" ? "Enter bearer token" : "Enter API key"}
-                value={authToken}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAuthToken(e.target.value)}
-              />
-            </div>
-          )}
-
-          {/* Parameter inputs */}
-          {pathParams.length > 0 && (
-            <div style={{ marginBottom: 4 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--txM)", marginBottom: 6, letterSpacing: "0.05em" }}>
-                Path Parameters
-              </div>
-              {pathParams.map((p) => (
-                <ParamInput key={p.name} param={p} value={paramValues[p.name] || ""} onChange={(v) => setParam(p.name, v)} />
-              ))}
-            </div>
-          )}
-
-          {queryParams.length > 0 && (
-            <div style={{ marginBottom: 4 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--txM)", marginBottom: 6, letterSpacing: "0.05em" }}>
-                Query Parameters
-              </div>
-              {queryParams.map((p) => (
-                <ParamInput key={p.name} param={p} value={paramValues[p.name] || ""} onChange={(v) => setParam(p.name, v)} />
-              ))}
-            </div>
-          )}
-
-          {headerParams.length > 0 && (
-            <div style={{ marginBottom: 4 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--txM)", marginBottom: 6, letterSpacing: "0.05em" }}>
-                Header Parameters
-              </div>
-              {headerParams.map((p) => (
-                <ParamInput key={p.name} param={p} value={paramValues[p.name] || ""} onChange={(v) => setParam(p.name, v)} />
-              ))}
-            </div>
-          )}
-
-          {/* Request body */}
-          {hasBody && (
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 3, color: "var(--tx)" }}>
-                Request Body
-              </label>
-              <textarea
-                data-testid="request-body"
-                style={{
-                  ...inputStyle,
-                  minHeight: 100,
-                  resize: "vertical",
-                  lineHeight: 1.5,
-                }}
-                value={bodyText}
-                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setBodyText(e.target.value)}
-              />
-            </div>
-          )}
-
-          {/* Send button */}
-          <button
-            data-testid="send-request"
-            onClick={sendRequest}
-            disabled={loading}
-            style={{
-              padding: "8px 20px",
-              borderRadius: 4,
-              border: "none",
-              background: "var(--ac)",
-              color: "#fff",
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: loading ? "wait" : "pointer",
-              opacity: loading ? 0.7 : 1,
-              fontFamily: "inherit",
+    <>
+      {types.length > 1 && (
+        <label>
+          Content type
+          <select
+            style={inputStyle}
+            value={media.contentType}
+            onChange={(e) => {
+              const next = types.find((t) => t.contentType === e.target.value);
+              if (next) onSelect(next);
             }}
           >
-            {loading ? "Sending..." : "Send Request"}
-          </button>
-
-          {/* Error display */}
-          {error && (
-            <div
-              data-testid="playground-error"
-              style={{
-                marginTop: 12,
-                padding: "10px 14px",
-                borderRadius: 4,
-                background: "#ef444418",
-                border: "1px solid #ef444444",
-                color: "#ef4444",
-                fontSize: 13,
+            {types.map((t) => (
+              <option key={t.contentType}>{t.contentType}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {kind === "unsupported" ? null : kind === "multipart" || kind === "form" ? (
+        body.fields.map((field, index) => (
+          <label key={media.contentType + field.name}>
+            {field.name}
+            {field.required && " (required)"}
+            <input
+              style={inputStyle}
+              type={field.file ? "file" : "text"}
+              multiple={field.file && field.multiple}
+              aria-required={field.required}
+              required={field.required && !field.file}
+              value={field.file ? undefined : field.value}
+              onChange={(e) => {
+                const selected = Array.from(e.target.files ?? []);
+                if (field.file) onFile(field.name, selected);
+                const value = field.file ? selected.map((f) => f.name).join(", ") : e.target.value;
+                onChange({ ...body, fields: body.fields.map((f, i) => (i === index ? { ...f, value } : f)) });
               }}
-            >
-              {error}
-            </div>
-          )}
+            />
+          </label>
+        ))
+      ) : (
+        <label>
+          Request body · {media.contentType}
+          <textarea
+            style={{ ...inputStyle, minHeight: 140 }}
+            data-testid="request-body"
+            required={media.required}
+            value={body.text}
+            onChange={(e) => onChange({ ...body, text: e.target.value })}
+          />
+        </label>
+      )}
+    </>
+  );
+}
 
-          {/* Response display */}
-          {response && (
-            <div data-testid="playground-response" style={{ marginTop: 12 }}>
-              {/* Status line */}
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                <span
-                  data-testid="response-status"
-                  style={{
-                    padding: "2px 10px",
-                    borderRadius: 4,
-                    fontSize: 13,
-                    fontWeight: 700,
-                    fontFamily: "var(--font-code, monospace)",
-                    color: "#fff",
-                    background: statusColor(response.status),
-                  }}
-                >
-                  {response.status} {response.statusText}
-                </span>
-                <span style={{ fontSize: 12, color: "var(--txM)" }}>
-                  {response.time}ms
-                </span>
-              </div>
+function send(request: RequestData, files: Map<string, File[]>, signal: AbortSignal) {
+  let body: FormData | string | undefined = request.body;
+  if (request.parts) {
+    body = new FormData();
+    for (const field of request.parts) {
+      if (field.file) {
+        for (const file of files.get(field.name) ?? []) body.append(field.name, file);
+      } else body.append(field.name, field.value);
+    }
+  }
+  return fetch(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+    signal,
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+  });
+}
 
-              {/* Response headers (collapsible) */}
-              <button
-                data-testid="toggle-headers"
-                onClick={() => setHeadersOpen(!headersOpen)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  fontSize: 12,
-                  color: "var(--txM)",
-                  padding: "4px 0",
-                  fontFamily: "inherit",
-                  marginBottom: 4,
-                }}
-              >
-                <span style={{ transform: headersOpen ? "rotate(90deg)" : "rotate(0)", transition: "transform 0.15s" }}>
-                  {"\u25B6"}
-                </span>
-                Response Headers
-              </button>
-              {headersOpen && (
-                <pre
-                  style={{
-                    background: "var(--sf)",
-                    padding: 10,
-                    borderRadius: 4,
-                    fontSize: 11,
-                    fontFamily: "var(--font-code, monospace)",
-                    overflow: "auto",
-                    lineHeight: 1.5,
-                    marginBottom: 8,
-                    color: "var(--tx2)",
-                    margin: "0 0 8px 0",
-                  }}
-                >
-                  {Object.entries(response.headers)
-                    .map(([k, v]) => `${k}: ${v}`)
-                    .join("\n")}
-                </pre>
+export function ApiPlayground(props: ApiPlaygroundProps) {
+  return <EndpointRequest {...props} interactive />;
+}
+
+// A document's origin stays fixed until the next navigation.
+const subscribeToOrigin = () => () => {};
+
+export function EndpointRequest({
+  endpoint,
+  baseUrl,
+  auth,
+  servers,
+  interactive,
+}: ApiPlaygroundProps & { interactive?: boolean }) {
+  const origin = useSyncExternalStore(
+    subscribeToOrigin,
+    () => window.location.origin,
+    () => "https://api.example.com"
+  );
+  const [server, setServer] = useState(baseUrl);
+  const [open, setOpen] = useState(false);
+  const [params, setParams] = useState(() => initialParams(endpoint, !interactive));
+  const [media, setMedia] = useState(
+    ["get", "head"].includes(endpoint.method) ? undefined : endpoint.requestBody
+  );
+  const [body, setBody] = useState(() => initialBody(media));
+  const [files, setFiles] = useState(() => new Map<string, File[]>());
+  const [option, setOption] = useState(0);
+  const [error, setError] = useState("");
+  const [network, setNetwork] = useState(false);
+  const [result, setResult] = useState<Result>();
+  const [submitted, setSubmitted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const options = authChoices(endpoint, auth);
+  const schemes = options[option] ?? [];
+  const needsCookies = schemes.some((s) => s.in === "cookie");
+  const blocked = needsCookies || schemes.some((s) => s.type === "unsupported");
+  const kind = contentKind(media?.contentType);
+  const parameters = editableParameters(endpoint.parameters, options);
+  const missing = parameters.filter((p) => (p.in === "path" || p.required) && !params[paramKey(p)]?.trim());
+
+  function prepare(credentials?: Credentials) {
+    const url = new URL(server, origin);
+    return buildRequest({ ...endpoint, parameters }, url.href, params, media, body, schemes, credentials);
+  }
+  let samples;
+  let invalid = kind === "unsupported" ? "This request body type is unsupported." : "";
+  try {
+    const preview = prepare();
+    if (preview.parts) {
+      preview.parts = preview.parts.flatMap((part) =>
+        part.file ? Array(files.get(part.name)?.length ?? 1).fill(part) : [part]
+      );
+    }
+    samples = allSamples(preview);
+  } catch (error) {
+    invalid =
+      error instanceof SyntaxError
+        ? "Enter valid JSON for object and array values."
+        : error instanceof Error
+        ? error.message
+        : "Check the server address and parameters.";
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setSubmitted(true);
+    setResult(undefined);
+    setNetwork(false);
+    setError("");
+    if (blocked || invalid || loading) return;
+    if (missing.length) {
+      form.querySelector<HTMLInputElement>("[data-missing]")?.focus();
+      return;
+    }
+    const missingFile = body.fields.find((field) => field.file && field.required && !files.has(field.name));
+    if (missingFile) {
+      setError("Choose a file for " + missingFile.name + ".");
+      return;
+    }
+    if (!form.reportValidity()) return;
+    if (media && kind === "json" && body.text) {
+      try {
+        JSON.parse(body.text);
+      } catch {
+        setError("Enter valid JSON in the request body.");
+        return;
+      }
+    }
+
+    // Read secrets only on submit. Never pass them through preview state.
+    const credentials: Credentials = new Map();
+    for (const input of form.querySelectorAll<HTMLInputElement>("[data-secret]")) {
+      credentials.set(input.dataset.secret!, { secret: input.value });
+    }
+    for (const input of form.querySelectorAll<HTMLInputElement>("[data-user]")) {
+      credentials.get(input.dataset.user!)!.username = input.value;
+    }
+    let request: RequestData;
+    try {
+      request = prepare(credentials);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Check the request headers.");
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setLoading(true);
+    const start = Date.now();
+    try {
+      const response = await send(request, files, controller.signal);
+      setResult(await readResponse(response, start));
+    } catch {
+      if (controller.signal.aborted) setError("Request canceled.");
+      else {
+        setError("Failed to fetch");
+        setNetwork(true);
+      }
+    } finally {
+      setLoading(false);
+      active.current = null;
+    }
+  }
+
+  return (
+    <div style={{ fontSize: 14, overflowWrap: "anywhere" }}>
+      <h4>Code Examples</h4>
+      {samples && <CodeSamples samples={samples} />}
+      {invalid && <p role="alert">{invalid}</p>}
+      {interactive && (
+        <div data-testid="api-playground" style={{ marginTop: 16 }}>
+          <button
+            type="button"
+            style={buttonStyle}
+            data-testid="playground-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            Try it out
+          </button>
+          <form hidden={!open} noValidate autoComplete="off" onSubmit={submit} style={{ marginTop: 12 }}>
+            <fieldset disabled={loading} style={{ minWidth: 0, padding: 0, border: 0 }}>
+              {servers && servers.length > 1 ? (
+                <label>
+                  Server
+                  <select
+                    style={inputStyle}
+                    value={server}
+                    onChange={(e) => {
+                      setServer(e.target.value);
+                      setResult(undefined);
+                    }}
+                  >
+                    {servers.map((s) => (
+                      <option key={s.url} value={s.url}>
+                        {s.url} {s.description}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p>Server · {server}</p>
               )}
-
-              {/* Response body */}
-              <pre
-                data-testid="response-body"
-                style={{
-                  background: "var(--cdBg)",
-                  color: "var(--cdTx)",
-                  padding: 14,
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontFamily: "var(--font-code, monospace)",
-                  overflow: "auto",
-                  lineHeight: 1.6,
-                  margin: 0,
-                  maxHeight: 400,
-                }}
-              >
-                {response.body}
-              </pre>
-            </div>
-          )}
+              {options.length > 1 && (
+                <label>
+                  Authentication
+                  <select
+                    style={inputStyle}
+                    value={option}
+                    onChange={(e) => setOption(Number(e.target.value))}
+                  >
+                    {options.map((group, i) => (
+                      <option key={i} value={i}>
+                        {group.map((s) => s.id).join(" + ") || "No authentication"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {needsCookies && (
+                <p role="alert">Browsers cannot set the Cookie header. Use the cURL sample for cookies.</p>
+              )}
+              {schemes.filter((s) => s.in !== "cookie").map((s) => (
+                <AuthFields
+                  key={server + ":" + option + ":" + s.id}
+                  scheme={s}
+                  required={!!endpoint.authOptions}
+                />
+              ))}
+              {parameters.map((p) => {
+                const key = paramKey(p);
+                const required = p.in === "path" || p.required;
+                return (
+                  <label key={key}>
+                    {p.name} · {p.in} {p.type}
+                    {required && " (required)"}
+                    <input
+                      style={inputStyle}
+                      data-testid={"param-input-" + p.name}
+                      value={params[key] ?? ""}
+                      required={required}
+                      placeholder={p.description || p.name}
+                      data-missing={missing.includes(p) || undefined}
+                      aria-invalid={submitted && missing.includes(p)}
+                      onChange={(e) => setParams({ ...params, [key]: e.target.value })}
+                    />
+                    {submitted && missing.includes(p) && (
+                      <span role="alert">Enter a value for {p.name}.</span>
+                    )}
+                  </label>
+                );
+              })}
+              {media && (
+                <BodyFields
+                  media={media}
+                  types={endpoint.requestBody?.content ?? []}
+                  body={body}
+                  onChange={(next) => {
+                    setBody(next);
+                    setError("");
+                  }}
+                  onSelect={(next) => {
+                    setMedia({ ...next, required: media.required });
+                    setBody(initialBody(next));
+                    setFiles(new Map());
+                    setError("");
+                  }}
+                  onFile={(name, selected) => {
+                    const next = new Map(files);
+                    if (selected.length) next.set(name, selected);
+                    else next.delete(name);
+                    setFiles(next);
+                  }}
+                />
+              )}
+            </fieldset>
+            <button
+              style={buttonStyle}
+              type="submit"
+              data-testid="send-request"
+              disabled={loading || blocked || !!invalid}
+            >
+              {loading ? "Sending…" : "Send Request"}
+            </button>
+            {loading && (
+              <button type="button" style={buttonStyle} onClick={() => active.current?.abort()}>
+                Cancel
+              </button>
+            )}
+            {error && !invalid && (
+              <div role="alert">
+                <p data-testid="playground-error">{error}</p>
+                {network && (
+                  <p>
+                    The browser could not read the response. The API may be offline, redirect the request or
+                    block this site (CORS). Check whether the request took effect before retrying. To use a
+                    terminal, copy the cURL command above and replace the placeholders.
+                  </p>
+                )}
+              </div>
+            )}
+            {result && <ApiResult result={result} />}
+          </form>
         </div>
       )}
     </div>

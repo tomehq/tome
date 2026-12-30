@@ -1188,7 +1188,9 @@ describe("Shell API reference rendering", () => {
     ],
   };
 
-  function MockApiRef({ manifest, baseUrl, showPlayground, playgroundAuth }: { manifest: any; baseUrl?: string; showPlayground?: boolean; playgroundAuth?: { type: string; header?: string } }) {
+  const MockApiRef: React.ComponentProps<typeof Shell>["ApiReferenceComponent"] = ({
+    manifest, baseUrl, showPlayground, playgroundAuth,
+  }) => {
     return (
       <div data-testid="api-reference">
         <span data-testid="api-title">{manifest.title}</span>
@@ -1197,7 +1199,7 @@ describe("Shell API reference rendering", () => {
         {playgroundAuth && <span data-testid="api-auth">{playgroundAuth.type}</span>}
       </div>
     );
-  }
+  };
 
   it("renders ApiReferenceComponent when both apiManifest and component are provided", () => {
     renderShell({

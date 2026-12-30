@@ -4,7 +4,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { buildNavigation, getPrevNext, flattenNavItems, discoverPages, normalizeBadge } from "./routes.js";
 import type { PageRoute, NavigationGroup } from "./routes.js";
-import type { TomeConfig } from "./config.js";
+import { TomeConfigSchema, type TomeConfig } from "./config.js";
 
 // ── HELPERS ──────────────────────────────────────────────
 
@@ -27,6 +27,17 @@ const emptyConfig: TomeConfig = { name: "Test", navigation: [] };
 // ── buildNavigation ───────────────────────────────────────
 
 describe("buildNavigation", () => {
+  it("only accepts api-reference as an explicit reference entry", () => {
+    const route = makeRoute({ id: "api-reference", filePath: "__api-reference__", urlPath: "/api" });
+    const groups = buildNavigation([route], TomeConfigSchema.parse({
+      name: "Test",
+      navigation: [
+        { group: "Wrong", pages: ["/api"] }, { group: "Right", pages: ["api-reference"] },
+      ],
+    }));
+    expect(groups[0].pages).toEqual([]);
+    expect(groups[1].pages).toMatchObject([{ id: "api-reference" }]);
+  });
   it("returns empty array when no routes", () => {
     expect(buildNavigation([], emptyConfig)).toEqual([]);
   });

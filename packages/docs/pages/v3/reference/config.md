@@ -93,8 +93,9 @@ Page IDs are filenames without extensions, relative to `pages/`. Nested groups a
 |-------|------|---------|-------------|
 | `spec` | `string` | — | Path to OpenAPI spec file (required) |
 | `playground` | `boolean` | `true` | Enable interactive API playground |
-| `baseUrl` | `string` | — | Base URL for playground requests |
-| `auth.type` | `"bearer" \| "apiKey" \| "oauth2"` | — | Authentication type |
+| `path` | `string` | `/api` | Reference page route |
+| `baseUrl` | `string` | Spec servers | Override the server for requests and code samples |
+| `auth.type` | `"bearer" \| "apiKey" \| "oauth2"` | — | Fallback when the spec omits security requirements. `oauth2` accepts a pasted access token and does not start a sign-in flow. |
 | `auth.header` | `string` | — | Auth header name |
 
 ## AiConfig

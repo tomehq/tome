@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ApiPlayground } from "./ApiPlayground.js";
+import { EndpointRequest } from "./ApiPlayground.js";
 import type { ApiPlaygroundProps } from "./ApiPlayground.js";
 import { CodeSamples } from "./CodeSamples.js";
+import type { AuthScheme, Media } from "./api-request.js";
 import type { CodeSample } from "./CodeSamples.js";
 
 // ── TYPES (mirrored from @tomehq/core openapi) ────────────
@@ -14,7 +15,9 @@ export interface ApiParameter {
   description?: string;
   required: boolean;
   type: string;
-  schema?: Record<string, unknown>;
+  style?: string;
+  explode?: boolean;
+  schema?: Record<string, unknown> | boolean;
   example?: unknown;
 }
 
@@ -22,7 +25,9 @@ export interface ApiRequestBody {
   description?: string;
   required: boolean;
   contentType: string;
-  schema?: Record<string, unknown>;
+  fields?: Media["fields"];
+  content?: (Media & {contentType:string})[];
+  schema?: Record<string, unknown> | boolean;
   example?: unknown;
 }
 
@@ -30,7 +35,7 @@ export interface ApiResponse {
   statusCode: string;
   description: string;
   contentType?: string;
-  schema?: Record<string, unknown>;
+  schema?: Record<string, unknown> | boolean;
 }
 
 export interface ApiEndpoint {
@@ -45,6 +50,8 @@ export interface ApiEndpoint {
   responses: ApiResponse[];
   deprecated: boolean;
   security?: unknown[];
+  authOptions?: AuthScheme[][];
+  servers?: ApiManifest["servers"];
   codeSamples?: CodeSample[];
 }
 
@@ -238,7 +245,7 @@ export function RequestBodyBlock({ requestBody }: RequestBodyBlockProps) {
           {requestBody.description}
         </p>
       )}
-      {requestBody.schema && (
+      {requestBody.schema !== undefined && (
         <pre
           style={{
             background: "var(--cdBg)",
@@ -315,7 +322,7 @@ export function ResponseBlock({ responses }: ResponseBlockProps) {
                 {res.description}
               </span>
             </div>
-            {res.schema && (
+            {res.schema !== undefined && (
               <pre
                 style={{
                   background: "var(--cdBg)",
@@ -346,228 +353,8 @@ export interface CodeExamplesProps {
   baseUrl?: string;
 }
 
-function generateCurl(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const parts: string[] = [`curl -X ${endpoint.method.toUpperCase()} "${url}"`];
-
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    parts.push(`  -H "${h.name}: <value>"`);
-  }
-
-  if (endpoint.requestBody) {
-    parts.push(`  -H "Content-Type: ${endpoint.requestBody.contentType}"`);
-    if (endpoint.requestBody.schema) {
-      parts.push(`  -d '${JSON.stringify(endpoint.requestBody.schema, null, 2)}'`);
-    }
-  }
-
-  return parts.join(" \\\n");
-}
-
-function generateFetch(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const options: string[] = [];
-  options.push(`  method: "${endpoint.method.toUpperCase()}",`);
-
-  const headers: Record<string, string> = {};
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    headers[h.name] = "<value>";
-  }
-  if (endpoint.requestBody) {
-    headers["Content-Type"] = endpoint.requestBody.contentType;
-  }
-  if (Object.keys(headers).length > 0) {
-    options.push(`  headers: ${JSON.stringify(headers, null, 4).replace(/\n/g, "\n  ")},`);
-  }
-  if (endpoint.requestBody?.schema) {
-    options.push(`  body: JSON.stringify(${JSON.stringify(endpoint.requestBody.schema, null, 4).replace(/\n/g, "\n  ")}),`);
-  }
-
-  return `fetch("${url}", {\n${options.join("\n")}\n});`;
-}
-
-function generatePython(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const lines: string[] = ["import requests", ""];
-
-  const headers: Record<string, string> = {};
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    headers[h.name] = "<value>";
-  }
-  if (endpoint.requestBody) {
-    headers["Content-Type"] = endpoint.requestBody.contentType;
-  }
-
-  if (Object.keys(headers).length > 0) {
-    lines.push(`headers = ${JSON.stringify(headers, null, 4)}`);
-    lines.push("");
-  }
-
-  if (endpoint.requestBody?.schema) {
-    lines.push(`data = ${JSON.stringify(endpoint.requestBody.schema, null, 4)}`);
-    lines.push("");
-  }
-
-  const args: string[] = [`"${url}"`];
-  if (Object.keys(headers).length > 0) args.push("headers=headers");
-  if (endpoint.requestBody?.schema) args.push("json=data");
-
-  lines.push(`response = requests.${endpoint.method}(${args.join(", ")})`);
-  lines.push("print(response.json())");
-
-  return lines.join("\n");
-}
-
-function generateGo(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const lines: string[] = ["package main", "", 'import (', '  "fmt"', '  "net/http"'];
-  if (endpoint.requestBody?.schema) {
-    lines.push('  "bytes"', '  "encoding/json"');
-  }
-  lines.push('  "io"', ")", "");
-  lines.push("func main() {");
-
-  if (endpoint.requestBody?.schema) {
-    lines.push(`  body, _ := json.Marshal(${JSON.stringify(endpoint.requestBody.schema)})`);
-    lines.push(`  req, _ := http.NewRequest("${endpoint.method.toUpperCase()}", "${url}", bytes.NewBuffer(body))`);
-  } else {
-    lines.push(`  req, _ := http.NewRequest("${endpoint.method.toUpperCase()}", "${url}", nil)`);
-  }
-
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    lines.push(`  req.Header.Set("${h.name}", "<value>")`);
-  }
-  if (endpoint.requestBody) {
-    lines.push(`  req.Header.Set("Content-Type", "${endpoint.requestBody.contentType}")`);
-  }
-
-  lines.push("  resp, _ := http.DefaultClient.Do(req)");
-  lines.push("  defer resp.Body.Close()");
-  lines.push("  data, _ := io.ReadAll(resp.Body)");
-  lines.push("  fmt.Println(string(data))");
-  lines.push("}");
-  return lines.join("\n");
-}
-
-function generateJava(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const lines: string[] = [
-    "import java.net.http.*;",
-    "import java.net.URI;",
-    "",
-    "var client = HttpClient.newHttpClient();",
-  ];
-
-  if (endpoint.requestBody?.schema) {
-    lines.push(`var body = ${JSON.stringify(JSON.stringify(endpoint.requestBody.schema))};`);
-    lines.push(`var request = HttpRequest.newBuilder()`);
-    lines.push(`  .uri(URI.create("${url}"))`);
-    lines.push(`  .method("${endpoint.method.toUpperCase()}", HttpRequest.BodyPublishers.ofString(body))`);
-  } else {
-    lines.push(`var request = HttpRequest.newBuilder()`);
-    lines.push(`  .uri(URI.create("${url}"))`);
-    lines.push(`  .method("${endpoint.method.toUpperCase()}", HttpRequest.BodyPublishers.noBody())`);
-  }
-
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    lines.push(`  .header("${h.name}", "<value>")`);
-  }
-  if (endpoint.requestBody) {
-    lines.push(`  .header("Content-Type", "${endpoint.requestBody.contentType}")`);
-  }
-  lines.push("  .build();");
-  lines.push("");
-  lines.push("var response = client.send(request, HttpResponse.BodyHandlers.ofString());");
-  lines.push("System.out.println(response.body());");
-  return lines.join("\n");
-}
-
-function generateCSharp(endpoint: ApiEndpoint, baseUrl: string): string {
-  const url = baseUrl + endpoint.path;
-  const lines: string[] = [
-    "using var client = new HttpClient();",
-    "",
-    `var request = new HttpRequestMessage(HttpMethod.${endpoint.method.charAt(0).toUpperCase() + endpoint.method.slice(1)}, "${url}");`,
-  ];
-
-  const headerParams = endpoint.parameters.filter((p) => p.in === "header");
-  for (const h of headerParams) {
-    lines.push(`request.Headers.Add("${h.name}", "<value>");`);
-  }
-
-  if (endpoint.requestBody?.schema) {
-    lines.push(`request.Content = new StringContent(`);
-    lines.push(`  ${JSON.stringify(JSON.stringify(endpoint.requestBody.schema))},`);
-    lines.push(`  System.Text.Encoding.UTF8,`);
-    lines.push(`  "${endpoint.requestBody.contentType}");`);
-  }
-
-  lines.push("");
-  lines.push("var response = await client.SendAsync(request);");
-  lines.push("var body = await response.Content.ReadAsStringAsync();");
-  lines.push("Console.WriteLine(body);");
-  return lines.join("\n");
-}
-
 export function CodeExamples({ endpoint, baseUrl = "https://api.example.com" }: CodeExamplesProps) {
-  const [active, setActive] = useState(0);
-
-  const tabs = ["cURL", "JavaScript", "Python", "Go", "Java", "C#"];
-  const examples = [
-    generateCurl(endpoint, baseUrl),
-    generateFetch(endpoint, baseUrl),
-    generatePython(endpoint, baseUrl),
-    generateGo(endpoint, baseUrl),
-    generateJava(endpoint, baseUrl),
-    generateCSharp(endpoint, baseUrl),
-  ];
-
-  return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bd)", overflowX: "auto", WebkitOverflowScrolling: "touch" as any }}>
-        {tabs.map((tab, i) => (
-          <button
-            key={tab}
-            onClick={() => setActive(i)}
-            style={{
-              padding: "6px 14px",
-              background: "none",
-              border: "none",
-              borderBottom: active === i ? "2px solid var(--ac)" : "2px solid transparent",
-              color: active === i ? "var(--ac)" : "var(--txM)",
-              fontWeight: active === i ? 600 : 400,
-              fontSize: 12,
-              cursor: "pointer",
-              fontFamily: "inherit",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-      <pre
-        style={{
-          background: "var(--cdBg)",
-          color: "var(--cdTx)",
-          padding: 16,
-          borderRadius: "0 0 6px 6px",
-          fontSize: 12,
-          fontFamily: "var(--font-code, monospace)",
-          overflow: "auto",
-          lineHeight: 1.6,
-          margin: 0,
-        }}
-      >
-        {examples[active]}
-      </pre>
-    </div>
-  );
+  return <EndpointRequest endpoint={endpoint} baseUrl={baseUrl} />;
 }
 
 // ── ENDPOINT CARD ───────────────────────────────────────
@@ -575,16 +362,18 @@ export function CodeExamples({ endpoint, baseUrl = "https://api.example.com" }: 
 export interface EndpointCardProps {
   endpoint: ApiEndpoint;
   baseUrl?: string;
+  servers?: ApiManifest["servers"];
   defaultExpanded?: boolean;
   showPlayground?: boolean;
   playgroundAuth?: ApiPlaygroundProps["auth"];
 }
 
-export function EndpointCard({ endpoint, baseUrl, defaultExpanded = false, showPlayground, playgroundAuth }: EndpointCardProps) {
+export function EndpointCard({ endpoint, baseUrl, servers, defaultExpanded = false, showPlayground, playgroundAuth }: EndpointCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const endpointId = (endpoint.operationId || `${endpoint.method}-${endpoint.path}`).toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
   const hasDetails =
+    showPlayground ||
     endpoint.parameters.length > 0 ||
     endpoint.requestBody != null ||
     endpoint.responses.length > 0;
@@ -602,10 +391,13 @@ export function EndpointCard({ endpoint, baseUrl, defaultExpanded = false, showP
     >
       {/* Header — always visible */}
       <button
+        aria-expanded={expanded}
         onClick={() => hasDetails && setExpanded(!expanded)}
         style={{
           display: "flex",
           alignItems: "center",
+          flexWrap: "wrap",
+          overflowWrap: "anywhere",
           gap: 10,
           width: "100%",
           padding: "14px 18px",
@@ -725,25 +517,11 @@ export function EndpointCard({ endpoint, baseUrl, defaultExpanded = false, showP
             </div>
           )}
 
-          <div>
-            <h4 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--tx)" }}>
-              Code Examples
-            </h4>
-            {endpoint.codeSamples && endpoint.codeSamples.length > 0 ? (
-              <CodeSamples samples={endpoint.codeSamples} />
-            ) : (
-              <CodeExamples endpoint={endpoint} baseUrl={baseUrl} />
-            )}
-          </div>
-
-          {showPlayground && (
-            <div style={{ marginTop: 16 }}>
-              <ApiPlayground
-                endpoint={endpoint}
-                baseUrl={baseUrl || "https://api.example.com"}
-                auth={playgroundAuth}
-              />
-            </div>
+          {!showPlayground && !servers && endpoint.codeSamples?.length ? (
+            <CodeSamples samples={endpoint.codeSamples} />
+          ) : (
+            <EndpointRequest endpoint={endpoint} baseUrl={baseUrl || "https://api.example.com"}
+              servers={servers} auth={playgroundAuth} interactive={showPlayground} />
           )}
         </div>
       )}
@@ -761,8 +539,19 @@ export interface ApiReferenceProps {
 }
 
 export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth }: ApiReferenceProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  function visitSection(event: React.MouseEvent<HTMLAnchorElement>, id: string) {
+    event.preventDefault();
+    setMenuOpen(false);
+    // Wait for the collapsed menu to leave the document flow.
+    requestAnimationFrame(() => {
+      const target = document.getElementById(id);
+      target?.querySelector<HTMLElement>("button, h2")?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "start" });
+    });
+  }
   const effectiveBaseUrl =
-    baseUrl || (manifest.servers.length > 0 ? manifest.servers[0].url : "https://api.example.com");
+    baseUrl || (manifest.servers.length > 0 ? manifest.servers[0].url : "/");
 
   // Group endpoints by their first tag (or "Other" if untagged)
   const grouped = new Map<string, ApiEndpoint[]>();
@@ -787,94 +576,123 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
   }
 
   return (
-    <div style={{ display: "flex", gap: 32 }}>
-      {/* Sidebar / TOC */}
-      <nav
-        data-testid="api-toc"
-        style={{
-          width: 200,
-          flexShrink: 0,
-          position: "sticky",
-          top: 24,
-          alignSelf: "flex-start",
-          maxHeight: "calc(100vh - 48px)",
-          overflowY: "auto",
-        }}
-      >
-        <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--txM)", marginBottom: 12, letterSpacing: "0.05em" }}>
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: 24,
+        overflowWrap: "anywhere",
+        containerType: "inline-size",
+      }}
+    >
+      <style>{`
+        .tome-api-nav {
+          width: 184px;
+          position: sticky;
+          top: 16px;
+          align-self: flex-start;
+          max-height: calc(100dvh - 100px);
+          overflow-y: auto;
+        }
+        .tome-api-nav > button { display: none }
+        .tome-api-nav::before {
+          content: "Endpoints";
+          display: block;
+          margin-bottom: 12px;
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          color: var(--txM);
+        }
+        @container (max-width: 667px) {
+          .tome-api-nav { width: 100%; position: static; max-height: none }
+          .tome-api-nav::before { display: none }
+          .tome-api-nav > button {
+            display: block;
+            width: 100%;
+            min-height: 44px;
+            background: var(--sf);
+            border: 1px solid var(--bd);
+            border-radius: 4px;
+            font: inherit;
+            color: inherit;
+          }
+          .tome-api-nav > button::after { content: " ▾" }
+          .tome-api-nav > button[aria-expanded=true]::after { content: " ▴" }
+          .tome-api-nav > button[aria-expanded=false] + div { display: none }
+          .tome-api-nav > div { max-height: 50dvh; overflow-y: auto }
+          .tome-api-nav a { min-height: 44px }
+        }
+      `}</style>
+      <nav aria-label="Endpoints" className="tome-api-nav" data-testid="api-toc">
+        <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           Endpoints
-        </div>
-        {orderedTags.map((tag) => {
-          const tagId = tag.toLowerCase().replace(/\s+/g, "-");
-          return (
-            <div key={tag} style={{ marginBottom: 14 }}>
-              <a
-                href={`#${tagId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById(tagId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }}
-                style={{
-                  display: "block",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: "var(--tx)",
-                  textDecoration: "none",
-                  marginBottom: 4,
-                }}
-              >
-                {tag}
-              </a>
-              {(grouped.get(tag) || []).map((ep) => {
-                const epId = (ep.operationId || `${ep.method}-${ep.path}`).toLowerCase().replace(/[^a-z0-9]+/g, "-");
-                return (
-                  <a
-                    key={`${ep.method}-${ep.path}`}
-                    href={`#${epId}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      document.getElementById(epId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: 12,
-                      color: "var(--tx2)",
-                      textDecoration: "none",
-                      padding: "3px 0",
-                    }}
-                  >
-                    <span
+        </button>
+        <div>
+          {orderedTags.map((tag) => {
+            const tagId = tag.toLowerCase().replace(/\s+/g, "-");
+            return (
+              <div key={tag} style={{ marginBottom: 14 }}>
+                <a
+                  href={`#${tagId}`}
+                  onClick={(e) => visitSection(e, tagId)}
+                  style={{
+                    display: "block",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "var(--tx)",
+                    textDecoration: "none",
+                    marginBottom: 4,
+                  }}
+                >
+                  {tag}
+                </a>
+                {(grouped.get(tag) || []).map((ep) => {
+                  const epId = (ep.operationId || `${ep.method}-${ep.path}`)
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, "-");
+                  return (
+                    <a
+                      key={`${ep.method}-${ep.path}`}
+                      href={`#${epId}`}
+                      onClick={(e) => visitSection(e, epId)}
                       style={{
-                        fontSize: 9,
-                        fontWeight: 700,
-                        fontFamily: "var(--font-code, monospace)",
-                        color: methodColors[ep.method] || "#6b7280",
-                        width: 36,
-                        textTransform: "uppercase",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        color: "var(--tx2)",
+                        textDecoration: "none",
+                        padding: "3px 0",
                       }}
                     >
-                      {ep.method}
-                    </span>
-                    <span style={{ fontFamily: "var(--font-code, monospace)" }}>
-                      {ep.path}
-                    </span>
-                  </a>
-                );
-              })}
-            </div>
-          );
-        })}
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 700,
+                          fontFamily: "var(--font-code, monospace)",
+                          color: methodColors[ep.method] || "#6b7280",
+                          width: 36,
+                          textTransform: "uppercase",
+                        }}
+                      >
+                        {ep.method}
+                      </span>
+                      <span style={{ fontFamily: "var(--font-code, monospace)" }}>{ep.path}</span>
+                    </a>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Main content */}
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: "1 1 460px", minWidth: 0 }}>
         {/* Header */}
         <div style={{ marginBottom: 32 }}>
-          <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>
-            {manifest.title}
-          </h1>
+          <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 4 }}>{manifest.title}</h1>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span
               style={{
@@ -888,7 +706,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
             >
               v{manifest.version}
             </span>
-            {manifest.servers.length > 0 && (
+            {(baseUrl || manifest.servers.length > 0) && (
               <span
                 style={{
                   fontSize: 12,
@@ -896,7 +714,7 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
                   color: "var(--tx2)",
                 }}
               >
-                {manifest.servers[0].url}
+                {effectiveBaseUrl}
               </span>
             )}
           </div>
@@ -915,9 +733,19 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
             data-testid="tag-section"
             style={{ marginBottom: 40 }}
           >
-            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>{tag}</h2>
+            <h2 tabIndex={-1} style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>
+              {tag}
+            </h2>
             {tagDescriptions.get(tag) && (
-              <p style={{ fontSize: 14, color: "var(--tx2)", lineHeight: 1.65, marginTop: 0, marginBottom: 16 }}>
+              <p
+                style={{
+                  fontSize: 14,
+                  color: "var(--tx2)",
+                  lineHeight: 1.65,
+                  marginTop: 0,
+                  marginBottom: 16,
+                }}
+              >
                 {tagDescriptions.get(tag)}
               </p>
             )}
@@ -925,7 +753,8 @@ export function ApiReference({ manifest, baseUrl, showPlayground, playgroundAuth
               <EndpointCard
                 key={`${ep.method}-${ep.path}`}
                 endpoint={ep}
-                baseUrl={effectiveBaseUrl}
+                baseUrl={baseUrl || ep.servers?.[0]?.url || effectiveBaseUrl}
+                servers={baseUrl ? [] : ep.servers ?? manifest.servers}
                 showPlayground={showPlayground}
                 playgroundAuth={playgroundAuth}
               />
