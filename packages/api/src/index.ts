@@ -64,7 +64,7 @@ app.use("*", async (c, next) => {
     `SELECT d.snapshot, d.redirects, d.id AS deployment_id,
        (SELECT json_group_object(path, object_key) FROM deployment_files
         WHERE deployment_id = d.id AND path IN (SELECT value FROM json_each(?))) AS files,
-       d.analytics_disabled, u.plan,
+       d.analytics_disabled, u.plan, u.email AS creator_email,
        p.id, p.password_required, p.sso_enabled, s.id AS oidc_config_id
      FROM projects p JOIN users u ON u.id = p.user_id
      LEFT JOIN sso_configs s ON s.id = p.sso_config_id AND s.sso_type = 'oidc'
@@ -75,6 +75,7 @@ app.use("*", async (c, next) => {
     .first<Snapshot & {
       id: string;
       plan: string;
+      creator_email: string;
       analytics_disabled: number | null;
       password_required: number;
       sso_enabled: number;
@@ -135,7 +136,7 @@ app.use("*", async (c, next) => {
           "SELECT COUNT(*) as cnt FROM project_roles WHERE project_id = ?"
         ).bind(row.id).first<{ cnt: number }>();
 
-        if (roleCount && roleCount.cnt > 0) {
+        if (roleCount && roleCount.cnt > 0 && row.creator_email.trim().toLowerCase() !== ssoResult.email.trim().toLowerCase()) {
           const allowed = await checkPageAccess(
             c.env.TOME_DB,
             row.id,
@@ -201,7 +202,7 @@ app.use("*", cors({
     if (allowedPatterns.some((p) => p.test(origin))) return origin;
     return null as unknown as string;
   },
-  allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowHeaders: ["Content-Type", "Authorization", "X-Deployment-Id", "X-File-Path", "X-File-Hash"],
   maxAge: 86400,
 }));
@@ -245,6 +246,10 @@ app.use("/api/roles", auth);
 app.use("/api/roles/*", auth);
 app.use("/api/editor/*", auth);
 app.use("/api/docs-updates/*", auth);
+app.use("/api/editor/*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  await next();
+});
 app.use("/api/chat/*", auth);
 app.use("/api/chat/*", async (c, next) => {
   c.header("Cache-Control", "no-store");

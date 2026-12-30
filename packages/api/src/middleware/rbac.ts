@@ -40,8 +40,8 @@ export async function checkPageAccess(
   requiredRole?: string,
 ): Promise<boolean> {
   const row = await db
-    .prepare("SELECT role FROM project_roles WHERE project_id = ? AND email = ?")
-    .bind(projectId, email)
+    .prepare("SELECT role FROM project_roles WHERE project_id = ? AND lower(trim(email)) = ?")
+    .bind(projectId, email.trim().toLowerCase())
     .first<{ role: string }>();
 
   if (!row) return false;

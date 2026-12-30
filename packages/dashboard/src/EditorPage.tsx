@@ -1,35 +1,15 @@
 import React, { useState, useEffect, useRef } from "react";
+import { api, Conflict, StaleDraft } from "./editor-api";
 import { Difference, PageDocument } from "./PageDocument";
 import "@tomehq/editor/editor.css";
 import "./EditorPage.css";
 
-interface Entry { id?: string; path: string; status: "draft" | "published" }
+interface Entry { openComments?: number; id?: string; path: string; status: "draft" | "published" }
 interface Page extends Entry { id: string; source: string; revision: number }
 type ReadSource = (source: string) => string | undefined;
-interface Listing { branch: string | null; folders: string[]; pages: Entry[] }
+interface Listing { shared?: boolean; branch: string | null; folders: string[]; pages: Entry[] }
 interface Version { id: string; created_at: string }
 interface Published { revision: number; unchanged?: boolean; commitSha?: string; pullRequest?: string }
-class Conflict extends Error {
-  constructor(message: string, readonly file: { source: string; sha: string } | null) { super(message); }
-}
-
-const API_URL = import.meta.env.VITE_API_URL ?? "https://api.tome.center";
-
-async function api<T>(path: string, opts: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
-    method: opts.method ?? "GET",
-    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) },
-    ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    if ("conflict" in data) throw new Conflict(data.error, data.conflict);
-    throw new Error(data.error || "Request failed");
-  }
-  return res.json() as Promise<T>;
-}
-
-
 function NewPageModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (path: string, title: string) => void }) {
   const [path, setPath] = useState("");
   const [title, setTitle] = useState("");
@@ -74,6 +54,7 @@ export default function EditorPage({ slug, token }: Props) {
   const [folder, setFolder] = useState("pages");
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState(true);
+  const [stale, setStale] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [creating, setCreating] = useState(false);
@@ -84,6 +65,11 @@ export default function EditorPage({ slug, token }: Props) {
   const [session, setSession] = useState(0);
   const revision = useRef(0);
   const editingSession = useRef("");
+  const unposted = useRef(false);
+  function canLeavePage() {
+    return !unposted.current || window.confirm("Leave this page and discard your unposted comment?");
+  }
+
   const blocked = useRef(false);
   const [invalid, setInvalid] = useState(false);
 
@@ -120,9 +106,11 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   function select(next?: Page) {
+    unposted.current = false;
     revision.current = next?.revision ?? 0;
     editingSession.current = crypto.randomUUID();
     setPage(next);
+    setStale(false);
     setStatus("");
     setPr("");
     setConflict(undefined);
@@ -133,7 +121,7 @@ export default function EditorPage({ slug, token }: Props) {
 
   function updateStatus(path: string, status: Entry["status"]) {
     setListing(prev => ({ ...prev, pages: prev.pages.map(item => item.path === path
-      ? { path, status, id: status === "draft" ? page?.id : undefined } : item) }));
+      ? { ...item, status, id: status === "draft" ? page?.id : undefined } : item) }));
   }
 
   async function save(draft: Page) {
@@ -151,6 +139,7 @@ export default function EditorPage({ slug, token }: Props) {
       return true;
     } catch (err) {
       setStatus("Unsaved changes");
+      if (err instanceof StaleDraft) setStale(true);
       setError(`Could not save your changes. ${(err as Error).message}`);
       return false;
     }
@@ -194,6 +183,7 @@ export default function EditorPage({ slug, token }: Props) {
     try {
       if (await flush()) await work();
     } catch (err) {
+      if (err instanceof StaleDraft) setStale(true);
       if (err instanceof Conflict) setConflict(err);
       setError((err as Error).message);
     } finally {
@@ -209,35 +199,43 @@ export default function EditorPage({ slug, token }: Props) {
     } });
   }
 
-  async function load(prefer?: string, cancelled = () => false) {
+  async function loadListing(cancelled = () => false) {
     const data = await api<Listing>(`${endpoint}?projectSlug=${encodeURIComponent(slug)}`, { token });
-    if (cancelled()) return;
+    if (cancelled()) return data;
     data.pages.sort((a, b) => a.path.localeCompare(b.path));
     setListing(data);
     setFolder(data.folders[0]);
-    const entry = data.pages.find(p => p.path === prefer) ?? data.pages[0];
-    const next = entry && await read(entry, data.folders);
-    if (!cancelled()) select(next);
+    return data;
   }
 
   useEffect(() => {
     let cancelled = false;
-    load(undefined, () => cancelled).catch(err => { if (!cancelled) setError(err.message); })
+    loadListing(() => cancelled).then(async ({ pages, folders }) => {
+      if (cancelled) return;
+      const first = pages[0] && await read(pages[0], folders);
+      if (!cancelled) select(first);
+    }).catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
     function warn(event: BeforeUnloadEvent) {
-      if (pending.current || blocked.current) {
+      if (pending.current || blocked.current || unposted.current) {
         event.preventDefault();
         event.returnValue = "";
         void flush();
       }
     }
     function back(event: PopStateEvent) {
-      if (!pending.current && !blocked.current) return;
+      if (!pending.current && !blocked.current && !unposted.current) return;
       event.stopImmediatePropagation();
       const target = location.href;
       history.pushState(null, "", project + "/editor");
+      if (!canLeavePage()) return;
       setBusy(true);
-      flush().then(ok => { if (ok) location.assign(target); else setBusy(false); });
+      flush().then(ok => {
+        if (ok) {
+          unposted.current = false;
+          location.assign(target);
+        } else setBusy(false);
+      });
     }
     window.addEventListener("beforeunload", warn);
     window.addEventListener("popstate", back, true);
@@ -272,18 +270,24 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   function discard() {
-    if (!page || !window.confirm(`Discard the draft and its history for ${page.path}? The GitHub file stays unchanged.`)) return;
+    if (!page || !canLeavePage() || !window.confirm(`Discard the draft and its history for ${page.path}? The GitHub file stays unchanged.`)) return;
     action(async () => {
       await api(`${endpoint}/${page.id}?revision=${revision.current}`, { token, method: "DELETE" });
       select();
-      await load(page.path);
+      const { pages, folders } = await loadListing();
+      // Only “Load theirs” opens the file. It may now exceed the editor limit.
+      const theirs = conflict?.file && pages.find(entry => entry.path === page.path);
+      if (theirs) select(await read(theirs, folders));
+      setStatus("Draft discarded.");
     });
   }
 
   function restore(source: string) {
     if (!sync()) return;
     const current = pending.current ?? page;
+    if (!canLeavePage()) return;
     function replaceDraft() {
+      unposted.current = false;
       edit(source, current);
       setSession(n => n + 1);
       setVersions(undefined);
@@ -295,6 +299,7 @@ export default function EditorPage({ slug, token }: Props) {
   }
 
   function create(path: string, title: string) {
+    if (!canLeavePage()) return;
     setCreating(false);
     action(async () => {
       const filename = path.split("/").pop()!.includes(".") ? path : path + ".md";
@@ -305,16 +310,38 @@ export default function EditorPage({ slug, token }: Props) {
     });
   }
 
-  const leave = () => action(async () => location.assign(project));
+  async function reload() {
+    if (!page || busy || !canLeavePage() || !window.confirm("Replace your local edits with the newer version? Download your edits first to keep a copy.")) return;
+    clearTimeout(timer.current);
+    setBusy(true);
+    try {
+      await running.current;
+      const next = await api<Page>(`${endpoint}/${page.id}`, { token });
+      clearTimeout(conversion.current);
+      pending.current = undefined;
+      readSource.current = undefined;
+      setError("");
+      select(next);
+      updateStatus(next.path, next.status);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const shared = listing.shared || (!listing.branch && !page && error);
+  const leave = () => action(async () => location.assign(shared ? "/dashboard/" : project));
   return <div className="page-editor">
     <div className="editor-actions">
-      <button className="btn-ghost" onClick={leave} disabled={busy || invalid}>‹ Back to {slug}</button>
+      <button className="btn-ghost" onClick={leave} disabled={busy || invalid}>‹ Back to {shared ? "projects" : slug}</button>
       <h1>Editor</h1>
       <span role="status">{invalid ? "Unsaved changes" : busy ? "Working…" : status}</span>
       {!invalid && status === "Unsaved changes" && <button className="btn-ghost" onClick={() => action(async () => {})}>Save now</button>}
       {pr && <a href={pr} target="_blank" rel="noreferrer">View pull request</a>}
     </div>
     {error && <div role="alert">{error}</div>}
+    {stale && <button className="btn-ghost" disabled={busy || invalid} onClick={reload}>Load newer version</button>}
     <div className="editor-layout" inert={busy}>
       <aside inert={invalid}>
         <div className="editor-actions">
@@ -325,12 +352,13 @@ export default function EditorPage({ slug, token }: Props) {
           </select>}
         </div>
         {listing.pages.map(entry => <button className="file" key={entry.path} aria-current={page?.path === entry.path}
-          onClick={() => action(async () => select(await read(entry, listing.folders)))}>
+          onClick={() => canLeavePage() && action(async () => select(await read(entry, listing.folders)))}>
           {entry.path}<small>{entry.status}</small>
+          {!!entry.openComments && <small>{entry.openComments} open {entry.openComments === 1 ? "comment" : "comments"}</small>}
         </button>)}
       </aside>
       <section>
-        {!busy && !listing.branch && !error && <p>Publishing requires GitHub. <button className="btn-ghost" onClick={leave}>Connect GitHub in project settings</button> or download your file.</p>}
+        {!busy && !listing.branch && !error && <p>Publishing requires GitHub. {shared ? "Ask the project creator to connect a repository" : <button className="btn-ghost" onClick={leave}>Connect GitHub in project settings</button>} or download your file.</p>}
         {page && <>
           <strong>{page.path}</strong>
           <div inert={invalid}>
@@ -370,7 +398,10 @@ export default function EditorPage({ slug, token }: Props) {
               </div>
             </>}
           </div>
-          <PageDocument key={session} source={page.source} onChange={edit} invalid={invalid}
+          <PageDocument comments={{ unposted, endpoint: `${endpoint}/${page.id}/comments`, token, onCount: count => {
+            setListing(prev => ({ ...prev, pages: prev.pages.map(item =>
+              item.path === page.path ? { ...item, openComments: count } : item) }));
+          } }} key={session} source={page.source} onChange={edit} invalid={invalid}
             sync={sync} onPendingChange={edit} onInvalidChange={validationChanged} />
         </>}
       </section>

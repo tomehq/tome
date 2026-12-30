@@ -298,6 +298,40 @@ describe("deployment isolation with local D1 and R2", () => {
     return await response.json() as { deploymentId: string; previewUrl?: string };
   }
 
+  it("deploys with the original token before and after verification, keeping shared pages separate", async () => {
+    const db = env.TOME_DB;
+    await db.batch([
+      "UPDATE users SET needs_email_check = 1, plan = CASE WHEN id = 'b' THEN 'team' ELSE 'community' END",
+      "INSERT INTO projects (id,user_id,slug,name) VALUES ('s','b','shared','Shared')",
+      "INSERT INTO project_roles (id,project_id,email,role) VALUES ('role','s','a@example.test','editor')",
+    ].map(sql => db.prepare(sql)));
+    const shared = (token: string) => app.request("/api/editor/pages?projectSlug=shared", {
+      headers: { Host: "api.tome.center", Authorization: "Bearer " + token },
+    }, env);
+    await publish("Before");
+    expect((await shared("alice")).status).toBe(404);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ access_token: "fake" }))
+      .mockResolvedValueOnce(Response.json({ email: "a@example.test", verified_email: true }));
+    const callback = await app.request("/api/auth/oauth/callback", {
+      method: "POST", headers: { Host: "api.tome.center" }, body: JSON.stringify({ provider: "google", code: "code" }),
+    }, env);
+    const { token } = await callback.json() as { token: string };
+    expect(token).toMatch(/^tome_/);
+    await publish("After");
+    expect(await (await visit("docs.tome.center")).text()).toBe("After");
+    expect((await shared("alice")).status).toBe(404);
+    expect((await shared(token)).status).toBe(200);
+    const personal = await (await request("projects", {})).json();
+    expect(personal).toEqual([expect.objectContaining({ slug: "docs" })]);
+    expect(JSON.stringify(personal)).not.toContain(token);
+    const both = await (await request("projects", {}, token)).json();
+    expect(both).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slug: "docs" }), { slug: "shared", name: "Shared", shared: true },
+    ]));
+    expect(await db.prepare("SELECT id FROM users WHERE api_token = ?").bind("alice").first("id")).toBe("a");
+  });
+
   function visit(Host: string) {
     return app.request("/", { headers: { Host } }, env);
   }
@@ -532,7 +566,7 @@ describe("deployment isolation with local D1 and R2", () => {
     expect.soft(protectedPage.headers.get("Cache-Control")).toBe("private, no-store");
 
     await enableSso("oidc");
-    const sso = await createSsoSession(env.SSO_SESSION_SECRET, { slug: "docs", configId: "config", email: "a@example.test" });
+    const sso = await createSsoSession(env.SSO_SESSION_SECRET, { slug: "docs", configId: "config", email: "reader@example.test" });
     const ssoPage = await app.request("/", { headers: { Host, Cookie: "tome_sso_session=" + sso } }, env);
     expect(ssoPage.status).toBe(200);
     expect(await ssoPage.text()).toBe("page");
@@ -544,7 +578,10 @@ describe("deployment isolation with local D1 and R2", () => {
     ).run();
     const read = () => app.request("/", { headers: { Host, Cookie: "tome_sso_session=" + sso } }, env);
     expect((await read()).status).toBe(403);
-    await env.TOME_DB.prepare("UPDATE project_roles SET email = 'a@example.test'").run();
+    const creator = await createSsoSession(env.SSO_SESSION_SECRET, { slug: "docs", configId: "config", email: "A@example.test" });
+    const ownerPage = await app.request("/", { headers: { Host, Cookie: "tome_sso_session=" + creator } }, env);
+    expect(await ownerPage.text()).toBe("page");
+    await env.TOME_DB.prepare("UPDATE project_roles SET email = 'reader@example.test'").run();
     expect(await (await read()).text()).toBe("page");
   });
 

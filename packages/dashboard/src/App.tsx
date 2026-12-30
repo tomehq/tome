@@ -19,10 +19,12 @@ interface User {
   avatarUrl: string | null;
   plan: string;
   hasBillingAccount: boolean;
+  needsEmailCheck?: boolean;
   createdAt: string;
 }
 
 interface Project {
+  shared?: boolean;
   id: string;
   slug: string;
   name: string;
@@ -982,7 +984,7 @@ function GettingStartedCard() {
 
 // ── Projects Page ──────────────────────────────────────────
 
-function ProjectsPage({ token }: { token: string }) {
+function ProjectsPage({ token, user }: { token: string; user: User }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -1018,6 +1020,10 @@ function ProjectsPage({ token }: { token: string }) {
           <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", maxWidth: 460 }}>
             Manage your documentation sites. Each project is deployed to a global CDN with instant updates.
           </p>
+          {user.needsEmailCheck && <p role="status">
+            To see shared projects, sign out and sign in with an account that verifies {user.email}.
+            Your saved deploy token still works for your own projects.
+          </p>}
         </div>
       </div>
 
@@ -1034,8 +1040,15 @@ function ProjectsPage({ token }: { token: string }) {
           </div>
         </>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: 20 }}>
-          {projects.map((p) => (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%), 1fr))", gap: 20 }}>
+          {projects.map((p) => p.shared ? (
+            <a className="card" key={p.slug} href={`${BASE}/project/${p.slug}/editor`}
+              style={{ padding: 24, color: "var(--tx)", overflowWrap: "anywhere", textDecoration: "none" }}>
+              <small style={{ color: "var(--txM)" }}>Shared</small>
+              <h3>{p.name}</h3>
+              <span style={{ color: "var(--coral)" }}>Open editor →</span>
+            </a>
+          ) : (
             <LiquidRing key={p.id} block radius={12} bg="var(--sf)">
               <a href={`${BASE}/project/${p.slug}`} onClick={(e) => { e.preventDefault(); navigate(`/project/${p.slug}`); }} style={{ textDecoration: "none", cursor: "pointer", display: "block", padding: 24, background: "var(--sf)", borderRadius: 12 }}>
                 {/* Deployment Preview */}
@@ -1160,6 +1173,20 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   const [roles, setRoles] = useState<Array<{ email: string; role: string }>>([]);
   const [newRoleEmail, setNewRoleEmail] = useState("");
   const [newRole, setNewRole] = useState("viewer");
+  const [roleError, setRoleError] = useState("");
+  const memberEmail = React.useRef<HTMLInputElement>(null);
+  const [roleStatus, setRoleStatus] = useState("");
+  const [changingRole, setChangingRole] = useState(false);
+  const loadRoles = useCallback(async () => {
+    setRoleError("");
+    try {
+      const data = await api<{ roles: typeof roles }>(`/api/roles/${slug}`, { token });
+      setRoles(data.roles ?? []);
+    } catch (err) {
+      setRoleError(`Could not load members. ${(err as Error).message}`);
+    }
+  }, [slug, token]);
+  useEffect(() => { void loadRoles(); }, [loadRoles]);
   // Analytics tab
   const [analyticsTab, setAnalyticsTab] = useState<"overview" | "search" | "feedback">("overview");
 
@@ -1186,8 +1213,8 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         .then((data) => { setGithubConnected(data.connected); setGithubRepo(data.repository || ""); setGithubBranch(data.branch || "main"); })
         .catch(() => {});
 
-      // Load SSO config
-      api<{
+      // Check SSO before showing the first-member form.
+      await api<{
         ssoType: "saml" | "oidc";
         oidcIssuer: string | null;
         oidcClientId: string | null;
@@ -1203,11 +1230,6 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
           });
         })
         .catch(() => setSsoType(null));
-
-      // Load roles
-      api<any[]>(`/api/roles/${slug}`, { token })
-        .then((data) => setRoles(data || []))
-        .catch(() => setRoles([]));
     } catch {
       // silently fail
     } finally {
@@ -1356,21 +1378,30 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
   };
 
   // ── Role management handlers ──
-  const addRole = async () => {
-    if (!newRoleEmail.trim()) return;
+  async function changeRole(email: string, role?: string) {
+    if (changingRole || !email.trim()) return;
+    if (role && ssoType && roles.length === 0 && !window.confirm(
+      "Adding the first member limits SSO access to you and listed members. Other readers will lose access. Continue?",
+    )) return;
+    if (!role && !window.confirm(`Remove ${email} from this project?`)) return;
+    setRoleStatus("");
+    setChangingRole(true);
+    setRoleError("");
     try {
-      await api(`/api/roles/${slug}`, { method: "POST", body: { email: newRoleEmail, role: newRole }, token });
-      setRoles((prev) => [...prev, { email: newRoleEmail, role: newRole }]);
-      setNewRoleEmail("");
-      setNewRole("viewer");
-    } catch { /* silently fail */ }
-  };
-  const removeRole = async (email: string) => {
-    try {
-      await api(`/api/roles/${slug}/${encodeURIComponent(email)}`, { method: "DELETE", token });
-      setRoles((prev) => prev.filter((r) => r.email !== email));
-    } catch { /* silently fail */ }
-  };
+      await api("/api/roles", { method: role ? "POST" : "DELETE", body: { projectSlug: slug, email, role }, token });
+      if (role) {
+        setNewRoleEmail("");
+        setNewRole("viewer");
+      }
+      await loadRoles();
+      setRoleStatus(role ? `Updated access for ${email}.` : `Removed ${email}.`);
+      if (!role) memberEmail.current?.focus();
+    } catch (err) {
+      setRoleError((err as Error).message || "Could not update members.");
+    } finally {
+      setChangingRole(false);
+    }
+  }
 
   if (loading) {
     return <p style={{ fontFamily: "Inter, sans-serif", fontSize: 14, color: "var(--txM)", animation: "pulse 2s infinite" }}>Loading…</p>;
@@ -1851,76 +1882,75 @@ function ProjectDetailPage({ slug, token, user }: { slug: string; token: string;
         </div>
       )}
 
-      {/* Role Management (only if SSO configured) */}
-      {ssoType && (
-        <div style={{ marginBottom: 40 }}>
-          <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
-          <div className="card" style={{ padding: 24 }}>
-            {/* Members table */}
-            {roles.length > 0 && (
-              <div style={{ marginBottom: 20 }}>
-                <div className="table-header" style={{ gridTemplateColumns: "1fr 120px 80px" }}>
-                  <span>Email</span><span>Role</span><span>Action</span>
+      <div style={{ marginBottom: 40 }}>
+        <h3 style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontStyle: "italic", fontSize: 24, color: "var(--tx)", marginBottom: 16 }}>Team Members</h3>
+        <div className="card" style={{ padding: 24 }}>
+          <p>Viewers can read an SSO site. Editors, admins and owners can use the editor. Adding the first member limits SSO access to the project creator and listed members.</p>
+          <div role="status">{roleStatus}</div>
+          {roleError && <p role="alert" style={{ color: "var(--red)" }}>{roleError}</p>}
+          {roles.length > 0 && (
+            <div style={{ marginBottom: 20 }}>
+              <div className="table-header" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
+                <span>Email</span><span>Role</span><span>Action</span>
+              </div>
+              {roles.map((r) => (
+                <div key={r.email} className="table-row" style={{ minWidth: 0, gap: 8, gridTemplateColumns: "minmax(0,1fr) 76px 78px" }}>
+                  <span style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)", overflowWrap: "anywhere" }}>{r.email}</span>
+                  <span style={{
+                    fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
+                    textTransform: "uppercase", letterSpacing: "0.3px",
+                    padding: "3px 10px", borderRadius: 4,
+                    background: r.role === "admin" || r.role === "owner" ? "var(--coralD)" : "var(--cdBg)",
+                    color: r.role === "admin" || r.role === "owner" ? "var(--coral)" : "var(--txM)",
+                    display: "inline-block",
+                  }}>
+                    {r.role}
+                  </span>
+                  <span>
+                    <button
+                      className="btn-ghost btn-sm"
+                      style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 44, borderRadius: 4 }}
+                      disabled={changingRole} onClick={() => changeRole(r.email)}
+                    >
+                      Remove
+                    </button>
+                  </span>
                 </div>
-                {roles.map((r) => (
-                  <div key={r.email} className="table-row" style={{ gridTemplateColumns: "1fr 120px 80px" }}>
-                    <span style={{ fontFamily: "Inter, sans-serif", fontSize: 13, color: "var(--tx2)" }}>{r.email}</span>
-                    <span style={{
-                      fontFamily: "Inter, sans-serif", fontSize: 11, fontWeight: 600,
-                      textTransform: "uppercase", letterSpacing: "0.3px",
-                      padding: "3px 10px", borderRadius: 4,
-                      background: r.role === "admin" || r.role === "owner" ? "var(--coralD)" : "var(--cdBg)",
-                      color: r.role === "admin" || r.role === "owner" ? "var(--coral)" : "var(--txM)",
-                      display: "inline-block",
-                    }}>
-                      {r.role}
-                    </span>
-                    <span>
-                      <button
-                        className="btn-ghost btn-sm"
-                        style={{ color: "var(--red)", fontSize: 11, padding: "4px 12px", minHeight: 0, borderRadius: 4 }}
-                        onClick={() => removeRole(r.email)}
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Add member form */}
-            <div>
-              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add Member</div>
-              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <input
-                  className="input-field"
-                  placeholder="email@example.com"
-                  value={newRoleEmail}
-                  onChange={(e) => setNewRoleEmail(e.target.value)}
-                  style={{ flex: 1 }}
-                  aria-label="Member email"
-                />
-                <select
-                  className="input-field"
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value)}
-                  style={{ width: 120 }}
-                  aria-label="Member role"
-                >
-                  <option value="viewer">Viewer</option>
-                  <option value="editor">Editor</option>
-                  <option value="admin">Admin</option>
-                  <option value="owner">Owner</option>
-                </select>
-                <button className="btn-primary" onClick={addRole} disabled={!newRoleEmail.trim()} style={{ padding: "10px 20px", fontSize: 13 }}>
-                  Add
-                </button>
-              </div>
+              ))}
             </div>
+          )}
+
+          {/* Add member form */}
+          <div>
+            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--txM)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Add Member</div>
+            <form onSubmit={e => { e.preventDefault(); void changeRole(newRoleEmail, newRole); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <input
+                className="input-field"
+                type="email" required placeholder="email@example.com"
+                value={newRoleEmail}
+                onChange={(e) => setNewRoleEmail(e.target.value)}
+                style={{ flex: "1 1 200px", minWidth: 0, minHeight: 44, fontSize: 16 }}
+                ref={memberEmail} aria-label="Member email"
+              />
+              <select
+                className="input-field"
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value)}
+                style={{ width: 120, minHeight: 44, fontSize: 16 }}
+                aria-label="Member role"
+              >
+                <option value="viewer">Viewer</option>
+                <option value="editor">Editor</option>
+                <option value="admin">Admin</option>
+                <option value="owner">Owner</option>
+              </select>
+              <button className="btn-primary" type="submit" disabled={changingRole || !newRoleEmail.trim()} style={{ padding: "10px 20px", minHeight: 44, fontSize: 13 }}>
+                {changingRole ? "Saving…" : "Add or update"}
+              </button>
+            </form>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Danger Zone */}
       <div style={{ paddingTop: 24, borderTop: "1px solid var(--bd)" }}>
@@ -2423,7 +2453,7 @@ export function App() {
       </React.Suspense>;
       break;
     case "project":
-      content = <ProjectDetailPage slug={params.slug} token={token} user={user} />;
+      content = <ProjectDetailPage key={params.slug} slug={params.slug} token={token} user={user} />;
       break;
     case "billing":
       content = <BillingPage token={token} user={user} />;
@@ -2432,7 +2462,7 @@ export function App() {
       content = <SettingsPage user={user} token={token} onLogout={handleLogout} />;
       break;
     default:
-      content = <ProjectsPage token={token} />;
+      content = <ProjectsPage user={user} token={token} />;
   }
 
   return (

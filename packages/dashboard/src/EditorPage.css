@@ -1,6 +1,6 @@
 .page-editor { font: 14px Inter, sans-serif; color: var(--tx); }
 .page-editor .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
-.page-editor button { padding: 8px 12px; font-size: 14px; touch-action: manipulation; }
+.page-editor button { min-height: 44px; min-width: 44px; padding: 8px 12px; font-size: 14px; touch-action: manipulation; }
 .page-editor button[aria-pressed=true], .page-editor button[aria-current=true] { background: var(--coralD); color: var(--coral); }
 .page-editor button:disabled { opacity: .55; cursor: default; }
 .page-editor :focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
@@ -20,7 +20,59 @@
   .page-editor .editor-layout { grid-template-columns: minmax(0,1fr); }
   .page-editor aside { max-height: 24vh; }
 }
-@media (pointer: coarse) {
-  .page-editor button { min-height: 44px; }
-  .page-editor :is(input,textarea,select) { font-size: 16px; }
+@media (pointer: coarse), (max-width: 760px) {
+  .page-editor :is(input,select) { min-height: 44px; }
+  .page-editor :is(input,textarea,select,.page-source,.tiptap) { font-size: 16px; }
 }
+.page-editor .comments {
+  margin: 0 0 0 auto;
+  width: min(420px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  box-sizing: border-box;
+  background: var(--sf);
+  border: 0;
+  border-left: 1px solid var(--bd);
+  padding: max(12px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  color: var(--tx);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.comments::backdrop { background: rgba(0,0,0,.24); }
+.comments > .editor-actions:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sf);
+  justify-content: space-between;
+  font-size: 18px;
+  margin-top: 0;
+}
+.comments { scroll-padding-top: 64px; }
+@media (hover: none) {
+  .page-editor button:hover { transform: none; }
+}
+.comments article { padding: 16px 0; border-top: 1px solid var(--bd); }
+.comments small { color: var(--txM); font-variant-numeric: tabular-nums; }
+.comments .reply { padding-left: 16px; border-left: 2px solid var(--bd); }
+.page-editor .comments textarea { display: block; font-size: 16px; margin-top: 6px; resize: vertical; }
+.comments p, .comments .passage, .comments blockquote { white-space: pre-wrap; margin: 8px 0; }
+.comments .passage, .comments blockquote {
+  display: block;
+  max-height: 20dvh;
+  overflow: auto;
+  background: var(--bg);
+  border: 0;
+  border-left: 3px solid var(--coral);
+  padding: 10px;
+  text-align: left;
+  color: var(--tx2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.comments .passage { cursor: pointer; }
+.page-editor section > strong { overflow-wrap: anywhere; }
+.page-editor :is(input,textarea,select) { touch-action: manipulation; }
+body:has(.comments[open]) { overflow: hidden; }

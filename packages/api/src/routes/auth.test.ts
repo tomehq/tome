@@ -205,7 +205,7 @@ describe("auth routes", () => {
 });
 
 describe("OAuth sign-in with local D1", () => {
-  const EXISTING = { id: "existing", email: "owner@example.test", token: "existing-account-token" };
+  const EXISTING = { id: "existing", email: "owner@example.test", token: "tome_existing" };
   const GITHUB_ID = 5001;
   let env: Env;
   let dispose: () => Promise<void>;
@@ -328,6 +328,10 @@ describe("OAuth sign-in with local D1", () => {
 
     expect(status).toBe(200);
     expect(await githubUserIdOf("new@example.test")).toBe(GITHUB_ID);
+    const account = await env.TOME_DB.prepare("SELECT api_token, verified_token, needs_email_check FROM users WHERE github_user_id = ?")
+      .bind(GITHUB_ID).first();
+    expect(account).toEqual({ api_token: expect.stringMatching(/^tome_/), verified_token: null, needs_email_check: 0 });
+    expect((await signIn("github")).body.token).toBe(account?.api_token);
   });
 
   it("links an existing account by verified email on first GitHub sign-in", async () => {
@@ -338,6 +342,43 @@ describe("OAuth sign-in with local D1", () => {
     expect(status).toBe(200);
     expect(body.token).toBe(EXISTING.token);
     expect(await githubUserIdOf(EXISTING.email)).toBe(GITHUB_ID);
+  });
+
+  it("issues a stable separate token without exchanging the saved deploy token", async () => {
+    await env.TOME_DB.prepare("UPDATE users SET needs_email_check = 1").run();
+    stubGitHub([{ email: EXISTING.email, primary: true, verified: true }]);
+    const { body } = await signIn("github");
+    expect(body.token).toMatch(/^tome_/);
+    expect(body.token).not.toBe(EXISTING.token);
+    expect((await signIn("github")).body.token).toBe(body.token);
+    expect(await env.TOME_DB.prepare("SELECT api_token, verified_token, needs_email_check FROM users").first())
+      .toEqual({ api_token: EXISTING.token, verified_token: body.token, needs_email_check: 1 });
+    const app = makeApp();
+    for (const token of [EXISTING.token, body.token]) {
+      const check = await app.request("/token", { method: "POST", body: JSON.stringify({ token }) }, env);
+      expect(await check.json()).toEqual({ token, userId: EXISTING.id, email: EXISTING.email });
+      const profile = await app.request("/me", { headers: { Authorization: `Bearer ${token}` } }, env);
+      const data = await profile.json();
+      expect(data).toMatchObject({ needsEmailCheck: token === EXISTING.token });
+      expect(JSON.stringify(data)).not.toContain(body.token);
+    }
+  });
+
+  it.each([0, 1])("keeps linked GitHub sign-in and email check %i when the list fails", async flag => {
+    await env.TOME_DB.prepare("UPDATE users SET github_user_id = ?, needs_email_check = ?").bind(GITHUB_ID, flag).run();
+    stubProviders({
+      "https://github.com/login/oauth/access_token": { access_token: "fake" },
+      "https://api.github.com/user": { id: GITHUB_ID },
+    });
+    expect(await signIn("github")).toMatchObject({ status: 200, body: { token: EXISTING.token } });
+    expect(await env.TOME_DB.prepare("SELECT needs_email_check, verified_token FROM users").first())
+      .toEqual({ needs_email_check: flag, verified_token: null });
+  });
+
+  it("signs in by linked ID without a verified address", async () => {
+    await env.TOME_DB.prepare("UPDATE users SET github_user_id = ?, needs_email_check = 1").bind(GITHUB_ID).run();
+    stubGitHub([]);
+    expect(await signIn("github")).toMatchObject({ status: 200, body: { token: EXISTING.token } });
   });
 
   it("returns the same account after the GitHub email changes", async () => {
@@ -351,6 +392,7 @@ describe("OAuth sign-in with local D1", () => {
     expect.soft(body.email).toBe(EXISTING.email);
     expect(body.token).toBe(EXISTING.token);
     expect(await userCount()).toBe(1);
+    expect(await env.TOME_DB.prepare("SELECT needs_email_check FROM users").first("needs_email_check")).toBe(1);
   });
 
   it("refuses to link a second GitHub id without changing the account", async () => {

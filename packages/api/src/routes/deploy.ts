@@ -1,3 +1,4 @@
+import { activeRole, teamEmail } from "../team.js";
 import { previewResult } from "../preview-builds.js";
 import { deletePrefix, drainRetired, publishSnapshot, saveFile, startSnapshot, storageSql } from "../snapshots.js";
 import { Hono } from "hono";
@@ -297,19 +298,24 @@ deploy.get("/projects", async (c) => {
   const user = c.get("user");
 
   const { results } = await c.env.TOME_DB.prepare(
-    `SELECT p.id, p.slug, p.name, p.password_required, p.created_at, p.updated_at,
+    `SELECT p.user_id, p.id, p.slug, p.name, p.password_required, p.created_at, p.updated_at,
             d.status as deploy_status, d.created_at as last_deploy_at,
             d.file_count, d.total_size
      FROM projects p
      LEFT JOIN deployments d ON p.active_deployment_id = d.id
-     WHERE p.user_id = ?
+     WHERE p.user_id = ? OR (
+       p.id IN (SELECT project_id FROM project_roles WHERE lower(trim(email)) = ?)
+       AND ${activeRole} IS NOT NULL
+     )
      ORDER BY p.updated_at DESC`
   )
-    .bind(user.id)
+    .bind(user.id, teamEmail(user), teamEmail(user))
     .all();
 
   return c.json(
-    (results ?? []).map((r) => ({
+    (results ?? []).map((r) => r.user_id !== user.id ? {
+      slug: r.slug, name: r.name, shared: true,
+    } : ({
       id: r.id,
       slug: r.slug,
       name: r.name,

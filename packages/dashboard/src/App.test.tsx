@@ -63,6 +63,9 @@ function mockFetch(overrides: Record<string, unknown> = {}) {
     if (method === "GET" && path === "/api/docs-updates/my-docs/status") {
       return Response.json({ enabled: false, provider: "openai", connected: true, available: true, used: 0, limit: 20, runs: [] });
     }
+    if (method === "GET" && path === "/api/roles/my-docs") {
+      return Response.json({ roles: overrides.roles ?? [] });
+    }
     if (method === "GET" && path === "/api/deploy/projects") {
       return Response.json(overrides.projects ?? mockProjects);
     }
@@ -92,6 +95,68 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/dashboard");
   vi.restoreAllMocks();
+});
+
+it("confirms the first SSO member and returns focus after removal", async () => {
+  localStorage.setItem("tome_token", "tome_test123");
+  window.history.replaceState(null, "", "/dashboard/project/my-docs");
+  const fallback = mockFetch();
+  let roles: Array<{ email: string; role: string }> = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/sso/config/my-docs")) return Response.json({ ssoType: "oidc", allowedDomains: [] });
+    if (url.endsWith("/api/roles/my-docs")) return Response.json({ roles });
+    if (url.endsWith("/api/roles")) {
+      roles = init?.method === "POST" ? [JSON.parse(String(init.body))] : [];
+      return Response.json({});
+    }
+    return fallback(url, init);
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  render(<App />);
+  const email = await screen.findByLabelText("Member email");
+  await userEvent.type(email, "reader@example.test");
+  const add = screen.getByRole("button", { name: "Add or update" });
+  await userEvent.click(add);
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("SSO"));
+  expect(roles).toEqual([]);
+  await userEvent.click(add);
+  await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  expect(await screen.findByText("Removed reader@example.test.")).toBeVisible();
+  expect(email).toHaveFocus();
+});
+
+it("lists members without SSO, posts to the roles API and surfaces the plan limit", async () => {
+  localStorage.setItem("tome_token", "tome_test123");
+  window.history.replaceState(null, "", "/dashboard/project/my-docs");
+  const fallback = mockFetch({ roles: [{ email: "one@example.test", role: "editor" }] });
+  const changes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/api/roles")) {
+      changes.push([init?.method, JSON.parse(String(init?.body))]);
+      return Response.json({ error: "Upgrade to Team" }, { status: 403 });
+    }
+    return fallback(url, init);
+  });
+  render(<App />);
+  expect(await screen.findByText("one@example.test")).toBeVisible();
+  await userEvent.type(screen.getByLabelText("Member email"), "new@example.test");
+  await userEvent.selectOptions(screen.getByLabelText("Member role"), "editor");
+  await userEvent.click(screen.getByRole("button", { name: "Add or update" }));
+  expect(await screen.findByText("Upgrade to Team")).toBeVisible();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(changes).toEqual([
+    ["POST", { projectSlug: "my-docs", email: "new@example.test", role: "editor" }],
+    ["DELETE", { projectSlug: "my-docs", email: "one@example.test" }],
+  ]);
+});
+
+it("links shared projects straight to the editor", async () => {
+  localStorage.setItem("tome_token", "tome_test123");
+  vi.stubGlobal("fetch", mockFetch({ projects: [{ shared: true, slug: "docs", name: "Docs" }] }));
+  render(<App />);
+  expect(await screen.findByRole("link", { name: /Shared Docs Open editor/ })).toHaveAttribute("href", "/dashboard/project/docs/editor");
+  expect(screen.queryByTitle("Delete project")).toBeNull();
 });
 
 // ── Login Page ─────────────────────────────────────────────
