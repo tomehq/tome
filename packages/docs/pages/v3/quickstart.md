@@ -9,6 +9,8 @@ Get a working documentation site in three commands.
 
 ## Create a new project
 
+For Tome Cloud, replace `my-docs` with a unique name (`acme-guides` becomes `acme-guides.tome.center`).
+
 ```bash
 npx @tomehq/cli init my-docs
 ```

@@ -150,7 +150,11 @@ deploy.post("/start", async (c) => {
     .bind(crypto.randomUUID(), user.id, body.slug, body.slug).run();
   const project = await db.prepare("SELECT id FROM projects WHERE slug = ? AND user_id = ?")
     .bind(body.slug, user.id).first<{ id: string }>();
-  if (!project) return c.json({ error: "Project slug already taken" }, 409);
+  if (!project) {
+    return c.json({
+      error: `The name "${body.slug}" is taken on Tome Cloud. Change "name" in your Tome config (usually tome.config.js), then build and deploy again.`,
+    }, 409);
+  }
 
   // A workflow_dispatch run has GITHUB_SHA and GITHUB_REF_NAME but no
   // pull_request payload. Older CLIs therefore omit the PR number.

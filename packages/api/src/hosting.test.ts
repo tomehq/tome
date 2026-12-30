@@ -416,6 +416,20 @@ it("resumes a reserved upload after an R2 failure and counts the bytes once", as
   expect(await (await api("status/" + deploymentId)).json()).toMatchObject({ totalSize: 7 });
 });
 
+it("explains a taken name without counting a deploy or preview against the caller", async () => {
+  await start("my-docs", { "index.html": "home" });
+  const usage = env.TOME_DB.prepare("SELECT started, published FROM deployment_usage WHERE user_id = 'other'");
+  const before = await usage.first();
+  for (const options of [{}, { preview: true, branch: "feature" }]) {
+    const response = await api("start", { slug: "my-docs", files: { "index.html": hash("new") }, ...options }, "bob");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'The name "my-docs" is taken on Tome Cloud. Change "name" in your Tome config (usually tome.config.js), then build and deploy again.',
+    });
+  }
+  expect(await usage.first()).toEqual(before);
+});
+
 it("counts successful deployments once even when two race for the last slot", async () => {
   const db = env.TOME_DB;
   const begin = () => api("start", { slug: "free", files: { "index.html": hash("a") } }, "bob");
