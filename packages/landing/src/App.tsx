@@ -36,13 +36,6 @@ const GlobeIcon = () => (
   </svg>
 );
 
-const CodeIcon = () => (
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-    <polyline points="16 18 22 12 16 6" />
-    <polyline points="8 6 2 12 8 18" />
-  </svg>
-);
-
 const SearchIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
     <circle cx="11" cy="11" r="8" />
@@ -86,19 +79,21 @@ const SunIcon = () => (
 // ── Liquid border ring component ─────────────────────────
 // Wrapper that shows a spinning gradient border on hover
 
-function LiquidRing({ children, bg, radius, onAccent }: {
+function LiquidRing({ children, bg, radius, onAccent, lift }: {
   children: React.ReactNode;
   bg: string;
   radius: number;
   onAccent?: boolean;
+  lift?: boolean;
 }) {
-  return (
+  const ring = (
     <div className={onAccent ? "ring ring-accent" : "ring"} style={{ background: bg, borderRadius: radius + 2 }}>
       <div style={{ position: "relative", height: "100%", borderRadius: radius, overflow: "hidden", background: bg }}>
         {children}
       </div>
     </div>
   );
+  return lift ? <div className="lift">{ring}</div> : ring;
 }
 
 // ── Theme tokens ────────────────────────────────────────
@@ -379,6 +374,21 @@ section > div { width:100%; max-width:1088px }
 .feature-card p { color:var(--tx2) }
 .ring-accent .feature-card { color:white }
 .ring-accent p { color:rgba(255,255,255,.9) }
+.chat { display:grid; grid-template-columns:1fr auto; align-items:center; column-gap:12px }
+.chat-question {
+  grid-column:2; grid-row:1/3; padding:7px 12px; border-radius:12px 12px 3px 12px;
+  background:white; color:var(--accentSurface); font-weight:500;
+}
+.chat-answer,.chat-sources { grid-column:1/-1 }
+.chat-answer { margin-top:12px; text-wrap:balance }
+.chat-answer code { font:var(--caption)/1.5 var(--mono) }
+.chat-answer code span { white-space:nowrap }
+.chat-sources { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; font-size:var(--caption) }
+.chat-sources a {
+  flex-grow:1; justify-content:flex-start; padding:4px 10px;
+  border-radius:8px; background:rgba(0,0,0,.15); color:white;
+  text-decoration:underline rgba(255,255,255,.5); text-underline-offset:.2em;
+}
 .domain {
   padding:10px; background:rgba(255,255,255,.12); border-radius:8px;
   font:var(--caption)/1.5 var(--mono); overflow-wrap:anywhere; display:grid;
@@ -402,6 +412,9 @@ footer a { color:inherit }
 }
 @media (max-width:600px) {
   .mock-sidebar { display:none }
+  .chat { display:block }
+  .chat-answer br { display:none }
+  .chat-question { width:fit-content; margin:16px 0 0 auto }
   .cta .buttons,.cta .badges { flex-direction:column }
   .cta .buttons { align-items:stretch }
   .cta .badges { align-items:center }
@@ -412,6 +425,9 @@ footer a { color:inherit }
   .domain { font-size:var(--small) }
 }
 
+/* The wrapper keeps a stable hover target and carries the scroll animation. */
+.lift { min-width:0 }
+.lift > .ring { height:100% }
 .ring { min-width:0; position:relative; overflow:hidden; padding:2px; box-shadow:var(--shadowFloat) }
 .ring::before {
   content:""; position:absolute; left:50%; top:50%; width:200%; aspect-ratio:1;
@@ -424,22 +440,28 @@ footer a { color:inherit }
 @keyframes arrive { from { opacity:0; transform:translateY(40px) scale(.96); filter:blur(6px) } }
 
 @media ${FINE_POINTER} {
-  .ring:hover::before { opacity:1 }
+  :is(.lift:hover > .ring,.ring:hover)::before { opacity:1 }
+  @media not (any-pointer:coarse) {
+    .chat-sources a { min-height:30px }
+  }
+  .chat-sources a:hover { text-decoration-color:currentColor }
   .nav-inner a:hover,.theme-toggle:hover,footer a:hover,.copy:hover { color:var(--accent); text-decoration:underline; text-underline-offset:.25em }
   .dot:hover:not([aria-current])::before { border-color:var(--accent); background:var(--accentFaint) }
   .buttons a:hover { box-shadow:var(--shadowFloatHover) }
   .buttons .btn-ghost-landing:hover { border-color:var(--accent) }
   .buttons .btn-cta-outline:hover { border-color:white }
   @media (prefers-reduced-motion:no-preference) {
+    .lift > .ring { transition:transform .5s cubic-bezier(.34,1.56,.64,1),box-shadow .4s ease }
+    .lift:hover > .ring { transform:translateY(-4px); box-shadow:var(--shadowFloatHover) }
     .ring::before { transition:opacity 200ms ease-out }
-    section:not([inert]) .ring:hover::before { animation:liquidSpin 6s linear infinite }
+    section:not([inert]) :is(.lift:hover > .ring,.ring:hover)::before { animation:liquidSpin 6s linear infinite }
     @supports (transition-behavior:allow-discrete) {
       section:not([inert]) .ring::before {
         display:none; animation:liquidSpin 6s linear infinite;
         transition:opacity 200ms ease-out,display 200ms allow-discrete;
       }
-      section:not([inert]) .ring:hover::before { display:block }
-      @starting-style { .ring:hover::before { opacity:0 } }
+      section:not([inert]) :is(.lift:hover > .ring,.ring:hover)::before { display:block }
+      @starting-style { :is(.lift:hover > .ring,.ring:hover)::before { opacity:0 } }
     }
     .buttons a:hover:not(:active) { transform:translateY(-2px) }
     .theme-toggle:hover:not(:active) { transform:rotate(15deg) }
@@ -510,7 +532,7 @@ function HeroContent() {
           <em style={{ color: "var(--accent)", fontWeight: 500 }}>zero friction.</em>
         </h1>
         <p style={{ fontSize: "var(--body)", color: "var(--tx2)", lineHeight: 1.6, maxWidth: 440, marginBottom: 32, fontWeight: 400 }}>
-          Markdown and MDX to production docs in seconds. Search, theming, API references, and AI chat. All included, all open source.
+          Write in Markdown. Add React components when a page needs them. Search, theming, API references, and AI chat. All included, all open source.
         </p>
         <div className="buttons" style={{ marginBottom: 20 }}>
           <a className="btn-primary-landing" href="/dashboard">Get Started</a>
@@ -522,7 +544,7 @@ function HeroContent() {
         </div>
       </div>
       <div role="img" aria-label="Tome documentation preview with an introduction and four guides">
-        <LiquidRing radius={8} bg="#ffffff">
+        <LiquidRing radius={8} bg="#ffffff" lift>
           <div style={{ padding: "8px 14px", background: "#edeae4", display: "flex", alignItems: "center", gap: 6, borderBottom: "1px solid #ddd9d0" }}>
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#e74c3c" }} />
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#f39c12" }} />
@@ -631,7 +653,7 @@ function FeaturesContent({ active }: { active: boolean }) {
         What’s inside
       </h2>
       <div className="features-grid">
-        <LiquidRing radius={12} bg="var(--sf)">
+        <LiquidRing lift radius={12} bg="var(--sf)">
           <div className="feature-card">
             <CiCdIcon />
             <h3>CI/CD Integration</h3>
@@ -645,7 +667,7 @@ function FeaturesContent({ active }: { active: boolean }) {
             </div>
           </div>
         </LiquidRing>
-        <LiquidRing radius={12} bg="var(--accentSurface)" onAccent>
+        <LiquidRing lift radius={12} bg="var(--accentSurface)" onAccent>
           <div className="feature-card">
             <GlobeIcon />
             <h3>Custom Domains</h3>
@@ -653,14 +675,22 @@ function FeaturesContent({ active }: { active: boolean }) {
             <DomainAnimation active={active} />
           </div>
         </LiquidRing>
-        <LiquidRing radius={12} bg="var(--accentSurface)" onAccent>
-          <div className="feature-card">
-            <CodeIcon />
-            <h3>Markdown and MDX</h3>
-            <p>Write in Markdown. Add React components when a page needs them.</p>
+        <LiquidRing lift radius={12} bg="var(--accentSurface)" onAccent>
+          <div className="feature-card chat">
+            <h3>AI Chat</h3>
+            <p>Your docs answer. On the Cloud and Team plans.</p>
+            <div className="chat-question">How do I add a channel?</div>
+            <div className="chat-answer">
+              Implement the <code>IChannel</code> interface for the new messaging surface&nbsp;[1].<br />
+              {" "}… Test it with <code>ch4p doctor <span>--channel</span> <span>my-channel</span></code>&nbsp;[5].
+            </div>
+            <div className="chat-sources">
+              <a href="https://ch4p.tome.center/add-channel#how-to-add-a-new-messaging-channel">[1] How to Add a New Messaging Channel</a>
+              <a href="https://ch4p.tome.center/add-channel#step-8-test-the-channel">[5] Step 8: Test the Channel</a>
+            </div>
           </div>
         </LiquidRing>
-        <LiquidRing radius={12} bg="var(--sf)">
+        <LiquidRing lift radius={12} bg="var(--sf)">
           <div className="feature-card">
             <h3>Full-Text Search</h3>
             <p style={{ marginBottom: 16 }}>Instant results from a search index built with your docs. It runs in the browser, so there is no server to manage.</p>

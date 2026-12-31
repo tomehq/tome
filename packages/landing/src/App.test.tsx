@@ -29,7 +29,7 @@ describe("Features", () => {
   const featureTitles = [
     "CI/CD Integration",
     "Custom Domains",
-    "Markdown and MDX",
+    "AI Chat",
     "Full-Text Search",
   ];
 
@@ -38,6 +38,14 @@ describe("Features", () => {
     for (const title of featureTitles) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
+  });
+
+  it("links each AI Chat source to the cited section", () => {
+    render(<App />);
+    expect(screen.getByRole("link", { name: "[1] How to Add a New Messaging Channel" }))
+      .toHaveAttribute("href", "https://ch4p.tome.center/add-channel#how-to-add-a-new-messaging-channel");
+    expect(screen.getByRole("link", { name: "[5] Step 8: Test the Channel" }))
+      .toHaveAttribute("href", "https://ch4p.tome.center/add-channel#step-8-test-the-channel");
   });
 
   it("renders the section heading", () => {
@@ -297,6 +305,6 @@ describe("Landing page preferences and feedback", () => {
     fireEvent.click(copy);
     expect(await screen.findByText("COPIED", { selector: "button" })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("COPIED");
-    expect(writeText).toHaveBeenCalledWith(document.querySelector("code")!.textContent);
+    expect(writeText).toHaveBeenCalledWith(document.querySelector("pre code")!.textContent);
   });
 });
