@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.2
+
+### Patch Changes
+
+- 28bd1ea: Chat now lists sources in numerical order below each answer.
+- Updated dependencies [595f24d]
+  - @tomehq/core@0.11.2
+  - @tomehq/components@0.11.2
+
 ## 0.11.1
 
 ### Patch Changes
