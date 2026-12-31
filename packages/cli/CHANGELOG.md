@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.2
+
+### Patch Changes
+
+- d71a0d7: The starter tutorial now explains how to choose a unique address on Tome Cloud.
+- Updated dependencies [595f24d]
+  - @tomehq/core@0.11.2
+
 ## 0.11.1
 
 ### Patch Changes

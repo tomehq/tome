@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2
+
+### Patch Changes
+
+- 595f24d: The plan descriptions now show the limits Tome Cloud applies to each plan.
+
 ## 0.11.1
 
 ### Patch Changes
